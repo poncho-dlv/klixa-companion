@@ -72,9 +72,9 @@
   },
   "body": {
     "model": "dragon-body.glb",
-    "thickness": 1.1,
-    "armThickness": 1.2,
-    "torsoWidth": 1.15,
+    "thickness": 1.0,
+    "armThickness": 1.0,
+    "torsoWidth": 1.0,
     "shoulderSpread": 1.15,
     "armRadius": 6,
     "front": { "onCm": 10, "offCm": 16 },

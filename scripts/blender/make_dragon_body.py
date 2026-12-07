@@ -82,18 +82,18 @@ def shade(c, p):
 # --- Torse et cou : un seul tube, de sous la tete jusqu'aux hanches ---------------------------------
 # (y, demi-largeur, demi-profondeur, decalage vers l'avant, poids du cou)
 TORSO_RINGS = [
-    (23.0, 6.2, 6.6, -1.0, 1.0),
-    (16.0, 6.8, 7.2, -0.6, 1.0),
-    (10.0, 8.2, 8.2, -0.2, 0.85),
-    (5.5, 11.5, 9.8, 0.3, 0.6),
-    (2.0, 16.5, 11.0, 0.6, 0.3),
-    (-2.0, 20.0, 12.4, 1.0, 0.08),
-    (-8.0, 21.5, 14.2, 1.6, 0.0),   # poitrine
-    (-16.0, 20.5, 14.0, 1.4, 0.0),
-    (-25.0, 18.2, 12.6, 0.8, 0.0),  # taille
-    (-34.0, 17.2, 12.8, 0.9, 0.0),  # ventre
-    (-43.0, 16.4, 12.0, 0.5, 0.0),
-    (-50.0, 14.5, 10.5, 0.0, 0.0),
+    (23.0, 5.4, 5.8, -1.2, 1.0),
+    (16.0, 5.8, 6.2, -0.8, 1.0),
+    (10.0, 6.8, 7.0, -0.4, 0.85),
+    (5.5, 9.0, 8.2, 0.0, 0.6),      # trapezes : le cou s'evase vers les epaules
+    (2.0, 13.5, 9.6, 0.4, 0.3),
+    (-2.0, 17.2, 11.0, 0.8, 0.08),
+    (-8.0, 18.4, 12.4, 1.2, 0.0),   # poitrine
+    (-16.0, 17.4, 12.0, 1.0, 0.0),
+    (-25.0, 15.0, 10.6, 0.6, 0.0),  # taille
+    (-34.0, 14.4, 10.8, 0.7, 0.0),  # ventre
+    (-43.0, 13.8, 10.2, 0.4, 0.0),
+    (-50.0, 12.2, 9.0, 0.0, 0.0),
 ]
 
 
@@ -126,10 +126,10 @@ def torso_relief(p, n):
     # Plaques ventrales : bourrelets horizontaux empiles (ecailles larges du dessous), sillon entre deux plaques.
     d += 0.9 * belly(p, n) * (abs(math.sin(math.pi * (p.y + 1.0) / 5.6)) ** 0.6 - 0.35)
     for s in (1, -1):
-        d += 1.3 * gauss((p - Vector((s * 9.5, -9.0, 13.0))).length, 6.5)         # pectoraux
-        d += 1.0 * gauss(lib.dist_to_polyline(p, [Vector((s * 5, 3, 8)), Vector((s * 16, 0.5, 9))]), 2.4)  # clavicule
-        d += 1.4 * gauss((p - Vector((s * 10.0, -8.0, -12.0))).length, 6.0)        # omoplate
-        d += 0.8 * gauss(lib.dist_to_polyline(p, [Vector((s * 4, 20, 4)), Vector((s * 6, 6, 6))]), 1.6)    # tendons du cou
+        d += 0.8 * gauss((p - Vector((s * 8.5, -9.0, 11.5))).length, 6.0)         # pectoraux
+        d += 1.0 * gauss(lib.dist_to_polyline(p, [Vector((s * 4, 3, 7)), Vector((s * 13.5, 0.5, 8))]), 2.4)  # clavicule
+        d += 1.1 * gauss((p - Vector((s * 8.5, -8.0, -10.5))).length, 5.5)        # omoplate
+        d += 0.8 * gauss(lib.dist_to_polyline(p, [Vector((s * 3, 20, 3.5)), Vector((s * 4.6, 6, 5))]), 1.6)    # tendons du cou
     d -= 0.9 * gauss(abs(p.x), 2.0) * smoothstep(0.2, 0.8, -n.z) * smoothstep(8.0, -2.0, p.y)   # gouttiere de la colonne
     return d
 
@@ -166,13 +166,13 @@ for y, size in ((18.0, 0.8), (13.0, 0.9), (8.0, 1.0), (2.0, 1.25), (-5.0, 1.4), 
 for s in (1, -1):
     for y, size in ((-1.0, 0.7), (-9.0, 0.8), (-17.0, 0.7), (-25.0, 0.6)):
         rx, rz, cz = torso_at(y)
-        base = Vector((s * 6.5, y, cz - rz * 0.88))
+        base = Vector((s * 5.5, y, cz - rz * 0.88))
         spike("Torso", base, base + Vector((s * 1.6 * size, -3.6 * size, -3.6 * size)), 0.9 * size)
 
 # --- Bras : un tube de l'epaule au poignet, la peau se plie au coude --------------------------------
 # (distance depuis l'epaule, rayon exterieur/interieur, rayon avant/arriere)
-ARM_RINGS = [(-4.5, 6.2, 6.2), (0.0, 8.8, 8.6), (5.0, 9.0, 8.9), (12.0, 7.8, 8.2), (20.0, 6.7, 6.9), (25.0, 6.3, 6.4),
-             (28.0, 6.4, 6.6), (31.0, 6.6, 6.6), (36.0, 6.8, 6.9), (44.0, 5.8, 5.9), (50.0, 5.0, 5.0), (53.0, 4.7, 4.6), (56.0, 4.4, 4.2)]
+ARM_RINGS = [(-4.0, 5.2, 5.2), (0.0, 7.4, 7.3), (5.0, 7.5, 7.5), (12.0, 6.5, 6.9), (20.0, 5.7, 5.9), (25.0, 5.4, 5.5),
+             (28.0, 5.5, 5.7), (31.0, 5.7, 5.7), (36.0, 5.9, 6.0), (44.0, 5.1, 5.2), (50.0, 4.5, 4.5), (53.0, 4.3, 4.2), (56.0, 4.1, 3.9)]
 
 
 def arm_weights(d, tag):
@@ -202,13 +202,13 @@ for tag, s in SIDES:
     lib.paint(arm, lambda p, n, out=out: shade(RED.lerp(DARK, min(1.0, 0.75 * smoothstep(0.0, 0.8, n.dot(out)) + 0.5 * smoothstep(0.1, 0.8, -n.z))), p))
     skinned.append(arm)
     # Epines : pointe de l'epaule, coude, crete de l'avant-bras (cote exterieur).
-    spike(f"UpperArm{tag}", shoulder + out * 6.5 + UP * 2, shoulder + out * 13 + UP * 6.5 - FRONT * 3, 1.6, bend=(0, 1.5, 0))
-    spike(f"UpperArm{tag}", shoulder + out * 7.5 + DOWN * 3, shoulder + out * 13 + DOWN * 1 - FRONT * 4, 1.25)
-    spike(f"UpperArm{tag}", shoulder + out * 6.5 + DOWN * 12, shoulder + out * 10.5 + DOWN * 15 - FRONT * 3, 1.0)
-    spike(f"Forearm{tag}", shoulder + DOWN * (UPPER_LEN + 0.5) - FRONT * 5.2, shoulder + DOWN * (UPPER_LEN - 7) - FRONT * 12, 1.5, bend=(0, -1.5, 0))
+    spike(f"UpperArm{tag}", shoulder + out * 5.5 + UP * 2, shoulder + out * 11.5 + UP * 6 - FRONT * 3, 1.4, bend=(0, 1.5, 0))
+    spike(f"UpperArm{tag}", shoulder + out * 6.3 + DOWN * 3, shoulder + out * 11.5 + DOWN * 1 - FRONT * 4, 1.1)
+    spike(f"UpperArm{tag}", shoulder + out * 5.5 + DOWN * 12, shoulder + out * 9.3 + DOWN * 15 - FRONT * 3, 0.9)
+    spike(f"Forearm{tag}", shoulder + DOWN * (UPPER_LEN + 0.5) - FRONT * 4.5, shoulder + DOWN * (UPPER_LEN - 6.5) - FRONT * 10.5, 1.3, bend=(0, -1.5, 0))
     for k, d in enumerate((34.0, 39.5, 45.0, 50.0)):
         size = 1.0 - 0.15 * k
-        base = shoulder + DOWN * d + out * (5.8 - 0.3 * k)
+        base = shoulder + DOWN * d + out * (5.0 - 0.25 * k)
         spike(f"Forearm{tag}", base, base + out * 4.6 * size + UP * 2.4 * size, 0.95 * size)
 
     # --- Main griffue : modelee comme une main DROITE (pouce +X, doigts +Y, paume +Z), puis amenee dans le repere
