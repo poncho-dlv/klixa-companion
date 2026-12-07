@@ -25,6 +25,11 @@ test('normalizeSkinManifest : valeurs par defaut', () => {
   assert.equal(m.morphGain, 1);
 });
 
+test('normalizeSkinManifest : lumiere par defaut, surchargee champ par champ et bornee', () => {
+  assert.deepEqual(normalizeSkinManifest({ model: 'a.glb' }).light, { ambient: 0.1, key: 1.7, rim: 0.8, env: 0.3 });
+  assert.deepEqual(normalizeSkinManifest({ model: 'a.glb', light: { rim: 0, env: 99 } }).light, { ambient: 0.1, key: 1.7, rim: 0, env: 10 });
+});
+
 test('normalizeSkinManifest : bornes et rejets', () => {
   assert.equal(normalizeSkinManifest({ model: 'a.glb', transform: { scale: 9999 } }).scale, 100);
   assert.deepEqual(normalizeSkinManifest({ model: 'a.glb', transform: { position: [500, 0, -500] } }).position, [100, 0, -100]);

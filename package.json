@@ -84,6 +84,10 @@
         "to": "three-addons/loaders/GLTFLoader.js"
       },
       {
+        "from": "node_modules/three/examples/jsm/environments/RoomEnvironment.js",
+        "to": "three-addons/environments/RoomEnvironment.js"
+      },
+      {
         "from": "node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
         "to": "three-addons/utils/BufferGeometryUtils.js"
       },

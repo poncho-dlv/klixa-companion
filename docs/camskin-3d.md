@@ -27,7 +27,7 @@ transformation faciale de MediaPipe, plus un petit **manifeste JSON**. Rendu par
   "occluder": { "enabled": true, "position": [0, 0, -3], "radii": [7, 9.5, 8] },
   "jaw": { "node": "Jaw", "axis": [1, 0, 0], "maxAngleDeg": 22 },
   "morphGain": 1,
-  "light": { "ambient": 1.1, "key": 1.6 }
+  "light": { "ambient": 0.1, "key": 1.7, "rim": 0.8, "env": 0.3 }
 }
 ```
 
@@ -36,6 +36,10 @@ transformation faciale de MediaPipe, plus un petit **manifeste JSON**. Rendu par
   des cornes). À ajuster pour que les accessoires collés au visage ne soient pas coupés.
 - `jaw` (facultatif) : un nœud du modèle qui pivote selon `jawOpen`. Origine du nœud = charnière.
 - `morphGain` : multiplicateur des morph targets.
+- `light` (facultatif, valeurs ci-dessus par defaut) : `ambient` (lumiere uniforme), `key` (lumiere principale,
+  de face en haut a droite), `rim` (lumiere de contour, de derriere : detache la silhouette), `env` (environnement :
+  une piece neutre generee par three.js, qui donne les reflets des yeux, dents et cornes). Reglables dans le
+  panneau de calibrage (« Lumiere : ... »). Le rendu passe par un tone mapping neutre (`NeutralToneMapping`).
 
 ## Animation
 
@@ -53,7 +57,9 @@ navigateur pour l'aperçu ; **« Copier le manifeste »** produit le JSON à col
 
 ## Budget de performance (Source navigateur OBS)
 
-~10 à 30 k triangles, textures ≤ 1024 px, un seul matériau si possible.
+~10 à 30 k triangles, textures ≤ 1024 px, un seul matériau si possible. Le skin est rendu à la taille réellement
+affichée de la page (source OBS en 1080p : rendu en 1080p, même si la caméra de suivi est en 720p), bornée à
+3× l'image de la caméra et 3840 px de large.
 
 ## Générer un modèle avec Blender (sans modéliser à la main)
 
@@ -72,6 +78,27 @@ keys nommées comme les blendshapes MediaPipe (`eyeBlinkLeft/Right`, `cheekPuff`
 `mouthUpperUp*`) et `nostrilBreath`. Pièges : Blender crée les shape keys à la valeur **1.0** (le
 repos doit être à 0 : `add_shape_key` s'en charge), ne jamais éditer la clé `Basis`, et l'export
 n'est pas identique au bit près d'une exécution à l'autre.
+
+### Tête en maillage continu (dragon)
+
+Le dragon n'est plus un assemblage de volumes : `camskin_lib.build_lofted_head` dessine la tête **coupe par
+coupe**, de la nuque au bout du museau (table `RINGS` de `make_dragon.py` : largeur du crâne, hauteur, ligne de
+bouche, hauteur de la mâchoire), relie les coupes en un seul maillage fermé puis le lisse par subdivision.
+
+- **Gueule** : en avant de la commissure, la ligne de bouche est une fente dont les deux lèvres sont reliées à
+  l'intérieur (palais, plancher, gorge). Dents et langue sont des pièces rigides attachées à un os.
+- **Mâchoire sur os** : armature à deux os (`Head`, `Jaw`, `lib.make_rig`). Les poids sont posés à la
+  construction : la peau des joues et des commissures s'étire à l'ouverture. Le moteur fait tourner le nœud
+  `Jaw` comme avant (`jaw.axis` `[1, 0, 0]`, rotation positive = ouverture), sans changement de code.
+- **Reliefs** : `lib.sculpt` déplace les sommets le long de leur normale (arcades, orbites, pommettes, arêtes).
+- **Clés de forme** : `lib.add_weighted_key` reçoit les étiquettes du sommet (`jaw`, `inner`) pour distinguer
+  lèvre supérieure, lèvre inférieure et intérieur de la gueule, qui se touchent bouche fermée. Les sommets non
+  déplacés restent strictement au repos (export creux). Clés du dragon : `mouthSmile*`, `mouthFrown*`,
+  `mouthStretch*`, `mouthUpperUp*`, `mouthLowerDown*`, `mouthPucker`, `mouthFunnel`, `mouthLeft/Right`,
+  `jawLeft/Right/Forward`, `noseSneer*`, `browDown*`, `browInnerUp`, `browOuterUp*`, `eyeSquint*`,
+  `cheekSquint*`, `cheekPuff`, `nostrilBreath` (les clignements restent sur les paupières).
+
+La grenouille utilise encore l'ancienne méthode ci-dessous.
 
 Des volumes qui se croisent (crâne + museau, arcades, pommettes) laissent des arêtes vives à leur intersection : `camskin_lib.merge_blend` les fusionne en un seul maillage (union par remaillage voxel) puis les adoucit (lissage de Taubin) en gardant net le bord de la bouche, qui doit coller à la mâchoire. Les clés de forme sont ajoutées après la fusion. Attention : chaque shape key duplique les sommets, un voxel trop fin (0,3 cm) fait passer le `.glb` à plus de 5 Mo.
 

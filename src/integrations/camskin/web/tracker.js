@@ -65,6 +65,7 @@ function saveCalibration(skinId) {
   localStorage.setItem(CALIB_KEY + skinId, JSON.stringify({
     transform: { position: m.position, rotation: m.rotation, scale: m.scale },
     occluder: m.occluder,
+    light: m.light,
     ...(m.jaw ? { jaw: m.jaw } : {}),
     ...(m.eyes ? { eyes: m.eyes } : {}),
     ...(m.texture ? { texture: m.texture } : {}),
@@ -151,6 +152,9 @@ function buildCalibration(skinId) {
         renderer3d.patchManifest(skinId, { texture: { ...renderer3d.getManifest(skinId).texture, [key]: value } });
       });
     }
+  }
+  for (const [label, key] of [['Lumiere : ambiante', 'ambient'], ['Lumiere : principale', 'key'], ['Lumiere : contour', 'rim'], ['Lumiere : environnement', 'env']]) {
+    addRow(label, 0, 4, 0.05, manifest.light[key], (value) => renderer3d.patchManifest(skinId, { light: { [key]: value } }));
   }
   const occ = manifest.occluder;
   for (const [i, axis] of ['X', 'Y', 'Z'].entries()) {

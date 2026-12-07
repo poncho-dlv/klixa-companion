@@ -117,7 +117,7 @@ function normalizeBody(raw) {
  *   eyes: { left: string|null, right: string|null, maxYawDeg: number, maxPitchDeg: number, gain: number }|null,
  *   breath: { morph: string, periodSec: number, amount: number }|null,
  *   texture: { materials: string[], scale: number, blotch: number, bump: number, scales: number }|null,
- *   morphGain: number, light: { ambient: number, key: number } }}
+ *   morphGain: number, light: { ambient: number, key: number, rim: number, env: number } }}
  * @throws {Error} manifeste invalide
  */
 export function normalizeSkinManifest(raw) {
@@ -209,7 +209,12 @@ export function normalizeSkinManifest(raw) {
     body,
     morphGains,
     morphGain: optionalNumber(raw.morphGain, 1, 0, 4),
-    light: { ambient: optionalNumber(light.ambient, 1.1, 0, 10), key: optionalNumber(light.key, 1.6, 0, 10) }
+    light: {
+      ambient: optionalNumber(light.ambient, 0.1, 0, 10),
+      key: optionalNumber(light.key, 1.7, 0, 10),
+      rim: optionalNumber(light.rim, 0.8, 0, 10),
+      env: optionalNumber(light.env, 0.3, 0, 10)
+    }
   };
 }
 

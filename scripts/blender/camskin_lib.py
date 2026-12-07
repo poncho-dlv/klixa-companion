@@ -327,6 +327,331 @@ def add_cheek_key(head, centre_y=-2.0, limit_y=6.0):
     add_shape_key(head, "cheekPuff", puff)
 
 
+# --- Tete en maillage continu (coupes + subdivision) ---------------------------------------
+# La tete est decrite par des coupes transversales successives, de la nuque au bout du museau (comme les
+# couples d'une coque). Chaque coupe a un arc superieur (crane, machoire superieure) et un arc inferieur
+# (machoire inferieure), qui se rejoignent sur la ligne de la bouche. En avant de la commissure, cette
+# ligne est une fente : les deux levres sont des sommets distincts, relies a l'interieur de la gueule
+# (palais, plancher, gorge). Le tout forme UNE surface fermee, lissee par subdivision, puis skinnee sur
+# deux os (`Head`, `Jaw`) : la peau des joues s'etire quand la machoire s'ouvre.
+def smoothstep(lo, hi, v):
+    if hi == lo:
+        return 1.0 if v >= hi else 0.0
+    t = max(0.0, min(1.0, (v - lo) / (hi - lo)))
+    return t * t * (3 - 2 * t)
+
+
+RING_KEYS = ("z", "wu", "cyu", "hu", "ym", "hd", "tuck")
+
+
+def ring_at(rings, z):
+    """Coupe interpolee a la profondeur z (lineaire entre les coupes de `rings`, triees par z)."""
+    if z <= rings[0]["z"]:
+        return dict(rings[0])
+    for a, b in zip(rings, rings[1:]):
+        if z <= b["z"]:
+            t = (z - a["z"]) / (b["z"] - a["z"])
+            return {k: a[k] + (b[k] - a[k]) * t for k in RING_KEYS}
+    return dict(rings[-1])
+
+
+def ring_upper(P, t, ex=0.85, ey=0.8):
+    """Point (x >= 0, y) de l'arc superieur : t=0 sommet du crane, t=1 levre superieure.
+    Superellipse de demi-largeur `wu` centree en `cyu` ; elle redescend sous son centre jusqu'a la ligne
+    de bouche `ym`, ou la largeur vaut wu * (1 - tuck) (la machoire est plus etroite que le crane)."""
+    tuck = max(0.0, min(0.9, P["tuck"]))
+    if tuck < 1e-4 or P["cyu"] - P["ym"] < 1e-3:
+        th_end = math.pi / 2
+        cyu = P["ym"]
+        hu = P["hu"] + (P["cyu"] - P["ym"])
+        rb = 1.0
+    else:
+        th_end = math.pi - math.asin((1 - tuck) ** (1 / ex))
+        cyu, hu = P["cyu"], P["hu"]
+        rb = (cyu - P["ym"]) / ((-math.cos(th_end)) ** ey)
+    th = th_end * t
+    x = P["wu"] * max(0.0, math.sin(th)) ** ex
+    c = math.cos(th)
+    y = cyu + hu * c ** ey if c >= 0 else cyu - rb * (-c) ** ey
+    return x, y
+
+
+def lip_width(P):
+    return P["wu"] * (1 - max(0.0, min(0.9, P["tuck"])))
+
+
+def ring_lower(P, t, inset=0.0, el=0.9):
+    """Point (x >= 0, y) de l'arc inferieur : t=0 levre inferieure, t=1 dessous du menton."""
+    th = math.pi / 2 * (1 - t)
+    x = (lip_width(P) - inset) * math.sin(th) ** el
+    y = P["ym"] - (0.05 if inset else 0.0) - P["hd"] * math.cos(th) ** el
+    return x, y
+
+
+def build_lofted_head(name, rings, commissure, mats, back_pole, tip_z, upper_segments=7, lower_segments=5,
+                      inset=1.0, palate=2.5, floor=2.2, throat=4.5, subdiv=2, tip_drop=0.0):
+    """Construit la tete (maillage de controle puis subdivision). `rings` : coupes triees de la nuque au
+    museau ; `commissure` : index de la coupe ou la bouche commence ; `tip_drop` : crochet du bout de la levre
+    superieure (cm sous la ligne de bouche, bec de rapace). `mats` : [peau, bouche, ventre, gorge].
+    Retourne (objet, poids) ; les groupes de sommets `Jaw`, `Head` et `inner` (interieur de la gueule) sont poses."""
+    bm = bmesh.new()
+    jaw_w = {}
+    inner_w = {}
+    U, L, ic, last = upper_segments, lower_segments, commissure, len(rings) - 1
+    z_c = rings[ic]["z"]
+
+    def vert(co, jaw, inner=0.0):
+        v = bm.verts.new(co)
+        jaw_w[v] = jaw
+        inner_w[v] = inner
+        return v
+
+    def lower_weight(z):
+        # Sous la ligne de bouche : la machoire prend la main progressivement en avant de la charniere.
+        return smoothstep(z_c - 8.5, z_c + 2.0, z)
+
+    up = {1: [], -1: []}
+    lo = {1: [], -1: []}
+    for i, P in enumerate(rings):
+        z = P["z"]
+        ins = 0.0 if i <= ic else inset * min(1.0, (i - ic) / 2)
+        wl = lower_weight(z)
+        # Pres de la commissure, la levre superieure suit un peu la machoire et inversement : la peau s'etire.
+        near = max(0.0, 1 - abs(i - ic) / 2.5) if i >= ic else 0.0
+        top = vert((0, ring_upper(P, 0)[1], z), 0.0)
+        bottom = vert((0, ring_lower(P, 1, ins)[1], z), wl)
+        for side in (1, -1):
+            row = [top]
+            for k in range(1, U + 1):
+                x, y = ring_upper(P, k / U)
+                lipness = (k / U) ** 3
+                if i < ic:
+                    w = wl * 0.5 * lipness
+                elif i == ic:
+                    w = 0.5 * lipness
+                else:
+                    w = 0.3 * near * lipness
+                row.append(vert((side * x, y, z), w))
+            up[side].append(row)
+            low = [row[U]] if i <= ic else [vert((side * ring_lower(P, 0, ins)[0], ring_lower(P, 0, ins)[1], z), wl * (1 - 0.3 * near))]
+            for k in range(1, L):
+                x, y = ring_lower(P, k / L, ins)
+                low.append(vert((side * x, y, z), wl))
+            low.append(bottom)
+            lo[side].append(low)
+
+    def quad(a, b, c, d, mat):
+        f = bm.faces.new((a, b, c, d))
+        f.material_index = mat
+
+    def tri(a, b, c, mat):
+        if a is b or b is c or a is c:
+            return
+        f = bm.faces.new((a, b, c))
+        f.material_index = mat
+
+    for i in range(last):
+        for side in (1, -1):
+            for k in range(U):
+                quad(up[side][i][k], up[side][i][k + 1], up[side][i + 1][k + 1], up[side][i + 1][k], 0)
+            for k in range(L):
+                a, b, c, d = lo[side][i][k], lo[side][i][k + 1], lo[side][i + 1][k + 1], lo[side][i + 1][k]
+                mat = 2 if k >= L - 2 and i >= 2 else 0
+                if a is d:  # commissure : le quad degenere en triangle
+                    tri(a, b, c, mat)
+                else:
+                    quad(a, b, c, d, mat)
+
+    def loop_fan(loop, centre, mat):
+        for a, b in zip(loop, loop[1:]):
+            tri(a, b, centre, mat)
+
+    # Nuque : eventail ferme sur un pole.
+    pole = vert(back_pole, 0.0)
+    ring0 = up[1][0] + lo[1][0][1:] + list(reversed(lo[-1][0]))[1:] + list(reversed(up[-1][0]))[1:]
+    loop_fan(ring0, pole, 0)
+    # Bout du museau : un eventail par machoire, autour du milieu de chaque levre.
+    Pl = rings[last]
+    u_tip = vert((0, Pl["ym"] + 0.15 - tip_drop, tip_z), 0.0)
+    l_tip = vert((0, Pl["ym"] - 0.1, tip_z - inset * 0.8), 1.0)
+    loop_fan(list(reversed(up[-1][last])) + up[1][last][1:], u_tip, 0)
+    loop_fan(lo[1][last] + list(reversed(lo[-1][last]))[1:], l_tip, 0)
+
+    # Interieur de la gueule : palais (suit le crane) et plancher (suit la machoire), de levre a levre.
+    K = 4
+    in_up, in_lo = [], []
+    for i in range(ic, last + 1):
+        P = rings[i]
+        z = P["z"]
+        wm = lip_width(P)
+        ins = 0.0 if i <= ic else inset * min(1.0, (i - ic) / 2)
+        wl = lower_weight(z)
+        arch = min(palate, P["hu"] * 0.3)
+        depth = min(floor, P["hd"] * 0.5)
+        xs = [1.0] + [1 - 2 * (k + 1) / (K + 1) for k in range(K)] + [-1.0]
+        wg_u, wg_l = max(0.6, wm - 1.1), max(0.5, wm - ins - 0.9)
+        row_u = [up[1][i][U]] + [vert((f * wg_u, P["ym"] + 0.1 + arch * (1 - f * f), z), 0.0, 1.0) for f in xs] + [up[-1][i][U]]
+        row_l = [lo[1][i][0]] + [vert((f * wg_l, P["ym"] - 0.25 - depth * (1 - f * f), z), wl, 1.0) for f in xs] + [lo[-1][i][0]]
+        in_up.append(row_u)
+        in_lo.append(row_l)
+    for rows in (in_up, in_lo):
+        for a, b in zip(rows, rows[1:]):
+            for k in range(len(a) - 1):
+                if a[k] is a[k + 1]:
+                    continue
+                quad(a[k], a[k + 1], b[k + 1], b[k], 1)
+    loop_fan(in_up[-1], u_tip, 1)
+    loop_fan(in_lo[-1], l_tip, 1)
+    # Gorge : poche sombre derriere la commissure, fermee au fond.
+    def back(v, jaw):
+        return vert((v.co.x * 0.55, rings[ic]["ym"] + (v.co.y - rings[ic]["ym"]) * 0.7, v.co.z - throat), jaw, 1.0)
+    back_u = [back(v, 0.2) for v in in_up[0]]
+    back_l = [back_u[0]] + [back(v, 0.6) for v in in_lo[0][1:-1]] + [back_u[-1]]
+    for front, rear in ((in_up[0], back_u), (in_lo[0], back_l)):
+        for k in range(len(front) - 1):
+            quad(front[k], front[k + 1], rear[k + 1], rear[k], 3)
+    cap = bm.faces.new(back_u + list(reversed(back_l[1:-1])))
+    cap.material_index = 3
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    order = list(bm.verts)
+    jaw_list = [jaw_w[v] for v in order]
+    inner_list = [inner_w[v] for v in order]
+    obj = make_object(name, bm, mats)
+    for group, values in (("Jaw", jaw_list), ("Head", [1 - w for w in jaw_list]), ("inner", inner_list)):
+        vg = obj.vertex_groups.new(name=group)
+        for index, w in enumerate(values):
+            if w > 0:
+                vg.add([index], w, "REPLACE")
+    if subdiv:
+        bpy.context.view_layer.objects.active = obj
+        mod = obj.modifiers.new("subdiv", "SUBSURF")
+        mod.levels = subdiv
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    obj.data.polygons.foreach_set("use_smooth", [True] * len(obj.data.polygons))
+    return obj
+
+
+def join_objects(objs, name):
+    """Fusionne des pieces rigides en un seul objet (un seul maillage a dessiner au lieu de dizaines)."""
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.join()
+    obj = bpy.context.view_layer.objects.active
+    obj.name = name
+    obj.data.name = name
+    return obj
+
+
+def paint(obj, colour, material=None):
+    """Couleur par sommet : `colour(p, n)` rend (r, g, b) lineaire (p, n en repere glTF). Le materiau `material`
+    (nom) lit cette couleur comme couleur de base : elle est exportee dans le .glb (COLOR_0) et multipliee par le
+    moteur avec la texture procedurale. Sans image ni UV."""
+    layer = obj.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+    for v in obj.data.vertices:
+        r, g, b = colour(gltf_co(v.co), gltf_co(v.normal))
+        layer.data[v.index].color = (r, g, b, 1.0)
+    obj.data.color_attributes.active_color = layer
+    obj.data.color_attributes.render_color_index = 0
+    if material:
+        mat = M[material]
+        node = mat.node_tree.nodes.new("ShaderNodeVertexColor")
+        node.layer_name = "Col"
+        mat.node_tree.links.new(node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+
+
+def group_weights(obj, name):
+    """Poids du groupe `name` pour chaque sommet (0 si le sommet n'y est pas)."""
+    index = obj.vertex_groups[name].index
+    out = [0.0] * len(obj.data.vertices)
+    for v in obj.data.vertices:
+        for g in v.groups:
+            if g.group == index:
+                out[v.index] = g.weight
+    return out
+
+
+def sculpt(obj, field, skip=None):
+    """Deplace chaque sommet le long de sa normale de `field(p, n)` cm (p, n en repere glTF) : modele les
+    reliefs (arcades, orbites, aretes) sans toucher a la topologie. `skip` : poids par sommet a exclure (> 0,5)."""
+    moves = []
+    for v in obj.data.vertices:
+        if skip and skip[v.index] > 0.5:
+            continue
+        n = gltf_co(v.normal)
+        d = field(gltf_co(v.co), n)
+        if abs(d) > 1e-4:
+            moves.append((v.index, v.co + blender_co(n * d)))
+    for index, co in moves:
+        obj.data.vertices[index].co = co
+    obj.data.update()
+
+
+def dist_to_polyline(p, pts):
+    best = 1e9
+    for a, b in zip(pts, pts[1:]):
+        ab = b - a
+        t = max(0.0, min(1.0, (p - a).dot(ab) / max(1e-9, ab.dot(ab))))
+        best = min(best, (p - (a + ab * t)).length)
+    return best
+
+
+def add_weighted_key(obj, name, transform, tags):
+    """Cle de forme dont `transform(p, tag)` recoit aussi les etiquettes du sommet (dict de poids : jaw, inner).
+    Les sommets deplaces de moins d'un centieme de mm restent strictement au repos (export creux, fichier leger)."""
+    if obj.data.shape_keys is None:
+        obj.shape_key_add(name="Basis")
+    key = obj.shape_key_add(name=name)
+    for i, v in enumerate(obj.data.vertices):
+        p = gltf_co(v.co)
+        q = transform(p, {k: w[i] for k, w in tags.items()})
+        if (q - p).length > 1e-3:
+            key.data[i].co = blender_co(q)
+    key.value = 0.0
+    return key
+
+
+# --- Armature : os `Head` (fixe) et `Jaw` (charniere de la machoire) -----------------------
+def make_rig(jaw_pivot):
+    """Armature a deux os. L'os `Jaw` part de la charniere vers l'avant, son axe X local = axe X du modele :
+    une rotation positive autour de X l'ouvre (convention du manifeste : jaw.axis [1, 0, 0])."""
+    arm = bpy.data.armatures.new("Rig")
+    rig = bpy.data.objects.new("Rig", arm)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    head = arm.edit_bones.new("Head")
+    head.head = (0, 0, 0)
+    head.tail = (0, 0, 5)
+    jaw = arm.edit_bones.new("Jaw")
+    jaw.head = to_blender(jaw_pivot)
+    jaw.tail = to_blender((jaw_pivot[0], jaw_pivot[1], jaw_pivot[2] + 6))
+    jaw.parent = head
+    jaw.align_roll((0, 0, -1))
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return rig
+
+
+def skin(obj, rig, bone=None):
+    """Attache `obj` a l'armature. `bone` : tout l'objet suit cet os (piece rigide : dent, pique, langue) ;
+    sans `bone`, les groupes de sommets `Head` / `Jaw` deja poses sont utilises."""
+    if bone:
+        vg = obj.vertex_groups.new(name=bone)
+        vg.add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
+    mod = obj.modifiers.new("rig", "ARMATURE")
+    mod.object = rig
+    obj.parent = rig
+    return obj
+
+
+def set_jaw(rig, degrees):
+    bone = rig.pose.bones["Jaw"]
+    bone.rotation_mode = "XYZ"
+    bone.rotation_euler = (math.radians(degrees), 0, 0)
+
+
 # --- Export et apercus -------------------------------------------------------------------
 def export_glb(out_dir, filename):
     os.makedirs(out_dir, exist_ok=True)
@@ -372,7 +697,10 @@ def render_previews(prefix, jaw, jaw_deg=22, views=None, dist=62):
         pos = target + Vector((math.sin(yr) * math.cos(pr), -math.cos(yr) * math.cos(pr), math.sin(pr))) * dist
         cam.location = pos
         cam.rotation_euler = (target - pos).to_track_quat("-Z", "Y").to_euler()
-        jaw.rotation_euler = (math.radians(open_deg), 0, 0)
+        if callable(jaw):  # tete skinnee : la machoire est un os (voir set_jaw)
+            jaw(open_deg)
+        else:
+            jaw.rotation_euler = (math.radians(open_deg), 0, 0)
         scene.render.filepath = os.path.join(RENDER_DIR, f"{prefix}-{label}.png")
         bpy.ops.render.render(write_still=True)
         print("RENDER", scene.render.filepath)

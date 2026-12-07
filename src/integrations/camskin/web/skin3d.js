@@ -7,6 +7,7 @@
 // camera : le skin s'aligne sur l'image quel que soit le vrai champ de la webcam.
 import * as THREE from '/vendor-three/three.module.js';
 import { GLTFLoader } from '/vendor-three-addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from '/vendor-three-addons/environments/RoomEnvironment.js';
 import { solveBody, solveArms, blendSkeleton, segmentFrame, limbFrame, handFrame, torsoFrame, clearTorso } from './body-rig.js';
 import { BLEND_NAMES, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, isBlendName } from './skin-manifest.js';
 
@@ -18,6 +19,11 @@ const FAST_BLENDS = new Set(['jawOpen', 'eyeBlinkLeft', 'eyeBlinkRight']);
 const FRONT_ORDER = 10; // ordre de rendu des pattes au premier plan
 const BODY_TAU = 0.015; // s : lissage residuel du squelette (le filtre One Euro et la prediction font l'essentiel ; plus haut = retard sur les gestes)
 const RETRY_MS = 10000;
+// Taille du rendu par rapport a l'image de la camera : le skin est dessine a la taille reellement affichee
+// (source OBS en 1080p / 1440p pour une camera de suivi en 720p), sinon il est etire et flou.
+const MIN_RENDER_SCALE = 0.5;
+const MAX_RENDER_SCALE = 3;
+const MAX_RENDER_WIDTH = 3840;
 // Pieces du corps attendues dans le modele (noeuds nommes) ; les membres sont dupliques gauche/droite.
 const BODY_SINGLE = ['Torso', 'Neck'];
 const BODY_PAIRED = ['Wing', 'UpperArm', 'Forearm', 'Hand', 'Shoulder', 'Elbow', 'Wrist'];
@@ -99,7 +105,18 @@ export function createSkin3DRenderer({ canvas } = {}) {
   const ambient = new THREE.AmbientLight(0xffffff, 1);
   const key = new THREE.DirectionalLight(0xffffff, 1);
   key.position.set(0.4, 0.8, 1);
-  scene.add(ambient, key);
+  // Lumiere de contour : vient de derriere, elle detache la silhouette du skin de l'image de la camera.
+  const rim = new THREE.DirectionalLight(0xcfe0ff, 1);
+  rim.position.set(-0.6, 0.5, -1);
+  scene.add(ambient, key, rim);
+  // Environnement (piece neutre generee, aucune image) : reflets sur les yeux, les dents et les cornes,
+  // eclairage ambiant qui depend de l'orientation des faces. Sans lui les materiaux ont l'air en plastique mat.
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  scene.environment = pmrem.fromScene(room, 0.04).texture;
+  room.dispose();
+  pmrem.dispose();
 
   // Tete : groupe pilote par la matrice de pose (lissee). Les skins y sont accroches.
   const head = new THREE.Group();
@@ -464,14 +481,30 @@ export function createSkin3DRenderer({ canvas } = {}) {
     head.add(entry.root);
     if (entry.body?.status === 'ready') scene.add(entry.body.group);
     applyOccluder(entry);
-    ambient.intensity = entry.manifest.light.ambient;
-    key.intensity = entry.manifest.light.key;
+    applyLight(entry);
   }
 
+  function applyLight(entry) {
+    const light = entry.manifest.light;
+    ambient.intensity = light.ambient;
+    key.intensity = light.key;
+    rim.intensity = light.rim;
+    scene.environmentIntensity = light.env;
+  }
+
+  // Meme cadrage que l'image de la camera (w x h), mais a la definition reellement affichee.
+  let renderWidth = 0;
+  let renderHeight = 0;
   function resize(w, h) {
-    const size = renderer.getSize(new THREE.Vector2());
-    if (size.x !== w || size.y !== h) {
-      renderer.setSize(w, h, false);
+    const el = renderer.domElement;
+    const shown = el.clientWidth > 0 && el.clientHeight > 0 ? Math.min(el.clientWidth / w, el.clientHeight / h) * (window.devicePixelRatio || 1) : 1;
+    const scale = Math.min(MAX_RENDER_SCALE, MAX_RENDER_WIDTH / w, Math.max(MIN_RENDER_SCALE, shown));
+    const rw = Math.round(w * scale);
+    const rh = Math.round(h * scale);
+    if (rw !== renderWidth || rh !== renderHeight) {
+      renderWidth = rw;
+      renderHeight = rh;
+      renderer.setSize(rw, rh, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     }
@@ -589,7 +622,10 @@ export function createSkin3DRenderer({ canvas } = {}) {
       entry.manifest = normalizeSkinManifest({ ...entry.manifest, transform: { ...entry.manifest, ...patch.transform }, occluder: { ...entry.manifest.occluder, ...patch.occluder }, jaw: patch.jaw ?? entry.manifest.jaw ?? undefined, eyes: patch.eyes ?? entry.manifest.eyes ?? undefined, breath: patch.breath ?? entry.manifest.breath ?? undefined, texture: patch.texture ?? entry.manifest.texture ?? undefined, stabilize: patch.stabilize ?? entry.manifest.stabilize ?? undefined, body: patch.body ?? entry.manifest.body ?? undefined, morphGains: patch.morphGains ?? entry.manifest.morphGains, morphGain: patch.morphGain ?? entry.manifest.morphGain, light: { ...entry.manifest.light, ...patch.light } });
       applyManifest(entry);
       applyTexture(entry);
-      if (active === entry) applyOccluder(entry);
+      if (active === entry) {
+        applyOccluder(entry);
+        applyLight(entry);
+      }
     },
     /** Affiche l'occluder en fil de fer (calibrage). */
     setDebug(on) {
