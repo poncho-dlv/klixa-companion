@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BLEND_NAMES, isBlendName, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, sanitizePoseAndBlend
+  BLEND_NAMES, isBlendName, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, sanitizePoseAndBlend
 } from '../src/integrations/camskin/web/skin-manifest.js';
 
 const skinDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'camskin', 'skins', 'dragon');
@@ -58,6 +58,28 @@ test('resolveModelUrl : reste sous /models/', () => {
   assert.throws(() => resolveModelUrl('/models/skins/dragon/manifest.json', '/vendor/x.glb'));
   assert.throws(() => resolveModelUrl('/models/skins/dragon/manifest.json', '../../../vendor/x.glb'));
   assert.throws(() => resolveModelUrl('/models/skins/dragon/manifest.json', 'http://evil.example/models/x.glb'));
+});
+
+test('adaptivePoseTau : lissage fort au repos, leger pendant un geste, continu entre les deux', () => {
+  assert.equal(adaptivePoseTau(0, 0), 0.09);
+  assert.equal(adaptivePoseTau(0.1, 0.3), 0.09);
+  assert.ok(Math.abs(adaptivePoseTau(5, 0) - 0.018) < 1e-9);
+  assert.ok(Math.abs(adaptivePoseTau(0, 10) - 0.018) < 1e-9);
+  const mid = adaptivePoseTau(0.6, 0);
+  assert.ok(mid < 0.09 && mid > 0.018);
+  assert.ok(adaptivePoseTau(0.9, 0) < mid);
+  assert.ok(Math.abs(adaptivePoseTau(5, 0, { rest: 0.2, moving: 0.05 }) - 0.05) < 1e-9);
+});
+
+test('corps du dragon : maillage skinne, os a plat attendus par le moteur', () => {
+  const buffer = fs.readFileSync(path.join(skinDir, 'dragon-body.glb'));
+  const json = JSON.parse(buffer.subarray(20, 20 + buffer.readUInt32LE(12)).toString('utf8'));
+  const joints = new Set(json.skins.flatMap((skin) => skin.joints));
+  const names = [...joints].map((index) => json.nodes[index].name);
+  for (const name of ['Torso', 'Neck', 'UpperArmL', 'UpperArmR', 'ForearmL', 'ForearmR', 'HandL', 'HandR', 'WingL', 'WingR']) assert.ok(names.includes(name), name);
+  // Aucun os n'est l'enfant d'un autre : le moteur les place directement dans le repere de la camera.
+  for (const index of joints) assert.ok(!(json.nodes[index].children ?? []).some((child) => joints.has(child)), json.nodes[index].name);
+  for (const name of ['HandMeshL', 'HandMeshR']) assert.ok(json.nodes.some((node) => node.name === name && node.skin !== undefined), name);
 });
 
 test('jawAngle et smoothingFactor', () => {

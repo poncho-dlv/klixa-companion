@@ -9,10 +9,9 @@ import * as THREE from '/vendor-three/three.module.js';
 import { GLTFLoader } from '/vendor-three-addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from '/vendor-three-addons/environments/RoomEnvironment.js';
 import { solveBody, solveArms, blendSkeleton, segmentFrame, limbFrame, handFrame, torsoFrame, clearTorso } from './body-rig.js';
-import { BLEND_NAMES, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, isBlendName } from './skin-manifest.js';
+import { BLEND_NAMES, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, isBlendName } from './skin-manifest.js';
 
 const FOV = 63;
-const POSE_TAU = 0.04; // s : lissage de la pose (suivi ~30 images/s, affichage 60)
 const BLEND_TAU = 0.03; // s : lissage des blendshapes
 const FAST_TAU = 0.012; // s : machoire et clignements, tres brefs (quelques images de suivi)
 const FAST_BLENDS = new Set(['jawOpen', 'eyeBlinkLeft', 'eyeBlinkRight']);
@@ -190,7 +189,11 @@ export function createSkin3DRenderer({ canvas } = {}) {
       gltf.scene.updateMatrixWorld(true);
       const sceneInverse = gltf.scene.matrixWorld.clone().invert();
       const templates = {};
+      const bones = {};
       gltf.scene.traverse((node) => {
+        if (node.isBone) bones[node.name] = node;
+        // Os deplaces loin de la pose de repos : le volume englobant d'origine ne vaut plus rien.
+        if (node.isSkinnedMesh) node.frustumCulled = false;
         if (BODY_SINGLE.includes(node.name) || BODY_PAIRED.includes(node.name)) templates[node.name] = node;
         const texture = entry.manifest.texture;
         if (texture && node.isMesh && texture.materials.includes(node.material?.name)) {
@@ -199,22 +202,43 @@ export function createSkin3DRenderer({ canvas } = {}) {
           patchSkinMaterial(node.material, { ...entry.textureUniforms, uSkinOffset: { value: offset } });
         }
       });
-      for (const name of [...BODY_SINGLE, ...BODY_PAIRED]) {
-        if (!templates[name] && name !== 'Wing') console.warn(`Skin corps : noeud "${name}" introuvable`);
+      // Corps skinne : un maillage continu attache a des os sans parent (`Torso`, `Neck`, `UpperArmL`...). Le
+      // moteur place chaque os comme il placait une piece rigide ; la peau suit, sans noeuds d'articulation.
+      body.skinned = Boolean(bones.Torso?.isBone);
+      if (body.skinned) {
+        const pair = (name) => [bones[`${name}L`] ?? null, bones[`${name}R`] ?? null];
+        body.group.add(gltf.scene);
+        body.parts = {
+          Torso: bones.Torso, Neck: bones.Neck ?? null,
+          // Ordre des ailes : cote gauche de l'image d'abord (droite de la personne), comme `updateBody`.
+          Wing: [bones.WingR ?? null, bones.WingL ?? null],
+          UpperArm: pair('UpperArm'), Forearm: pair('Forearm'), Hand: pair('Hand'),
+          Shoulder: [null, null], Elbow: [null, null], Wrist: [null, null]
+        };
+        for (const name of ['Torso', 'Neck', 'UpperArmL', 'UpperArmR', 'ForearmL', 'ForearmR', 'HandL', 'HandR']) {
+          if (!bones[name]) console.warn(`Skin corps : os "${name}" introuvable`);
+        }
+        body.torsoBox = boneBox(gltf.scene, bones.Torso);
+        body.frontNodes = ['HandMeshL', 'HandMeshR'].map((name) => [gltf.scene.getObjectByName(name)].filter(Boolean));
+      } else {
+        for (const name of [...BODY_SINGLE, ...BODY_PAIRED]) {
+          if (!templates[name] && name !== 'Wing') console.warn(`Skin corps : noeud "${name}" introuvable`);
+        }
+        // Encombrement du torse dans son propre repere (cm, avant mise a l'echelle) : sert a sortir les bras de son volume.
+        if (templates.Torso) {
+          body.torsoBox = new THREE.Box3().setFromObject(templates.Torso).applyMatrix4(templates.Torso.matrixWorld.clone().invert());
+        }
+        const spawn = (name) => {
+          const node = templates[name]?.clone(true);
+          if (!node) return null;
+          node.visible = false;
+          body.group.add(node);
+          return node;
+        };
+        for (const name of BODY_SINGLE) body.parts[name] = spawn(name);
+        for (const name of BODY_PAIRED) body.parts[name] = [spawn(name), spawn(name)];
+        body.frontNodes = [0, 1].map((i) => [body.parts.Hand[i], body.parts.Wrist[i]].filter(Boolean));
       }
-      // Encombrement du torse dans son propre repere (cm, avant mise a l'echelle) : sert a sortir les bras de son volume.
-      if (templates.Torso) {
-        body.torsoBox = new THREE.Box3().setFromObject(templates.Torso).applyMatrix4(templates.Torso.matrixWorld.clone().invert());
-      }
-      const spawn = (name) => {
-        const node = templates[name]?.clone(true);
-        if (!node) return null;
-        node.visible = false;
-        body.group.add(node);
-        return node;
-      };
-      for (const name of BODY_SINGLE) body.parts[name] = spawn(name);
-      for (const name of BODY_PAIRED) body.parts[name] = [spawn(name), spawn(name)];
       // Pattes suivies point par point : dessinees par-dessus le reste (une main que la camera voit n'est
       // cachee par rien, la patte ne doit donc jamais passer derriere la tete du skin, plus volumineuse
       // qu'une vraie tete). Cet objet invisible efface la profondeur juste avant elles ; elles gardent
@@ -235,12 +259,48 @@ export function createSkin3DRenderer({ canvas } = {}) {
     }
   }
 
+  /**
+   * Encombrement, dans le repere de repos d'un os, des sommets qu'il porte presque seul (corps skinne) : meme
+   * role que la boite du noeud `Torso` des corps en pieces rigides.
+   */
+  function boneBox(root, bone) {
+    const box = new THREE.Box3();
+    const point = new THREE.Vector3();
+    root.traverse((mesh) => {
+      const index = mesh.isSkinnedMesh ? mesh.skeleton.bones.indexOf(bone) : -1;
+      if (index < 0) return;
+      const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+      for (let v = 0; v < position.count; v++) {
+        for (let k = 0; k < 4; k++) {
+          if (skinIndex.getComponent(v, k) === index && skinWeight.getComponent(v, k) > 0.6) {
+            box.expandByPoint(point.fromBufferAttribute(position, v).applyMatrix4(mesh.skeleton.boneInverses[index]));
+          }
+        }
+      }
+    });
+    return box.isEmpty() ? null : box;
+  }
+
+  /**
+   * Cache une piece du corps. Corps skinne : l'os est reduit a un point (`at`, une articulation encore visible),
+   * la peau qu'il porte s'y replie au lieu de rester etiree vers son ancienne place.
+   */
+  function hidePart(body, node, at = null) {
+    if (!node) return;
+    if (!body.skinned) {
+      node.visible = false;
+      return;
+    }
+    node.scale.setScalar(0);
+    if (at) node.position.fromArray(at);
+  }
+
   /** Passe la main et le poignet d'un bras au premier plan (ou les remet dans la scene normale). */
   function setArmFront(body, i, front) {
     if (body.front[i] === front) return;
     body.front[i] = front;
-    for (const node of [body.parts.Hand[i], body.parts.Wrist[i]]) {
-      node?.traverse((o) => { if (o.isMesh) o.renderOrder = front ? FRONT_ORDER : 0; });
+    for (const node of body.frontNodes[i]) {
+      node.traverse((o) => { if (o.isMesh) o.renderOrder = front ? FRONT_ORDER : 0; });
     }
     body.frontClear.visible = body.front.some(Boolean);
   }
@@ -270,6 +330,11 @@ export function createSkin3DRenderer({ canvas } = {}) {
     node.visible = true;
   }
 
+  /** Retournement de la main : les pieces rigides n'ont qu'une main droite (retournee pour la gauche), un corps skinne a ses deux mains. */
+  function handMirror(body, hand) {
+    return body.skinned ? 1 : (hand.mirror ?? 1);
+  }
+
   /** Reglages de la patte du manifeste, sous les noms attendus par body-rig.js. */
   function handOptions(spec) {
     const h = spec.hand;
@@ -287,7 +352,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       fov: FOV, depthGain: spec.depthGain, lengths: rest, ...handOptions(spec), ...(hasPose ? { defaultDepth: -pose.position.z } : {})
     });
     for (const part of Object.values(body.parts)) {
-      for (const node of Array.isArray(part) ? part : [part]) if (node) node.visible = false;
+      for (const node of Array.isArray(part) ? part : [part]) hidePart(body, node);
     }
     // Epaisseur du bras : la derniere connue (corps complet), sinon celle du manifeste a l'echelle 1.
     const armThick = body.armThick ?? spec.thickness * spec.armThickness;
@@ -295,8 +360,11 @@ export function createSkin3DRenderer({ canvas } = {}) {
       if (!arm) return;
       const hand = arm.thumb ? handFrame(arm, spec.hand.palmSide) : limbFrame(arm.wrist, arm.tip, arm.outward);
       const handThick = Math.min(3, Math.max(armThick * 0.85, hand.length / rest.hand));
-      placePart(body.parts.Hand[i], hand, rest.hand, handThick, handThick * (hand.mirror ?? 1));
+      placePart(body.parts.Hand[i], hand, rest.hand, handThick, handThick * handMirror(body, hand));
       placeJoint(body.parts.Wrist[i], hand, arm.wrist, armThick * spec.hand.bracelet);
+      // Ce qui n'est pas vu du bras se replie sur la derniere articulation visible.
+      hidePart(body, body.parts.Forearm[i], arm.wrist);
+      hidePart(body, body.parts.UpperArm[i], arm.elbow ?? arm.wrist);
       if (arm.elbow) {
         const fore = limbFrame(arm.elbow, arm.wrist, arm.outward);
         placePart(body.parts.Forearm[i], fore, rest.forearm, armThick);
@@ -353,7 +421,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
         node.quaternion.setFromRotationMatrix(basis);
         node.quaternion.multiply(flapQuat.setFromAxisAngle(AXIS_Z, -(restDeg + wave * flapDeg) * DEG * side));
         node.position.fromArray(skeleton.shoulderMid.map((c, k) => c + (torso.x[k] * side * 9 + torso.y[k] * 3 - torso.z[k] * 11) * scale));
-        node.scale.set(side * thick, thick, thick);
+        node.scale.set((body.skinned ? 1 : side) * thick, thick, thick);
         node.visible = true;
       });
     }
@@ -394,7 +462,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       // Main : echelle uniforme calee sur la longueur mesuree (la patte grossit avec la main a l'ecran, en
       // longueur comme en largeur), jamais plus fine que le bras.
       const handThick = Math.min(3, Math.max(armThick * 0.85, hand.length / rest.hand));
-      placePart(body.parts.Hand[i], hand, rest.hand, handThick, handThick * (hand.mirror ?? 1));
+      placePart(body.parts.Hand[i], hand, rest.hand, handThick, handThick * handMirror(body, hand));
       placeJoint(body.parts.Shoulder[i], upper, arm.shoulder, armThick);
       placeJoint(body.parts.Elbow[i], fore, arm.elbow, armThick);
       // Bracelet du poignet : un peu plus fin que le bras (`hand.bracelet`), sinon il ecrase la main.
@@ -510,7 +578,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
     }
   }
 
-  function smoothPose(matrixArray, k, hold) {
+  function smoothPose(matrixArray, dt, hold) {
     targetMatrix.fromArray(matrixArray);
     targetMatrix.decompose(target.position, target.quaternion, target.scale);
     if (hold > 0.001 && clean.valid) {
@@ -530,6 +598,8 @@ export function createSkin3DRenderer({ canvas } = {}) {
       pose.scale.copy(target.scale);
       hasPose = true;
     } else {
+      // Lissage adaptatif : fort quand la tete ne bouge pas (bruit du suivi), leger pendant un geste.
+      const k = smoothingFactor(dt, adaptivePoseTau(pose.position.distanceTo(target.position), pose.quaternion.angleTo(target.quaternion) / DEG));
       pose.position.lerp(target.position, k);
       pose.quaternion.slerp(target.quaternion, k);
       pose.scale.lerp(target.scale, k);
@@ -585,7 +655,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       lastTime = now;
       resize(face.w, face.h);
       head.visible = !handsOnly;
-      if (!face.lost) smoothPose(face.pose, smoothingFactor(dt, POSE_TAU), poseHoldWeight(face.blend, entry.manifest.stabilize));
+      if (!face.lost) smoothPose(face.pose, dt, poseHoldWeight(face.blend, entry.manifest.stabilize));
       updateBody(entry, face, dt);
       animate(entry, face.blend ?? {}, smoothingFactor(dt, BLEND_TAU), smoothingFactor(dt, FAST_TAU), face.lip);
       renderer.render(scene, camera);

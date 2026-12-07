@@ -48,6 +48,12 @@ transformation faciale de MediaPipe, plus un petit **manifeste JSON**. Rendu par
   automatiquement, sans configuration.
 - **Os / nœud de mâchoire** : alternative simple si le modèle n'a pas de morph targets.
 
+## Lissage de la tete
+
+La pose de la tete est lissee avec une constante de temps qui depend de l'ecart entre la pose affichee et la
+pose mesuree (`adaptivePoseTau` dans `web/skin-manifest.js`) : 0,09 s quand la tete est immobile (le bruit du
+suivi ne fait plus trembler le skin), 0,018 s pendant un geste franc (pas de retard visible).
+
 ## Calibrage
 
 Fenêtre de suivi (`tracker.html`), skin 3D actif : panneau « Calibrage 3D » (position, rotation,
@@ -125,8 +131,18 @@ sur deux, seulement si le skin l'a demande : `body: true` dans `skins.js`, case 
 fenetre de suivi). Les points utiles (nez, oreilles, epaules, coudes, poignets, mains, hanches ;
 `BODY_LANDMARKS`) voyagent dans la trame `face.body`, valides cote serveur par `sanitizeBody`.
 
-Le corps est fait de **pieces rigides** (un noeud glTF par piece, sans armature), dans un second
-`.glb` declare par la section `body` du manifeste :
+Deux formes de corps sont acceptees, dans un second `.glb` declare par la section `body` du manifeste :
+
+- **Corps skinne** (dragon, `make_dragon_body.py`) : maillage continu attache a des os SANS parent, nommes
+  `Torso`, `Neck`, `UpperArmL/R`, `ForearmL/R`, `HandL/R` et, facultatifs, `WingL/R` (`L` = gauche de la personne,
+  +X du modele). Le moteur place chaque os exactement comme une piece rigide (origine sur l'articulation, +Y vers
+  la suivante, echelle propre) : le repere de repos de l'os doit donc etre celui que le moteur calcule pour la
+  pose de repos (bras le long du corps, cf. en-tete du script et `lib.make_flat_rig`). La peau se plie au coude
+  et au poignet, il n'y a plus de noeuds `Shoulder` / `Elbow` / `Wrist`. Les deux mains sont modelees (pouce en
+  +X pour la droite, -X pour la gauche), dans des maillages `HandMeshL` / `HandMeshR` que le moteur passe au
+  premier plan devant la tete. Une partie non vue (mains seules, bras partiel) est repliee sur la derniere
+  articulation visible (os a l'echelle 0).
+- **Pieces rigides** (grenouille) : un noeud glTF par piece, sans armature, decrit ci-dessous.
 
 ```json
 "body": {

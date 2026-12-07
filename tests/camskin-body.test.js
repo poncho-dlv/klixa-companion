@@ -207,15 +207,16 @@ test('manifeste : section body (valeurs par defaut, bornes, rejets, idempotence)
   assert.deepEqual(again, once);
 });
 
-test('le dragon declare un corps dont le modele existe avec les noeuds attendus', () => {
-  const dir = path.join(root, 'assets', 'camskin', 'skins', 'dragon');
+// Corps en pieces rigides (grenouille) ; le corps skinne du dragon est verifie dans camskin-manifest.test.js.
+test('la grenouille declare un corps dont le modele existe avec les noeuds attendus', () => {
+  const dir = path.join(root, 'assets', 'camskin', 'skins', 'frog');
   const manifest = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')));
   assert.ok(manifest.body);
   const glb = fs.readFileSync(path.join(dir, manifest.body.model));
   assert.equal(glb.toString('ascii', 0, 4), 'glTF');
   const jsonLength = glb.readUInt32LE(12);
   const names = JSON.parse(glb.toString('utf8', 20, 20 + jsonLength)).nodes.map((n) => n.name);
-  for (const name of ['Torso', 'Neck', 'Wing', 'UpperArm', 'Forearm', 'Hand', 'Shoulder', 'Elbow', 'Wrist']) {
+  for (const name of ['Torso', 'Neck', 'UpperArm', 'Forearm', 'Hand', 'Shoulder', 'Elbow', 'Wrist']) {
     assert.ok(names.includes(name), `noeud ${name} absent du modele`);
   }
   for (const model of ['full', 'heavy']) assert.ok(fs.existsSync(path.join(root, 'assets', 'camskin', `pose_landmarker_${model}.task`)));

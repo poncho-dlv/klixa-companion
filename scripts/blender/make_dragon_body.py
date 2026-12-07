@@ -1,21 +1,22 @@
-"""Genere le corps du skin camera "dragon" (torse, cou, bras) avec Blender, sans modelisation manuelle.
+"""Genere le corps du skin camera "dragon" (torse, cou, bras, mains, ailes) avec Blender, sans modelisation manuelle.
 
-Le corps est fait de PIECES RIGIDES (un noeud glTF par piece, pas d'armature) : au rendu, le moteur
-3D (skin3d.js + body-rig.js) place chaque piece entre deux points de la pose MediaPipe. Un noeud
-est donc modelise dans son propre repere, origine sur l'articulation de depart :
+Corps SKINNE, coherent avec la tete (make_dragon.py) : chaque membre est un tube continu lisse par
+subdivision (`camskin_lib.build_tube`), attache a des os "a plat" (sans parent). Le moteur 3D (skin3d.js +
+body-rig.js) place chaque os entre deux points suivis : origine sur l'articulation de depart, +Y vers la
+suivante, echelle propre. La peau se plie donc au coude et au poignet, et le cou se raccorde au torse, sans
+boules pour masquer les raccords.
 
-- `Torso`  : de la mi-epaules (y=0) vers la mi-hanches (+Y, 45 cm) ; +X vers la gauche de l'image,
-             +Z = ventre (plaques ocre), dos et piques vers -Z.
-- `Neck`   : de la base du cou vers la tete (+Y, 14 cm) ; +Z = gorge (plaques), -Z = nuque.
-- `UpperArm` / `Forearm` : de l'articulation vers la suivante (+Y, 28 / 26 cm) ; +X = EXTERIEUR du
-             bras (le moteur l'oriente vers l'exterieur de l'image), piques de ce cote.
-- `Hand`   : du poignet vers les doigts (+Y), main griffue ; +X = exterieur (pouce).
-- `Wing`   : aile (repere du torse, attache sur le dos, +X exterieur, -Y haut) ; une seule, dupliquee/retournee par le moteur.
-- `Shoulder` / `Elbow` / `Wrist` : articulations (spheres + piques) qui masquent les raccords.
+Repere du modele (cm) : celui de la camera au repos. +X = droite de l'image (gauche de la personne), +Y haut,
++Z vers la camera (ventre). Origine au milieu des epaules. Pose de repos : bras le long du corps.
 
-Les longueurs et la largeur d'epaules de repos (40 cm) sont celles du manifeste (`body.lengths`,
-`body.restShoulder`) : le moteur etire chaque piece selon l'ecart reel des points suivis.
-Memes materiaux que la tete (make_dragon.py) pour que la peau procedurale du moteur s'applique.
+Os (reperes de repos = ceux que le moteur calcule pour cette pose, cf. body-rig.js) :
+- `Torso`  : mi-epaules -> mi-hanches ; +X gauche de l'image, +Z ventre.
+- `Neck`   : base du cou -> sous la tete ; +Z gorge.
+- `UpperArmL/R`, `ForearmL/R` : articulation -> suivante ; +X exterieur du bras.
+- `HandL/R` : poignet -> doigts ; +Z paume, pouce en +X pour la main droite et en -X pour la gauche.
+- `WingL/R` : attache de l'aile sur le dos, repere du torse.
+`L` = gauche de la personne (+X du modele). Longueurs et largeur d'epaules de repos : celles du manifeste
+(`body.lengths`, `body.restShoulder`).
 
 Usage (Blender 4.x / 5.x) :
     blender -b -P scripts/blender/make_dragon_body.py -- [--render DOSSIER]
@@ -24,225 +25,287 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import camskin_lib as lib  # noqa: E402
-from camskin_lib import Vector, add_ellipsoid, add_tube, bezier  # noqa: E402
+from camskin_lib import Vector, add_tube, bezier, smoothstep  # noqa: E402
 
 lib.init_scene({
-    "peau": ((0.44, 0.075, 0.035), 0.5),
-    "peau_sombre": ((0.12, 0.02, 0.02), 0.55),
-    "ventre": ((0.9, 0.74, 0.42), 0.5),
-    "corne": ((0.3, 0.22, 0.16), 0.4),
-    "dent": ((0.93, 0.89, 0.78), 0.3),
-    "membrane": ((0.32, 0.045, 0.03), 0.6),
+    "peau": ((1.0, 1.0, 1.0), 0.55),  # couleur peinte par sommet
+    "corne": ((0.03, 0.022, 0.02), 0.5),
+    "membrane": ((0.07, 0.012, 0.01), 0.7),
 })
 lib.M["membrane"].use_backface_culling = False  # membrane visible des deux faces
+RED = Vector((0.3, 0.045, 0.022))
+DARK = Vector((0.035, 0.014, 0.012))
+GOLD = Vector((0.62, 0.38, 0.14))
 
-TORSO_LEN, NECK_LEN, UPPER_LEN, FORE_LEN = 45.0, 14.0, 28.0, 26.0
+TORSO_LEN, NECK_LEN, UPPER_LEN, FORE_LEN, HAND_LEN = 45.0, 14.0, 28.0, 26.0, 10.0
+SHOULDER_X = 23.0   # demi-largeur d'epaules de repos (40 cm) x ecartement du manifeste (1,15)
+NECK_BASE = 4.8     # hauteur de la base du cou au-dessus des epaules (neckBase x largeur d'epaules)
+UP, DOWN, RIGHT, FRONT = Vector((0, 1, 0)), Vector((0, -1, 0)), Vector((1, 0, 0)), Vector((0, 0, 1))
+SIDES = (("L", 1), ("R", -1))
+
+bones = [
+    ("Torso", (0, 0, 0), DOWN, -RIGHT, TORSO_LEN),
+    ("Neck", (0, NECK_BASE, 0), UP, RIGHT, NECK_LEN),
+    # Ailes : repere du torse, attache sur le dos (meme decalage que le moteur : 9 de cote, 3 plus bas, 11 en arriere).
+    ("WingL", (9, -3, -11), DOWN, -RIGHT, 20.0),
+    ("WingR", (-9, -3, -11), DOWN, -RIGHT, 20.0),
+]
+for tag, s in SIDES:
+    out = RIGHT * s
+    bones += [
+        (f"UpperArm{tag}", (SHOULDER_X * s, 0, 0), DOWN, out, UPPER_LEN),
+        (f"Forearm{tag}", (SHOULDER_X * s, -UPPER_LEN, 0), DOWN, out, FORE_LEN),
+        (f"Hand{tag}", (SHOULDER_X * s, -UPPER_LEN - FORE_LEN, 0), DOWN, out, HAND_LEN),
+    ]
+rig = lib.make_flat_rig("Rig", bones)
 
 
-def join(objs, name):
-    """Assemble des objets en un seul noeud (sans remaillage : les plaques restent nettes)."""
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in objs:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
-    bpy.ops.object.join()
-    obj = bpy.context.view_layer.objects.active
-    obj.name = name
-    obj.data.name = name
-    return obj
+def gauss(d, sigma):
+    return math.exp(-(d / sigma) ** 2)
 
 
-def spike(name, base, tip, radius, bend=(0, 0, 0), steps=7):
-    """Pique effile de `base` a `tip`, courbee par `bend` (decalage du point milieu)."""
+def mottle(p):
+    """Bruit stable par sommet (taches), entre 0 et 1 : meme recette que la tete."""
+    return (math.sin(p.x * 1.7 + p.z * 2.3) * math.sin(p.y * 2.1 - p.z * 1.3) * math.sin(p.x * 0.9 + p.y * 1.5) + 1) / 2
+
+
+def shade(c, p):
+    c = c * (0.78 + 0.44 * mottle(p))
+    return min(1.0, c.x), min(1.0, c.y), min(1.0, c.z)
+
+
+# --- Torse et cou : un seul tube, de sous la tete jusqu'aux hanches ---------------------------------
+# (y, demi-largeur, demi-profondeur, decalage vers l'avant, poids du cou)
+TORSO_RINGS = [
+    (23.0, 6.2, 6.6, -1.0, 1.0),
+    (16.0, 6.8, 7.2, -0.6, 1.0),
+    (10.0, 8.2, 8.2, -0.2, 0.85),
+    (5.5, 11.5, 9.8, 0.3, 0.6),
+    (2.0, 16.5, 11.0, 0.6, 0.3),
+    (-2.0, 20.0, 12.4, 1.0, 0.08),
+    (-8.0, 21.5, 14.2, 1.6, 0.0),   # poitrine
+    (-16.0, 20.5, 14.0, 1.4, 0.0),
+    (-25.0, 18.2, 12.6, 0.8, 0.0),  # taille
+    (-34.0, 17.2, 12.8, 0.9, 0.0),  # ventre
+    (-43.0, 16.4, 12.0, 0.5, 0.0),
+    (-50.0, 14.5, 10.5, 0.0, 0.0),
+]
+
+
+def torso_at(y):
+    """(demi-largeur, demi-profondeur, decalage) du tronc a la hauteur y."""
+    rows = TORSO_RINGS
+    if y >= rows[0][0]:
+        return rows[0][1:4]
+    for a, b in zip(rows, rows[1:]):
+        if y >= b[0]:
+            t = (a[0] - y) / (a[0] - b[0])
+            return tuple(a[k] + (b[k] - a[k]) * t for k in (1, 2, 3))
+    return rows[-1][1:4]
+
+
+torso = lib.build_tube("Torse", [
+    dict(c=(0, y, cz), x=RIGHT, z=FRONT, rx=rx, rz=rz, e=0.9, w={"Neck": wn, "Torso": 1 - wn})
+    for y, rx, rz, cz, wn in TORSO_RINGS
+], ["peau"], around=16, subdiv=2)
+
+
+def belly(p, n):
+    """Poids des plaques ventrales : bande centrale de la face avant, de la gorge au bas du ventre."""
+    half = 0.55 * torso_at(p.y)[0]
+    return smoothstep(0.25, 0.7, n.z) * smoothstep(half, half * 0.7, abs(p.x))
+
+
+def torso_relief(p, n):
+    d = 0.0
+    # Plaques ventrales : bourrelets horizontaux empiles (ecailles larges du dessous), sillon entre deux plaques.
+    d += 0.9 * belly(p, n) * (abs(math.sin(math.pi * (p.y + 1.0) / 5.6)) ** 0.6 - 0.35)
+    for s in (1, -1):
+        d += 1.3 * gauss((p - Vector((s * 9.5, -9.0, 13.0))).length, 6.5)         # pectoraux
+        d += 1.0 * gauss(lib.dist_to_polyline(p, [Vector((s * 5, 3, 8)), Vector((s * 16, 0.5, 9))]), 2.4)  # clavicule
+        d += 1.4 * gauss((p - Vector((s * 10.0, -8.0, -12.0))).length, 6.0)        # omoplate
+        d += 0.8 * gauss(lib.dist_to_polyline(p, [Vector((s * 4, 20, 4)), Vector((s * 6, 6, 6))]), 1.6)    # tendons du cou
+    d -= 0.9 * gauss(abs(p.x), 2.0) * smoothstep(0.2, 0.8, -n.z) * smoothstep(8.0, -2.0, p.y)   # gouttiere de la colonne
+    return d
+
+
+lib.sculpt(torso, torso_relief)
+
+
+def torso_colour(p, n):
+    c = RED.lerp(DARK, min(1.0, 0.85 * smoothstep(0.1, 0.8, -n.z) + 0.3 * smoothstep(-0.3, 0.6, n.y)))
+    plate = belly(p, n)
+    groove = 1 - abs(math.sin(math.pi * (p.y + 1.0) / 5.6)) ** 0.6
+    c = c.lerp(GOLD * (1 - 0.55 * groove), 0.92 * plate)
+    return shade(c, p)
+
+
+lib.paint(torso, torso_colour, "peau")
+skinned = [torso]
+spikes = []
+
+
+def spike(bone, base, tip, radius, bend=(0, 0, 0), steps=7, segments=8):
     base, tip = Vector(base), Vector(tip)
     mid = (base + tip) / 2 + Vector(bend)
-    return add_tube(name, bezier(base, mid, tip, steps), [radius * (1 - i / (steps - 1)) ** 0.9 + 0.03 for i in range(steps)], ["corne"], segments=8)
+    obj = add_tube("pic", bezier(base, mid, tip, steps), [radius * (1 - i / (steps - 1)) ** 0.9 + 0.03 for i in range(steps)], ["corne"], segments=segments)
+    spikes.append(lib.rigid(obj, bone))
 
 
-def surface_z(y, cy, ry, rz, ky=1.0, kz=1.0):
-    """z de la surface avant d'un ellipsoide (x=0), exposants d'ecrasement `ky`/`kz` (cf. ellipsoid_bm)."""
-    inner = max(0.0, 1 - (abs(y - cy) / ry) ** (2 / ky))
-    return rz * inner ** (kz / 2)
+# Epines dorsales : de la nuque au bas du dos, couchees vers le bas comme la criniere de la tete.
+for y, size in ((18.0, 0.8), (13.0, 0.9), (8.0, 1.0), (2.0, 1.25), (-5.0, 1.4), (-12.0, 1.35), (-19.0, 1.2), (-26.0, 1.05), (-33.0, 0.9), (-40.0, 0.75)):
+    rx, rz, cz = torso_at(y)
+    base = Vector((0, y, cz - rz + 0.8))
+    spike("Neck" if y > 6 else "Torso", base, base + Vector((0, -5.5 * size, -5.0 * size)), 1.25 * size, bend=(0, 1.2 * size, -1.0 * size))
+# Rangee d'epines plus petites de part et d'autre de la colonne, et pointes des epaules.
+for s in (1, -1):
+    for y, size in ((-1.0, 0.7), (-9.0, 0.8), (-17.0, 0.7), (-25.0, 0.6)):
+        rx, rz, cz = torso_at(y)
+        base = Vector((s * 6.5, y, cz - rz * 0.88))
+        spike("Torso", base, base + Vector((s * 1.6 * size, -3.6 * size, -3.6 * size)), 0.9 * size)
+
+# --- Bras : un tube de l'epaule au poignet, la peau se plie au coude --------------------------------
+# (distance depuis l'epaule, rayon exterieur/interieur, rayon avant/arriere)
+ARM_RINGS = [(-4.5, 6.2, 6.2), (0.0, 8.8, 8.6), (5.0, 9.0, 8.9), (12.0, 7.8, 8.2), (20.0, 6.7, 6.9), (25.0, 6.3, 6.4),
+             (28.0, 6.4, 6.6), (31.0, 6.6, 6.6), (36.0, 6.8, 6.9), (44.0, 5.8, 5.9), (50.0, 5.0, 5.0), (53.0, 4.7, 4.6), (56.0, 4.4, 4.2)]
 
 
-# --- Torse -------------------------------------------------------------------------------
-CHEST = (0.0, 12.0, 0.0), (20.5, 17.0, 12.5), (0.85, 1.0, 0.9)
-BELLY = (0.0, 33.0, 0.0), (15.0, 20.0, 9.5), (1.0, 1.0, 1.0)
-mass = [
-    add_ellipsoid("TorsoPoitrine", CHEST[0], CHEST[1], ["peau"], squash=CHEST[2]),
-    add_ellipsoid("TorsoVentre", BELLY[0], BELLY[1], ["peau"]),
-    add_ellipsoid("TorsoBaseCou", (0, -3.5, -1.0), (10.5, 7.0, 8.5), ["peau"]),
-]
-torso_mass = lib.merge_blend(mass, "TorsoMasse", voxel=0.7, iterations=8)
+def arm_weights(d, tag):
+    elbow = smoothstep(UPPER_LEN - 5.0, UPPER_LEN + 5.0, d)
+    wrist = smoothstep(UPPER_LEN + FORE_LEN - 3.5, UPPER_LEN + FORE_LEN + 3.5, d)
+    return {f"UpperArm{tag}": 1 - elbow, f"Forearm{tag}": elbow * (1 - wrist), f"Hand{tag}": elbow * wrist}
 
 
-def torso_front(y):
-    return max(surface_z(y, CHEST[0][1], CHEST[1][1], CHEST[1][2], CHEST[2][1], CHEST[2][2]),
-               surface_z(y, BELLY[0][1], BELLY[1][1], BELLY[1][2]))
+for tag, s in SIDES:
+    out = RIGHT * s
+    back = out.cross(DOWN)          # +Z du repere du bras
+    shoulder = Vector((SHOULDER_X * s, 0, 0))
+    arm = lib.build_tube(f"Bras{tag}", [
+        dict(c=shoulder + DOWN * d, x=out, z=back, rx=rx, rz=rz, w=arm_weights(d, tag)) for d, rx, rz in ARM_RINGS
+    ], ["peau"], around=12, subdiv=2)
 
+    def arm_relief(p, n, shoulder=shoulder, out=out):
+        d = -(p.y - shoulder.y)
+        r = 0.0
+        r += 1.2 * gauss((p - (shoulder + DOWN * 10 + FRONT * 5)).length, 6.0)          # biceps
+        r += 1.0 * gauss((p - (shoulder + DOWN * 37 + out * 4)).length, 6.0)            # muscle de l'avant-bras
+        r += 0.9 * gauss((p - (shoulder + DOWN * UPPER_LEN - FRONT * 5)).length, 3.0)   # pointe du coude
+        r -= 0.5 * gauss(d - UPPER_LEN, 2.2) * smoothstep(0.0, 0.8, n.z)                # pli du coude
+        return r
 
-def torso_half_width(y):
-    best = 0.0
-    for (cx, cy, cz), (rx, ry, rz), (kx, ky, kz) in (CHEST, BELLY):
-        inner = 1 - (abs(y - cy) / ry) ** (2 / ky)
-        if inner > 0:
-            best = max(best, rx * inner ** (kx / 2))
-    return best
+    lib.sculpt(arm, arm_relief)
+    lib.paint(arm, lambda p, n, out=out: shade(RED.lerp(DARK, min(1.0, 0.75 * smoothstep(0.0, 0.8, n.dot(out)) + 0.5 * smoothstep(0.1, 0.8, -n.z))), p))
+    skinned.append(arm)
+    # Epines : pointe de l'epaule, coude, crete de l'avant-bras (cote exterieur).
+    spike(f"UpperArm{tag}", shoulder + out * 6.5 + UP * 2, shoulder + out * 13 + UP * 6.5 - FRONT * 3, 1.6, bend=(0, 1.5, 0))
+    spike(f"UpperArm{tag}", shoulder + out * 7.5 + DOWN * 3, shoulder + out * 13 + DOWN * 1 - FRONT * 4, 1.25)
+    spike(f"UpperArm{tag}", shoulder + out * 6.5 + DOWN * 12, shoulder + out * 10.5 + DOWN * 15 - FRONT * 3, 1.0)
+    spike(f"Forearm{tag}", shoulder + DOWN * (UPPER_LEN + 0.5) - FRONT * 5.2, shoulder + DOWN * (UPPER_LEN - 7) - FRONT * 12, 1.5, bend=(0, -1.5, 0))
+    for k, d in enumerate((34.0, 39.5, 45.0, 50.0)):
+        size = 1.0 - 0.15 * k
+        base = shoulder + DOWN * d + out * (5.8 - 0.3 * k)
+        spike(f"Forearm{tag}", base, base + out * 4.6 * size + UP * 2.4 * size, 0.95 * size)
 
+    # --- Main griffue : modelee comme une main DROITE (pouce +X, doigts +Y, paume +Z), puis amenee dans le repere
+    # de l'os ; la gauche est son miroir. Elle doit recouvrir une main suivie point par point : poignet a l'origine,
+    # base des doigts vers y=7,4, bout des doigts vers y=14,5 (cf. docs/camskin-3d.md, patron de patte).
+    H = f"Hand{tag}"
+    F = f"Forearm{tag}"
+    palm = lib.build_tube(f"Paume{tag}", [
+        dict(c=(0, -2.5, 0), x=RIGHT, z=FRONT, rx=4.3, rz=4.0, w={F: 0.6, H: 0.4}),
+        dict(c=(0, 0.0, 0), x=RIGHT, z=FRONT, rx=4.5, rz=3.5, w={F: 0.25, H: 0.75}),
+        dict(c=(0, 2.6, 0), x=RIGHT, z=FRONT, rx=5.2, rz=3.0, e=0.9, w={H: 1.0}),
+        dict(c=(0, 5.4, 0), x=RIGHT, z=FRONT, rx=5.7, rz=2.8, e=0.85, w={H: 1.0}),
+        dict(c=(0, 7.6, 0), x=RIGHT, z=FRONT, rx=5.4, rz=2.4, e=0.85, w={H: 1.0}),
+    ], ["peau"], around=12, subdiv=2, cap=0.5)
+    parts = [palm]
+    for x, tilt in ((-3.3, -0.07), (0.0, 0.0), (3.3, 0.07)):
+        base = Vector((x, 6.6, 0))
+        knuckle = Vector((x * 1.08 + tilt * 6, 11.0, 0.5))
+        tip = Vector((x * 1.16 + tilt * 11, 14.4, 1.4))
+        parts.append(lib.rigid(add_tube("doigt", bezier(base, knuckle, tip, 7), [2.05, 2.0, 1.95, 1.8, 1.6, 1.4, 1.15], ["peau"], segments=10), H))
+        parts.append(lib.rigid(add_tube("griffe", bezier(tip - Vector((0, 0.6, 0)), tip + Vector((tilt * 2, 2.2, 1.9)), tip + Vector((tilt * 3, 3.6, 3.4)), 6),
+                                        [1.0, 0.85, 0.65, 0.45, 0.25, 0.04], ["corne"], segments=8), H))
+    thumb_tip = Vector((8.6, 8.4, 1.0))
+    parts.append(lib.rigid(add_tube("pouce", bezier((3.6, 2.6, 0), (6.8, 4.8, 0.5), thumb_tip, 6), [2.2, 2.0, 1.8, 1.6, 1.4, 1.15], ["peau"], segments=10), H))
+    parts.append(lib.rigid(add_tube("griffe", bezier(thumb_tip - Vector((0.4, 0.4, 0)), thumb_tip + Vector((1.6, 1.8, 1.4)), thumb_tip + Vector((2.2, 3.0, 2.8)), 6),
+                                    [0.95, 0.8, 0.6, 0.42, 0.24, 0.04], ["corne"], segments=8), H))
+    hand = lib.join_objects(parts, f"HandMesh{tag}")
+    # Dos de la main sombre, paume plus claire.
+    lib.paint(hand, lambda p, n: shade(RED.lerp(DARK, 0.7 * smoothstep(0.0, 0.8, -n.z)).lerp(GOLD, 0.35 * smoothstep(0.3, 0.9, n.z)), p))
+    wrist = shoulder + DOWN * (UPPER_LEN + FORE_LEN)
+    lib.place(hand, wrist, out, DOWN, back, mirror=(s > 0))
+    skinned.append(hand)
 
-torso_parts = [torso_mass]
-# Plaques du ventre : bandes ocre posees sur la face avant, de la poitrine au bas du ventre.
-for i, y in enumerate((4.0, 10.0, 16.0, 22.0, 28.0, 34.0, 40.0, 46.0)):
-    z = torso_front(y)
-    width = min(torso_half_width(y) * 0.42, 9.0 - 0.25 * i)
-    torso_parts.append(add_ellipsoid(f"PlaqueVentre{i}", (0, y, z - 1.0), (width, 2.5, 1.7), ["ventre"], rot=(10, 0, 0)))
-# Piques dorsales le long de la colonne, de la nuque vers le bas du dos.
-for i, y in enumerate((-2.0, 5.0, 12.0, 19.0, 26.0, 33.0, 40.0)):
-    size = 1.1 - 0.06 * i
-    back = -torso_front(y) + 0.8
-    torso_parts.append(spike(f"PiqueDos{i}", (0, y, back), (0, y - 3.4 * size, back - 4.2 * size), 1.3 * size))
-torso = join(torso_parts, "Torso")
+    # --- Aile : bras d'aile, trois doigts, membrane ; modelee pour le cote droit (repere du torse : +X exterieur,
+    # +Y vers le bas, -Z vers l'arriere), miroir pour le cote gauche. Rigide sur son os : le moteur la fait battre.
+    W = f"Wing{tag}"
+    elbow_w = Vector((34, -46, -6))
+    tips = [Vector((70, -54, -10)), Vector((66, -28, -10)), Vector((50, -2, -8))]
+    low = Vector((3, 16, -1))
+    wing = [lib.rigid(add_tube("aile", bezier((0, 0, 0), (13, -25, -2), elbow_w, 10), [2.8, 2.6, 2.3, 2.0, 1.8, 1.7, 1.6, 1.5, 1.4, 1.3], ["peau"], segments=10), W)]
+    for k, tip in enumerate(tips):
+        wing.append(lib.rigid(add_tube("aile", bezier(elbow_w, (elbow_w + tip) / 2 + Vector((0, 0, -1.5)), tip, 8),
+                                       [1.5 - 0.1 * k, 1.3, 1.1, 0.95, 0.8, 0.62, 0.46, 0.3], ["peau"], segments=8), W))
+        wing.append(lib.rigid(add_tube("aile", [tip, tip + (tip - elbow_w).normalized() * 2.2, tip + (tip - elbow_w).normalized() * 4.4], [0.6, 0.4, 0.04], ["corne"], segments=8), W))
+    wing.append(lib.rigid(add_tube("aile", [elbow_w, elbow_w + Vector((1.5, -4, 0)), elbow_w + Vector((3.5, -8, 0.5))], [1.1, 0.7, 0.04], ["corne"], segments=8), W))
+    # Membrane : eventail depuis le coude de l'aile, bords festonnes entre les doigts.
+    outline = [Vector((0, 0, 0)), elbow_w]
+    edge = tips + [low]
+    for a, b in zip(edge, edge[1:]):
+        for t in (0.0, 0.25, 0.5, 0.75):
+            sag = math.sin(math.pi * t) * 0.16
+            point = a.lerp(b, t)
+            outline.append(point + (elbow_w - point) * sag + Vector((0, 0, -0.6 * math.sin(math.pi * t))))
+    outline.append(low)
+    bm = bmesh.new()
+    verts = [bm.verts.new(p) for p in outline]
+    hub = bm.verts.new(elbow_w + Vector((0, 4, -1.5)))
+    for a, b in zip(verts[1:], verts[2:] + [verts[0]]):
+        bm.faces.new((hub, a, b))
+    bm.faces.new((hub, verts[0], verts[1]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    wing.append(lib.rigid(lib.make_object("membrane", bm, ["membrane"]), W))
+    wing_obj = lib.join_objects(wing, f"Aile{tag}")
+    lib.paint(wing_obj, lambda p, n: shade(RED.lerp(DARK, 0.6), p))
+    lib.place(wing_obj, (9 * s, -3, -11), -RIGHT, DOWN, FRONT, mirror=(s > 0))
+    skinned.append(wing_obj)
 
-# --- Cou ---------------------------------------------------------------------------------
-neck_parts = [add_tube("CouTube", bezier((0, -1.5, 0.3), (0, 7, 0.6), (0, NECK_LEN + 3, 0.2), 8), [9.6, 8.4, 7.6, 7.2, 7.0, 6.9, 6.9, 7.0],
-                       ["peau"], segments=20)]
-for i, y in enumerate((1.5, 5.0, 8.5, 12.0)):
-    neck_parts.append(add_ellipsoid(f"PlaqueCou{i}", (0, y, 7.6 - 0.15 * i), (4.4 - 0.2 * i, 1.7, 1.5), ["ventre"], rot=(8, 0, 0)))
-for i, y in enumerate((1.0, 5.0, 9.0, 13.0)):
-    neck_parts.append(spike(f"PiqueCou{i}", (0, y, -6.8), (0, y - 2.6, -10.4 + 0.5 * i), 1.0))
-neck = join(neck_parts, "Neck")
-
-# --- Bras --------------------------------------------------------------------------------
-# +X = exterieur : les piques sont de ce cote.
-upper_parts = [
-    add_tube("BrasTube", bezier((0, 0, 0), (0, 12, 0), (0, UPPER_LEN, 0), 10), [6.5, 7.1, 7.3, 7.0, 6.6, 6.2, 5.9, 5.6, 5.4, 5.3],
-             ["peau"], segments=18),
-    add_ellipsoid("Biceps", (0, 11, 1.0), (7.4, 8.5, 6.6), ["peau"]),
-]
-for i, y in enumerate((7.0, 13.0, 19.0, 24.0)):
-    size = 1.0 - 0.12 * i
-    upper_parts.append(spike(f"PiqueBras{i}", (6.0 - 0.2 * i, y, 0), (10.6 * size + 2, y - 1.6 * size, 0), 1.1 * size))
-upper = join(upper_parts, "UpperArm")
-
-fore_parts = [
-    add_tube("AvantBrasTube", bezier((0, 0, 0), (0, 9, 0), (0, FORE_LEN, 0), 10), [5.3, 5.8, 6.0, 5.9, 5.5, 5.1, 4.8, 4.6, 4.5, 4.4],
-             ["peau"], segments=18),
-    add_ellipsoid("BracerBande", (0, 17.0, 0), (6.4, 1.8, 6.4), ["peau_sombre"]),
-    add_ellipsoid("BracerBande2", (0, 21.0, 0), (5.8, 1.5, 5.8), ["peau_sombre"]),
-]
-for i, y in enumerate((5.0, 10.0, 15.0, 20.0)):
-    size = 1.0 - 0.14 * i
-    fore_parts.append(spike(f"PiqueAvantBras{i}", (5.2, y, 0), (9.6 * size + 1.5, y + 1.4 * size, 0), 1.0 * size))
-fore = join(fore_parts, "Forearm")
-
-# Main griffue, pleine : elle doit RECOUVRIR une main humaine suivie point par point (poignet a l'origine,
-# base des doigts vers y=7,4, bout des doigts vers y=14,5 ; voir body-rig.js, palmReach). Paume large et
-# longue, dos de main bombe jusqu'a la base des doigts, trois gros doigts serres (pas de jour entre eux)
-# + pouce epais sur le cote exterieur, griffes recourbees vers la paume (+Z).
-hand_parts = [
-    add_ellipsoid("Paume", (0, 4.4, 0), (5.4, 5.2, 2.7), ["peau"]),
-    add_ellipsoid("DosMain", (0, 7.2, -0.2), (5.0, 3.4, 2.3), ["peau"]),
-]
-for i, (x, tilt) in enumerate(((-3.1, -0.07), (0.0, 0.0), (3.1, 0.07))):
-    base = Vector((x, 7.0, 0))
-    knuckle = Vector((x * 1.08 + tilt * 6, 11.2, 0.4))
-    tip = Vector((x * 1.16 + tilt * 11, 14.6, 1.3))
-    hand_parts.append(add_tube(f"Doigt{i}", bezier(base, knuckle, tip, 7), [2.0, 1.95, 1.85, 1.7, 1.5, 1.3, 1.1], ["peau"], segments=10))
-    hand_parts.append(add_ellipsoid(f"Phalange{i}", tuple(knuckle), (2.0, 1.5, 1.8), ["peau"]))
-    claw_tip = tip + Vector((tilt * 3, 3.4, 1.9))
-    hand_parts.append(spike(f"Griffe{i}", tip, claw_tip, 1.05, bend=(0, 0, 1.1)))
-thumb_base = Vector((4.0, 3.0, 0))
-thumb_tip = Vector((8.8, 8.6, 0.8))
-hand_parts.append(add_tube("Pouce", bezier(thumb_base, (6.8, 5.0, 0.4), thumb_tip, 6), [2.1, 1.9, 1.7, 1.5, 1.3, 1.1], ["peau"], segments=10))
-hand_parts.append(spike("GriffePouce", thumb_tip, thumb_tip + Vector((2.0, 2.8, 1.3)), 0.95, bend=(0, 0, 0.8)))
-hand = join(hand_parts, "Hand")
-
-# --- Articulations -----------------------------------------------------------------------
-shoulder = join([
-    add_ellipsoid("EpauleBoule", (0, 0, 0), (7.6, 7.2, 7.4), ["peau"]),
-    spike("EpaulePique0", (5.5, -1.0, 0), (12.4, -4.6, 0), 1.7, bend=(0, -1.2, 0)),
-    spike("EpaulePique1", (4.2, -3.8, 1.0), (7.6, -11.4, 1.0), 1.4, bend=(0.6, 0, 0)),
-    spike("EpaulePique2", (4.8, 1.4, -1.0), (11.0, 3.6, -1.0), 1.2),
-], "Shoulder")
-elbow = join([
-    add_ellipsoid("CoudeBoule", (0, 0, 0), (5.9, 5.6, 5.8), ["peau"]),
-    spike("CoudePique", (3.6, -1.6, 0), (11.4, -6.4, 0), 1.6, bend=(0.8, -1.4, 0)),
-], "Elbow")
-wrist = join([
-    add_ellipsoid("PoignetBoule", (0, 0, 0), (4.7, 3.4, 4.6), ["peau_sombre"]),
-    spike("PoignetPique", (3.4, 0.4, 0), (7.2, -2.4, 0), 0.9),
-], "Wrist")
-
-# --- Aile ----------------------------------------------------------------------------------
-# Repere du torse (cf. Torso) : origine a l'attache sur le dos, +X vers l'exterieur, -Y vers le haut,
-# -Z vers l'arriere. Un seul noeud `Wing` : le moteur le duplique et le retourne (echelle X negative)
-# pour l'autre cote, et le fait battre autour de l'axe Z du torse.
-import bmesh  # noqa: E402
-
-WRIST = Vector((32, -44, -5))
-TIPS = [Vector((64, -50, -9)), Vector((60, -26, -9)), Vector((46, -3, -7))]
-BODY_LOW = Vector((3, 14, -1))
-wing_parts = [add_tube("AileBras", bezier((0, 0, 0), (12, -24, -2), WRIST, 10), [2.6, 2.4, 2.1, 1.9, 1.7, 1.6, 1.5, 1.4, 1.3, 1.2],
-                       ["peau"], segments=10)]
-for i, tip in enumerate(TIPS):
-    wing_parts.append(add_tube(f"AileDoigt{i}", bezier(WRIST, (WRIST + tip) / 2 + Vector((0, 0, -1.5)), tip, 8),
-                               [1.4 - 0.1 * i, 1.2, 1.05, 0.9, 0.75, 0.6, 0.45, 0.3], ["peau"], segments=8))
-    wing_parts.append(spike(f"AileGriffe{i}", tip, tip + (tip - WRIST).normalized() * 4.0, 0.6))
-wing_parts.append(spike("AileGriffePoignet", WRIST, WRIST + Vector((3, -7, 0)), 1.0))
-# Membrane : eventail depuis le poignet, bords festonnes entre les extremites.
-outline = [Vector((0, 0, 0)), WRIST]
-ring = TIPS + [BODY_LOW]
-for a, b in zip(ring, ring[1:]):
-    outline.extend([a, (a + b) / 2 + (WRIST - (a + b) / 2) * 0.14 + Vector((0, 0, -0.5))])
-outline.append(BODY_LOW)
-bm = bmesh.new()
-verts = [bm.verts.new(p) for p in outline]
-hub = bm.verts.new(WRIST + Vector((0, 4, -1.5)))
-for a, b in zip(verts[1:], verts[2:] + [verts[0]]):
-    bm.faces.new((hub, a, b))
-bm.faces.new((hub, verts[0], verts[1]))
-bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-for f in bm.faces:
-    f.material_index = 0
-wing_parts.append(lib.make_object("AileMembrane", bm, ["membrane"]))
-wing = join(wing_parts, "Wing")
-
-# --- Mise en page des pieces (decor seulement : le moteur positionne chaque noeud) ------------
-LAYOUT = {"Torso": (-70, 0, 0), "Neck": (-30, 0, 0), "UpperArm": (0, 0, 0), "Forearm": (22, 0, 0), "Hand": (44, 0, 0),
-          "Wing": (-30, 60, 0), "Shoulder": (62, 0, 0), "Elbow": (80, 0, 0), "Wrist": (96, 0, 0)}
-for part in (torso, neck, upper, fore, hand, wing, shoulder, elbow, wrist):
-    part.location = lib.to_blender(LAYOUT[part.name])
+skinned.append(lib.join_objects(spikes, "Epines"))
+for obj in skinned:
+    lib.skin(obj, rig)
 
 lib.export_glb(os.path.join(lib.ROOT, "assets", "camskin", "skins", "dragon"), "dragon-body.glb")
 
-# --- Apercu : les pieces cote a cote, vues de face (+Y du modele vers le haut) et de profil ---------
+# --- Apercu : pose de repos (bras le long du corps), de face, de trois-quarts et de dos --------------
 if lib.RENDER_DIR:
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x = 1600
-    scene.render.resolution_y = 700
+    scene.render.resolution_x = 900
+    scene.render.resolution_y = 900
     scene.world = bpy.data.worlds.new("w")
     scene.world.use_nodes = True
     scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.33, 0.38, 0.45, 1)
-    for name, loc, energy in (("key", (20, -60, 60), 9000), ("fill", (-60, -30, 20), 3500)):
+    for name, loc, energy in (("key", (60, -120, 80), 60000), ("fill", (-110, -60, 20), 22000), ("back", (0, 130, 60), 30000)):
         light = bpy.data.objects.new(name, bpy.data.lights.new(name, "POINT"))
         light.data.energy = energy
         light.location = loc
         scene.collection.objects.link(light)
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     cam.data.type = "ORTHO"
-    cam.data.ortho_scale = 190
+    cam.data.ortho_scale = 150
     scene.collection.objects.link(cam)
     scene.camera = cam
     os.makedirs(lib.RENDER_DIR, exist_ok=True)
-    centre = Vector((10, 0, 22))
-    for label, yaw in (("face", 0), ("profil", 90), ("dos", 180)):
+    centre = Vector((0, 0, -18))
+    for label, yaw in (("face", 0), ("trois-quarts", 35), ("dos", 180)):
         yr = math.radians(yaw)
-        cam.location = centre + Vector((math.sin(yr), -math.cos(yr), 0)) * 200
+        cam.location = centre + Vector((math.sin(yr), -math.cos(yr), 0.15)) * 300
         cam.rotation_euler = (centre - cam.location).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = os.path.join(lib.RENDER_DIR, f"dragon-body-{label}.png")
         bpy.ops.render.render(write_still=True)

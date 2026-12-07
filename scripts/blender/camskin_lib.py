@@ -652,6 +652,93 @@ def set_jaw(rig, degrees):
     bone.rotation_euler = (math.radians(degrees), 0, 0)
 
 
+# --- Corps : membres en tubes continus, skinnes sur des os "a plat" ---------------------------
+# Le moteur (skin3d.js) place chaque os du corps directement dans le repere de la camera : origine sur une
+# articulation suivie, +Y vers la suivante, echelle propre. Les os n'ont donc PAS de parent, et leur repere
+# de repos est exactement celui que le moteur calcule pour la pose de repos (cf. docs/camskin-3d.md, "Corps").
+def make_flat_rig(name, bones):
+    """Armature sans hierarchie. `bones` : (nom, origine, axe Y, axe X, longueur), vecteurs en repere glTF."""
+    arm = bpy.data.armatures.new(name)
+    rig = bpy.data.objects.new(name, arm)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for bone_name, head, y_axis, x_axis, length in bones:
+        head, y_axis, x_axis = Vector(head), Vector(y_axis).normalized(), Vector(x_axis).normalized()
+        bone = arm.edit_bones.new(bone_name)
+        bone.head = to_blender(head)
+        bone.tail = to_blender(head + y_axis * length)
+        bone.align_roll(to_blender(x_axis.cross(y_axis)))
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for bone_name, _head, _y, x_axis, _length in bones:
+        got = arm.bones[bone_name].x_axis
+        if got.dot(to_blender(Vector(x_axis).normalized())) < 0.99:
+            raise RuntimeError(f"os {bone_name} : axe X de repos inattendu {tuple(got)}")
+    return rig
+
+
+def build_tube(name, rings, mats, around=12, subdiv=2, cap=0.6):
+    """Tube continu a sections elliptiques, ferme aux deux bouts, lisse par subdivision.
+    `rings` : dicts { c: centre, x / z: axes unitaires de la section, rx, rz, e: exposant (1 = ellipse, < 1 = plus
+    carre), w: { os: poids } }. Les groupes de sommets des os sont poses (a attacher ensuite avec `skin`)."""
+    bm = bmesh.new()
+    weights = {}
+    loops = []
+    for ring in rings:
+        c, ax, az, e = Vector(ring["c"]), Vector(ring["x"]), Vector(ring["z"]), ring.get("e", 1.0)
+        loop = []
+        for j in range(around):
+            a = 2 * math.pi * j / around
+            cs, sn = math.cos(a), math.sin(a)
+            v = bm.verts.new(c + ax * (math.copysign(abs(cs) ** e, cs) * ring["rx"]) + az * (math.copysign(abs(sn) ** e, sn) * ring["rz"]))
+            weights[v] = ring["w"]
+            loop.append(v)
+        loops.append(loop)
+    for a, b in zip(loops, loops[1:]):
+        for j in range(around):
+            k = (j + 1) % around
+            bm.faces.new((a[j], a[k], b[k], b[j]))
+    for loop, ring, neighbour in ((loops[0], rings[0], rings[1]), (loops[-1], rings[-1], rings[-2])):
+        axis = (Vector(ring["c"]) - Vector(neighbour["c"])).normalized()
+        pole = bm.verts.new(Vector(ring["c"]) + axis * (min(ring["rx"], ring["rz"]) * cap))
+        weights[pole] = ring["w"]
+        for j in range(around):
+            bm.faces.new((loop[j], loop[(j + 1) % around], pole))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    per_vertex = [weights[v] for v in bm.verts]
+    obj = make_object(name, bm, mats)
+    for index, w in enumerate(per_vertex):
+        for bone, value in w.items():
+            if value > 0:
+                (obj.vertex_groups.get(bone) or obj.vertex_groups.new(name=bone)).add([index], value, "REPLACE")
+    if subdiv:
+        bpy.context.view_layer.objects.active = obj
+        mod = obj.modifiers.new("subdiv", "SUBSURF")
+        mod.levels = subdiv
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    obj.data.polygons.foreach_set("use_smooth", [True] * len(obj.data.polygons))
+    return obj
+
+
+def rigid(obj, bone):
+    """Marque une piece rigide : tous ses sommets suivent `bone` (a fusionner puis attacher avec `skin`)."""
+    obj.vertex_groups.new(name=bone).add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
+    return obj
+
+
+def place(obj, origin, x_axis, y_axis, z_axis, mirror=False):
+    """Amene un objet modele dans un repere local (x, y, z) vers le repere du modele. `mirror` retourne d'abord
+    l'axe X local (piece gauche tiree d'une piece droite) ; les faces sont alors remises a l'endroit."""
+    origin, x_axis, y_axis, z_axis = Vector(origin), Vector(x_axis), Vector(y_axis), Vector(z_axis)
+    for v in obj.data.vertices:
+        g = gltf_co(v.co)
+        v.co = blender_co(origin + x_axis * (-g.x if mirror else g.x) + y_axis * g.y + z_axis * g.z)
+    if mirror:
+        obj.data.flip_normals()
+    obj.data.update()
+    return obj
+
+
 # --- Export et apercus -------------------------------------------------------------------
 def export_glb(out_dir, filename):
     os.makedirs(out_dir, exist_ok=True)

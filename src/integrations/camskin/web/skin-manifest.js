@@ -291,6 +291,22 @@ export function smoothingFactor(dt, tau) {
 }
 
 /**
+ * Constante de temps (s) du lissage de la pose de la tete, selon l'ecart entre la pose affichee et la pose
+ * mesuree. Tete immobile : l'ecart n'est que le bruit du suivi, on lisse fort (plus de tremblement). Geste
+ * franc : l'ecart grandit, on suit presque sans retard. Remplace une constante unique, qui tremblait au
+ * repos OU trainait en mouvement.
+ * @param {number} distanceCm ecart de position (cm)
+ * @param {number} angleDeg ecart d'orientation (degres)
+ * @param {{ rest?: number, moving?: number }} [tau] constantes de temps au repos et en mouvement
+ */
+export function adaptivePoseTau(distanceCm, angleDeg, { rest = 0.09, moving = 0.018 } = {}) {
+  const ramp = (value, lo, hi) => Math.min(1, Math.max(0, (value - lo) / (hi - lo)));
+  const motion = Math.max(ramp(distanceCm, 0.12, 1.2), ramp(angleDeg, 0.35, 3.5));
+  const eased = motion * motion * (3 - 2 * motion);
+  return rest + (moving - rest) * eased;
+}
+
+/**
  * Valide la pose faciale (matrice 4x4 colonne-major) et les blendshapes d'une trame recue.
  * @returns {{ pose?: number[], blend?: Record<string, number>, lip?: number }|null} champs nettoyes, ou null si invalides
  */
