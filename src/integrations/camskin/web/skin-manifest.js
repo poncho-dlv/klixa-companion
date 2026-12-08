@@ -59,6 +59,8 @@ function normalizeBody(raw) {
     thickness: optionalNumber(raw.thickness, 1, 0.3, 3),
     armThickness: optionalNumber(raw.armThickness, 1, 0.3, 3),
     torsoWidth: optionalNumber(raw.torsoWidth, 1, 0.3, 3),
+    // Recul du torse dans la profondeur de rendu (cm, corps skinne avec un maillage `TorsoMesh`) : 0 = aucun.
+    torsoRecess: optionalNumber(raw.torsoRecess, 0, 0, 40),
     shoulderSpread: optionalNumber(raw.shoulderSpread, 1.15, 0.8, 1.8),
     depthGain: optionalNumber(raw.depthGain, 0.6, -1.5, 1.5),
     restShoulder: optionalNumber(raw.restShoulder, 40, 10, 100),

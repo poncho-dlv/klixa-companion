@@ -75,6 +75,7 @@
     "thickness": 1.0,
     "armThickness": 1.0,
     "torsoWidth": 1.0,
+    "torsoRecess": 16,
     "shoulderSpread": 1.15,
     "armRadius": 6,
     "front": { "onCm": 10, "offCm": 16 },
@@ -92,8 +93,8 @@
     "restShoulder": 40,
     "neckAnchor": [
       0,
-      -13,
-      -3
+      -11.5,
+      -11
     ],
     "neckBase": 0.12,
     "lengths": {

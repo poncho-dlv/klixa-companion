@@ -657,21 +657,26 @@ def set_jaw(rig, degrees):
 # articulation suivie, +Y vers la suivante, echelle propre. Les os n'ont donc PAS de parent, et leur repere
 # de repos est exactement celui que le moteur calcule pour la pose de repos (cf. docs/camskin-3d.md, "Corps").
 def make_flat_rig(name, bones):
-    """Armature sans hierarchie. `bones` : (nom, origine, axe Y, axe X, longueur), vecteurs en repere glTF."""
+    """Armature du corps. `bones` : (nom, origine, axe Y, axe X, longueur[, parent]), vecteurs en repere glTF.
+    Sans parent, l'os est "a plat" (pose directement par le moteur) ; avec un parent (phalanges d'une main), il
+    suit son parent et le moteur ne regle que sa rotation locale."""
     arm = bpy.data.armatures.new(name)
     rig = bpy.data.objects.new(name, arm)
     bpy.context.scene.collection.objects.link(rig)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.mode_set(mode="EDIT")
-    for bone_name, head, y_axis, x_axis, length in bones:
+    for bone_name, head, y_axis, x_axis, length, *parent in bones:
         head, y_axis, x_axis = Vector(head), Vector(y_axis).normalized(), Vector(x_axis).normalized()
         bone = arm.edit_bones.new(bone_name)
         bone.head = to_blender(head)
         bone.tail = to_blender(head + y_axis * length)
         bone.align_roll(to_blender(x_axis.cross(y_axis)))
+        if parent:
+            bone.parent = arm.edit_bones[parent[0]]
+            bone.use_connect = False
     bpy.ops.object.mode_set(mode="OBJECT")
-    for bone_name, _head, _y, x_axis, _length in bones:
-        got = arm.bones[bone_name].x_axis
+    for bone_name, _head, _y, x_axis, *_rest in bones:
+        got = arm.bones[bone_name].matrix_local.to_3x3() @ Vector((1, 0, 0))  # repere de l'armature, meme pour un os enfant
         if got.dot(to_blender(Vector(x_axis).normalized())) < 0.99:
             raise RuntimeError(f"os {bone_name} : axe X de repos inattendu {tuple(got)}")
     return rig
@@ -723,6 +728,15 @@ def build_tube(name, rings, mats, around=12, subdiv=2, cap=0.6):
 def rigid(obj, bone):
     """Marque une piece rigide : tous ses sommets suivent `bone` (a fusionner puis attacher avec `skin`)."""
     obj.vertex_groups.new(name=bone).add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
+    return obj
+
+
+def weigh(obj, weights):
+    """Poids de peau par sommet : `weights(p)` rend { os: poids } pour le point p (repere glTF de l'objet)."""
+    for v in obj.data.vertices:
+        for bone, value in weights(gltf_co(v.co)).items():
+            if value > 1e-4:
+                (obj.vertex_groups.get(bone) or obj.vertex_groups.new(name=bone)).add([v.index], value, "REPLACE")
     return obj
 
 

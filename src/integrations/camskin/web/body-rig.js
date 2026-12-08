@@ -267,9 +267,37 @@ function palmSpan(lm, view) {
 /** Largeur de l'image (cm) a 1 cm de la camera. */
 const imageWidthAt1 = (view, fov) => 2 * Math.tan((fov * Math.PI) / 360) * (view.w / view.h);
 
+// Chaines de points de chaque doigt (pouce, index, majeur, annulaire, auriculaire), de la base au bout.
+const FINGER_CHAINS = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+
+/**
+ * Repli des doigts d'une main suivie, pour une patte a un pouce et trois doigts : `[pouce, index, majeur,
+ * exterieur]` (exterieur = moyenne annulaire/auriculaire). Chaque doigt : `[base, bend]` entre 0 et 1.
+ * `bend` = enroulement du doigt (rapport entre la distance base -> bout et la longueur de ses phalanges : 1 quand
+ * il est tendu, quelle que soit sa taille a l'ecran) ; `base` = flexion a la jointure avec la paume (doigts
+ * tendus mais rabattus). Le pouce n'a pas de `base`.
+ * @param {number[][]} points 21 points de la main, en 3D dans une meme unite
+ * @returns {number[][]}
+ */
+export function fingerCurls(points) {
+  const wrist = points[HAND_JOINT.wrist];
+  const palmNormal = normalize(cross(sub(points[HAND_JOINT.indexBase], wrist), sub(points[HAND_JOINT.pinkyBase], wrist)), [0, 0, 1]);
+  const curls = FINGER_CHAINS.map(([a, b, c, d], finger) => {
+    const chain = length(sub(points[b], points[a])) + length(sub(points[c], points[b])) + length(sub(points[d], points[c]));
+    const reach = chain > 1e-6 ? length(sub(points[d], points[a])) / chain : 1;
+    if (finger === 0) return [0, clamp((0.97 - reach) / 0.2, 0, 1)];
+    // Flexion de la jointure : inclinaison de la premiere phalange hors du plan de la paume (l'ecartement des
+    // doigts, dans ce plan, ne compte pas).
+    const knuckle = Math.asin(clamp(Math.abs(dot(normalize(sub(points[b], points[a])), palmNormal)), 0, 1));
+    return [clamp((knuckle - 0.2) / 1.0, 0, 1), clamp((0.95 - reach) / 0.5, 0, 1)];
+  });
+  const [thumb, index, middle, ring, pinky] = curls;
+  return [thumb, index, middle, [(ring[0] + pinky[0]) / 2, (ring[1] + pinky[1]) / 2]];
+}
+
 /**
  * Pose 3D d'une main suivie, placee a `depth` cm de la camera : poignet, direction des doigts, longueur de
- * paume (cm) et direction du pouce (auriculaire -> index, perpendiculaire aux doigts).
+ * paume (cm), direction du pouce (auriculaire -> index, perpendiculaire aux doigts) et repli des doigts.
  */
 function handPose(lm, view, depth, p, fallbackDir, fallbackThumb) {
   // z d'un point de main : fraction de la largeur de l'image ; converti en cm a cette profondeur.
@@ -279,7 +307,10 @@ function handPose(lm, view, depth, p, fallbackDir, fallbackThumb) {
   const middle = at(HAND_JOINT.middleBase);
   const fingers = normalize(sub(middle, wrist), fallbackDir);
   const across = sub(at(HAND_JOINT.indexBase), at(HAND_JOINT.pinkyBase));
-  return { wrist, fingers, palm: length(sub(middle, wrist)), thumb: normalize(sub(across, mul(fingers, dot(across, fingers))), fallbackThumb) };
+  return {
+    wrist, fingers, palm: length(sub(middle, wrist)), thumb: normalize(sub(across, mul(fingers, dot(across, fingers))), fallbackThumb),
+    curls: fingerCurls(lm.map((_, i) => at(i)))
+  };
 }
 
 /**
@@ -289,7 +320,8 @@ function handPose(lm, view, depth, p, fallbackDir, fallbackThumb) {
  * @param {(number[][]|null)[]} hands mains suivies (voir sanitizeHands)
  * @param {{ w: number, h: number }} view taille de l'image
  * @param {Partial<typeof DEFAULT_BODY_PARAMS>} [options]
- * @returns {({ wrist: number[], tip: number[], thumb: number[], mirrored: boolean }|null)[]} une entree par main (gauche, droite)
+ * @returns {({ wrist: number[], tip: number[], thumb: number[], curls: number[][], mirrored: boolean }|null)[]} une entree par
+ *   main (gauche, droite) ; `curls` : repli des doigts (voir fingerCurls)
  */
 export function solveHands(hands, view, options = {}) {
   const p = { ...DEFAULT_BODY_PARAMS, ...options };
@@ -300,7 +332,7 @@ export function solveHands(hands, view, options = {}) {
     if (palm < 1e-4) return null;
     const depth = clamp(p.palmCm / (palm * imageWidthAt1(view, p.fov)), p.handsOnlyDepth[0], p.handsOnlyDepth[1]);
     const pose = handPose(lm, view, depth, p, [0, 1, 0], [1, 0, 0]);
-    return { wrist: pose.wrist, tip: add(pose.wrist, mul(pose.fingers, pose.palm * p.palmReach)), thumb: pose.thumb, mirrored: side === 0 };
+    return { wrist: pose.wrist, tip: add(pose.wrist, mul(pose.fingers, pose.palm * p.palmReach)), thumb: pose.thumb, curls: pose.curls, mirrored: side === 0 };
   });
 }
 
@@ -342,7 +374,7 @@ export function solveArms(body, hands, view, options = {}) {
     const elbow = elbowSeen ? at(elbowIndex) : add(hand.wrist, mul(normalize(sub(hand.wrist, hand.tip)), p.lengths.forearm));
     const shoulder = elbowSeen && seen(shoulderIndex) ? at(shoulderIndex) : null;
     const tip = hand ? hand.tip : add(wrist, mul(normalize(sub(wrist, elbow)), p.lengths.hand * p.handReach));
-    return { shoulder, elbow, wrist, tip, thumb: hand ? hand.thumb : null, mirrored: side === 0, outward };
+    return { shoulder, elbow, wrist, tip, thumb: hand ? hand.thumb : null, curls: hand ? hand.curls : null, mirrored: side === 0, outward };
   });
 }
 
@@ -449,6 +481,7 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
       // `thumb` = direction du cote du pouce (auriculaire -> index), perpendiculaire aux doigts : avec la
       // direction des doigts, elle fixe la rotation de la main (paume ou dos vers la camera).
       let thumb = null;
+      let curls = null;
       let handAhead = null;
       let handAheadSize = null;
       let handAheadPose = null;
@@ -471,6 +504,7 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
         handAhead = headDepth - depth;
         const tracked = handPose(lm, view, depth, p, handDir, outward);
         thumb = tracked.thumb;
+        curls = tracked.curls;
         wrist = tracked.wrist;
         handDir = tracked.fingers;
         hand = clamp(tracked.palm * p.palmReach, handBase * p.handMin, handBase * p.handMax);
@@ -479,6 +513,8 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
         outward, shoulder, elbow, wrist, tip: add(wrist, mul(handDir, hand)), hasElbow: elbowWeight > 0.5, hasWrist: wristWeight > 0.5 || Boolean(lm),
         // `mirrored` : main gauche de la personne (le maillage, modele sur une main droite, est retourne).
         thumb, mirrored: side === 0,
+        // Repli des doigts de la main suivie (voir fingerCurls) ; null sans main suivie.
+        curls,
         // Avance de la main suivie sur le plan du visage (cm, > 0 = devant la tete, < 0 = derriere) ; null sans main suivie.
         handAhead,
         // Les deux indices dont `handAhead` est tire (diagnostic) : taille de la main, modele du corps.

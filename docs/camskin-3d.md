@@ -123,6 +123,10 @@ bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et
   toute la tête ; la pose reste proche de la dernière pose saine pendant `noseSneer*`.
 - `morphGains` : gain par blendshape (ex. `eyeBlinkLeft: 1.6`, car `eyeBlink` dépasse rarement 0,8).
 
+Joues (`Joues`, dragon) : voile de chair skinne entre les deux machoires, du coin de la gueule vers l'avant
+(`CHEEK_FRONT` dans `make_dragon.py`). Replie derriere les levres gueule fermee, il ferme les cotes du fond de
+la gueule quand elle s'ouvre : sans lui, de trois-quarts, on voit le corps a travers les deux rangees de dents.
+
 ## Corps (torse, cou, bras)
 
 Un skin peut avoir un corps : le moteur suit alors aussi le corps de la personne (MediaPipe
@@ -138,7 +142,15 @@ Deux formes de corps sont acceptees, dans un second `.glb` declare par la sectio
   +X du modele). Le moteur place chaque os exactement comme une piece rigide (origine sur l'articulation, +Y vers
   la suivante, echelle propre) : le repere de repos de l'os doit donc etre celui que le moteur calcule pour la
   pose de repos (bras le long du corps, cf. en-tete du script et `lib.make_flat_rig`). La peau se plie au coude
-  et au poignet, il n'y a plus de noeuds `Shoulder` / `Elbow` / `Wrist`. Les deux mains sont modelees (pouce en
+  et au poignet, il n'y a plus de noeuds `Shoulder` / `Elbow` / `Wrist`. Os d'appoint facultatifs `ShoulderL/R` et
+  `ElbowL/R` : poses sur l'articulation, echelle uniforme, orientes a mi-chemin des deux segments qu'elle relie
+  (torse et bras, bras et avant-bras) ; ils portent la peau de l'articulation, qui garde son volume quand le
+  bras se plie. Doigts facultatifs : `Thumb{A,B}L/R` et `Finger{1,2,3}{A,B}L/R`, ENFANTS de la main (A = base,
+  B = bout, `Finger1` cote pouce), +Y le long du doigt et +Z cote paume ; le moteur ne regle que leur rotation
+  autour de X, d'apres le repli de chaque doigt de la main suivie (`fingerCurls` dans `body-rig.js` : pouce,
+  index, majeur, moyenne annulaire/auriculaire). Sans main suivie, les doigts reviennent a une pose detendue.
+  Le haut du cou s'arrete au bout de l'os `Neck` et `neckAnchor` est place a l'arriere du crane, derriere la
+  charniere de la machoire : plus en avant, le cou ressort dans la gueule ouverte. Les deux mains sont modelees (pouce en
   +X pour la droite, -X pour la gauche), dans des maillages `HandMeshL` / `HandMeshR` que le moteur passe au
   premier plan devant la tete. Une partie non vue (mains seules, bras partiel) est repliee sur la derniere
   articulation visible (os a l'echelle 0).
@@ -167,6 +179,10 @@ la peau procedurale du manifeste s'applique aussi au corps.
   L'alignement dans l'image ne depend jamais de la profondeur, seulement l'echelle et l'orientation.
 - `neckAnchor` : point du repere de la tete ou le cou vient se raccorder ; `neckBase` : hauteur de
   la base du cou au-dessus des epaules (fraction de leur largeur).
+- `torsoRecess` (cm, defaut 0, corps skinne dont le maillage du torse s'appelle `TorsoMesh`) : le torse est
+  dessine au meme endroit mais recule d'autant dans la profondeur de rendu. Un torse de skin est plus bombe
+  qu'un vrai buste : tete baissee, la gueule ouverte s'y enfoncerait et le ventre apparaitrait dans la bouche.
+  Trop fort : le torse passe derriere les ailes ou les epines du dos.
 - `armThickness`, `torsoWidth`, `shoulderSpread` : proportions du buste et des bras par rapport a ce que
   mesure la pose (defauts neutres : 1, 1, 1,15). Les epaules suivies sont au centre des articulations,
   a l'interieur de la silhouette : `shoulderSpread` les ramene vers le bord du buste, `torsoWidth` elargit

@@ -19,6 +19,7 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy  # noqa: F401
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -273,6 +274,41 @@ lib.skin(lib.join_objects(on_jaw, "EpinesMachoire"), rig, "Jaw")
 lib.skin(lib.join_objects(teeth_up, "DentsHaut"), rig, "Head")
 lib.skin(lib.join_objects(teeth_low, "DentsBas"), rig, "Jaw")
 lib.skin(lib.join_objects(tongue_parts, "Langue"), rig, "Jaw")
+
+# Joues : voile de chair tendu entre les deux machoires, du coin de la gueule vers l'avant. Gueule fermee, il est
+# replie derriere les levres ; ouverte, il ferme le fond de la gueule sur les cotes (sinon, de trois-quarts, on voit
+# le corps a travers les deux rangees de dents). Bord avant en V : le milieu du voile s'arrete avant les levres.
+CHEEK_FRONT = Z_C + 11.0
+CHEEK_STEPS = 6
+cheek_bm = bmesh.new()
+cheek_jaw = []
+for side in (1, -1):
+    columns = []
+    for i in range(CHEEK_STEPS + 1):
+        z = Z_C + (CHEEK_FRONT - Z_C) * i / CHEEK_STEPS
+        upper = Vector((side * (lip_x(z) - 0.75), mouth_y(z) + 0.15, z))
+        lower = Vector((side * (abs(lower_point(z, 0).x) - 0.45), mouth_y(z) - 0.35, z))
+        hinge = lib.smoothstep(Z_C - 8.5, Z_C + 2.0, z)
+        column = []
+        for t in ((0.0, 1.0) if i == CHEEK_STEPS else (0.0, 0.5, 1.0)):
+            column.append(cheek_bm.verts.new(upper.lerp(lower, t)))
+            cheek_jaw.append(t * hinge)
+        columns.append(column)
+    for a, b in zip(columns, columns[1:]):
+        if len(b) == 3:
+            cheek_bm.faces.new((a[0], b[0], b[1], a[1]))
+            cheek_bm.faces.new((a[1], b[1], b[2], a[2]))
+        else:
+            cheek_bm.faces.new((a[0], b[0], a[1]))
+            cheek_bm.faces.new((a[1], b[1], a[2]))
+cheeks = lib.make_object("Joues", cheek_bm, ["bouche"])
+for group, values in (("Jaw", cheek_jaw), ("Head", [1 - w for w in cheek_jaw])):
+    vg = cheeks.vertex_groups.new(name=group)
+    for index, w in enumerate(values):
+        if w > 0:
+            vg.add([index], w, "REPLACE")
+cheeks.data.polygons.foreach_set("use_smooth", [True] * len(cheeks.data.polygons))
+lib.skin(cheeks, rig)
 
 # Cou : cache la gorge et le haut du cou de la personne (fixe, ne suit pas la bouche).
 neck = add_ellipsoid("Cou", (0, -11.8, -6.0), (8.8, 4.6, 6.4), ["peau"])

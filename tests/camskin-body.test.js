@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BODY_LANDMARKS, BODY_JOINT, HAND_POINTS, sanitizeBody, sanitizeHands, handFrame, clearTorso, solveHands, solveArms, isPlausibleBody, unproject, solveBody, blendSkeleton, segmentFrame, limbFrame, torsoFrame
+  BODY_LANDMARKS, BODY_JOINT, HAND_POINTS, sanitizeBody, sanitizeHands, handFrame, clearTorso, solveHands, solveArms, fingerCurls, isPlausibleBody, unproject, solveBody, blendSkeleton, segmentFrame, limbFrame, torsoFrame
 } from '../src/integrations/camskin/web/body-rig.js';
 import { normalizeSkinManifest } from '../src/integrations/camskin/web/skin-manifest.js';
 import { sanitizeFace } from '../src/integrations/camskin.js';
@@ -195,6 +195,7 @@ test('manifeste : section body (valeurs par defaut, bornes, rejets, idempotence)
   assert.equal(body.thickness, 1);
   assert.equal(body.armThickness, 1);
   assert.equal(body.torsoWidth, 1);
+  assert.equal(body.torsoRecess, 0);
   assert.equal(body.shoulderSpread, 1.15);
   assert.equal(body.depthGain, 0.6);
   assert.deepEqual(body.lengths, { torso: 45, neck: 14, upperArm: 28, forearm: 26, hand: 10 });
@@ -508,4 +509,44 @@ test('handFrame : palmSide inverse la face montree a la camera', () => {
   assert.equal(normal.mirror, 1);
   assert.equal(flipped.mirror, -1);
   nearVec(flipped.z, normal.z.map((c) => -c));
+});
+
+// Main schematique en 3D : doigts tendus vers +Y ; `curled` : indices (1 = index ... 4 = auriculaire, 0 = pouce) des doigts replies.
+function handPoints(curled = []) {
+  const pts = [[0, 0, 0]];
+  [-4, -2, 0, 2, 4].forEach((x, finger) => {
+    const bent = curled.includes(finger);
+    const base = finger === 0 ? [x, 2, 0] : [x, 8, 0];
+    // Tendu : trois phalanges alignees. Replie : le doigt s'enroule vers la paume (+Z) et revient vers sa base.
+    const steps = bent ? [[0, 2.5, 1.5], [0, 2, 4], [0, 0, 3]] : [[0, 3, 0], [0, 6, 0], [0, 8.5, 0]];
+    pts.push(base, ...steps.map(([dx, dy, dz]) => [base[0] + dx, base[1] + dy, base[2] + dz]));
+  });
+  return pts;
+}
+
+test('fingerCurls : doigts tendus a 0, doigts replies proches de 1, un doigt a la fois', () => {
+  const open = fingerCurls(handPoints());
+  assert.equal(open.length, 4);
+  for (const [base, bend] of open) assert.ok(base < 0.05 && bend < 0.05, `main ouverte : ${base}, ${bend}`);
+
+  const fist = fingerCurls(handPoints([0, 1, 2, 3, 4]));
+  for (const [, bend] of fist) assert.ok(bend > 0.8, `poing : ${bend}`);
+  assert.ok(fist[1][0] > 0.2, 'jointure flechie');
+
+  // Index seul replie : les autres doigts ne bougent pas.
+  const index = fingerCurls(handPoints([1]));
+  assert.ok(index[1][1] > 0.8);
+  assert.ok(index[2][1] < 0.05 && index[3][1] < 0.05 && index[0][1] < 0.05);
+  // Doigt exterieur = moyenne annulaire / auriculaire.
+  const pinky = fingerCurls(handPoints([4]));
+  assert.ok(pinky[3][1] > 0.3 && pinky[3][1] < 0.7);
+  // L'echelle de la main ne change rien.
+  const big = fingerCurls(handPoints([1]).map((q) => q.map((c) => c * 3)));
+  assert.ok(Math.abs(big[1][1] - index[1][1]) < 1e-9);
+});
+
+test('solveHands et solveBody transmettent le repli des doigts de la main suivie', () => {
+  const [left] = solveHands([flatHand(0.3, 0.6, 1, 0.1), null], VIEW);
+  assert.equal(left.curls.length, 4);
+  for (const pair of left.curls) assert.equal(pair.length, 2);
 });

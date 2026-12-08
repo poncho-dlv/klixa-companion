@@ -16,6 +16,12 @@ const BLEND_TAU = 0.03; // s : lissage des blendshapes
 const FAST_TAU = 0.012; // s : machoire et clignements, tres brefs (quelques images de suivi)
 const FAST_BLENDS = new Set(['jawOpen', 'eyeBlinkLeft', 'eyeBlinkRight']);
 const FRONT_ORDER = 10; // ordre de rendu des pattes au premier plan
+// Doigts d'un corps skinne : lissage du repli (s), pose detendue sans main suivie ([base, bend]) et angles (degres)
+// des deux phalanges a repli complet. Phalange de base = flexion de la jointure + une part de l'enroulement.
+const FINGER_TAU = 0.05;
+const FINGER_RELAXED = [0.1, 0.22];
+const FINGER_ANGLES = { knuckle: 65, curlBase: 35, curlTip: 85, thumbBase: 30, thumbTip: 55 };
+const DIGIT_NAMES = ['Thumb', 'Finger1', 'Finger2', 'Finger3']; // meme ordre que fingerCurls : pouce, index, majeur, exterieur
 const BODY_TAU = 0.015; // s : lissage residuel du squelette (le filtre One Euro et la prediction font l'essentiel ; plus haut = retard sur les gestes)
 const RETRY_MS = 10000;
 // Taille du rendu par rapport a l'image de la camera : le skin est dessine a la taille reellement affichee
@@ -50,6 +56,25 @@ vec3 skinCell(vec3 p) {
   }
   return vec3(sqrt(d1), sqrt(d2), id);
 }`;
+
+/**
+ * Recule un maillage dans la profondeur de rendu de `uniform.value` cm, sans le deplacer a l'ecran : il est
+ * dessine au meme endroit, mais cache par ce qui se trouve jusqu'a cette distance derriere sa surface. Sert au
+ * torse, plus bombe qu'un vrai buste : tete baissee, la gueule ouverte s'y enfoncerait.
+ */
+function patchDepthPush(material, uniform) {
+  const previous = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous?.(shader, renderer);
+    shader.uniforms.uDepthPush = uniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uDepthPush;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vec4 pushedClip = projectionMatrix * (mvPosition - vec4(0.0, 0.0, uDepthPush, 0.0));
+        gl_Position.z = pushedClip.z / pushedClip.w * gl_Position.w;`);
+  };
+  material.customProgramCacheKey = () => 'depth-push';
+}
 
 function patchSkinMaterial(material, uniforms) {
   material.onBeforeCompile = (shader) => {
@@ -179,6 +204,8 @@ export function createSkin3DRenderer({ canvas } = {}) {
   const neckPoint = new THREE.Vector3();
   const flapQuat = new THREE.Quaternion();
   const AXIS_Z = new THREE.Vector3(0, 0, 1);
+  const AXIS_X = new THREE.Vector3(1, 0, 0);
+  const jointQuat = new THREE.Quaternion();
 
   async function loadBody(entry, manifestUrl) {
     const spec = entry.manifest.body;
@@ -213,12 +240,24 @@ export function createSkin3DRenderer({ canvas } = {}) {
           // Ordre des ailes : cote gauche de l'image d'abord (droite de la personne), comme `updateBody`.
           Wing: [bones.WingR ?? null, bones.WingL ?? null],
           UpperArm: pair('UpperArm'), Forearm: pair('Forearm'), Hand: pair('Hand'),
-          Shoulder: [null, null], Elbow: [null, null], Wrist: [null, null]
+          // Os d'appoint des articulations (facultatifs) : ils portent la peau de l'epaule et du coude.
+          Shoulder: pair('Shoulder'), Elbow: pair('Elbow'), Wrist: [null, null]
         };
+        // Phalanges (facultatives) : os enfants de la main, dont seule la rotation locale est reglee.
+        body.fingers = ['L', 'R'].map((tag) => DIGIT_NAMES.map((name) => ['A', 'B'].map((part) => bones[`${name}${part}${tag}`])
+          .map((bone) => (bone ? { bone, rest: bone.quaternion.clone() } : null))));
+        body.fingerState = [0, 1].map(() => DIGIT_NAMES.map(() => [...FINGER_RELAXED]));
         for (const name of ['Torso', 'Neck', 'UpperArmL', 'UpperArmR', 'ForearmL', 'ForearmR', 'HandL', 'HandR']) {
           if (!bones[name]) console.warn(`Skin corps : os "${name}" introuvable`);
         }
         body.torsoBox = boneBox(gltf.scene, bones.Torso);
+        // Torse en retrait dans la profondeur (`body.torsoRecess`) : la tete et les bras passent devant lui.
+        body.depthPush = { value: 0 };
+        gltf.scene.getObjectByName('TorsoMesh')?.traverse((mesh) => {
+          if (!mesh.isMesh) return;
+          if (!mesh.material.onBeforeCompile || mesh.material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile) mesh.material = mesh.material.clone();
+          patchDepthPush(mesh.material, body.depthPush);
+        });
         body.frontNodes = ['HandMeshL', 'HandMeshR'].map((name) => [gltf.scene.getObjectByName(name)].filter(Boolean));
       } else {
         for (const name of [...BODY_SINGLE, ...BODY_PAIRED]) {
@@ -320,11 +359,19 @@ export function createSkin3DRenderer({ canvas } = {}) {
     node.visible = true;
   }
 
-  /** Noeud ponctuel (articulation) : meme orientation que le segment, echelle uniforme. */
-  function placeJoint(node, frame, position, thick) {
+  /**
+   * Noeud ponctuel (articulation) : meme orientation que le segment, echelle uniforme. `before` (corps skinne) :
+   * repere du segment precedent ; l'os est alors oriente a mi-chemin des deux, la peau de l'articulation tourne
+   * de moitie au lieu de se pincer.
+   */
+  function placeJoint(node, frame, position, thick, before = null) {
     if (!node) return;
     basis.makeBasis(bx.fromArray(frame.x), by.fromArray(frame.y), bz.fromArray(frame.z));
     node.quaternion.setFromRotationMatrix(basis);
+    if (before) {
+      basis.makeBasis(bx.fromArray(before.x), by.fromArray(before.y), bz.fromArray(before.z));
+      node.quaternion.slerp(jointQuat.setFromRotationMatrix(basis), 0.5);
+    }
     node.position.fromArray(position);
     node.scale.setScalar(thick);
     node.visible = true;
@@ -333,6 +380,32 @@ export function createSkin3DRenderer({ canvas } = {}) {
   /** Retournement de la main : les pieces rigides n'ont qu'une main droite (retournee pour la gauche), un corps skinne a ses deux mains. */
   function handMirror(body, hand) {
     return body.skinned ? 1 : (hand.mirror ?? 1);
+  }
+
+  /**
+   * Replie les doigts d'une main skinnee selon la main suivie (`curls`, voir fingerCurls) ; sans main suivie,
+   * ils reviennent a une pose detendue.
+   */
+  function poseFingers(body, i, curls, dt) {
+    const digits = body.fingers?.[i];
+    if (!digits) return;
+    const k = smoothingFactor(dt, FINGER_TAU);
+    digits.forEach(([first, second], d) => {
+      const state = body.fingerState[i][d];
+      const target = curls?.[d] ?? FINGER_RELAXED;
+      state[0] += (target[0] - state[0]) * k;
+      state[1] += (target[1] - state[1]) * k;
+      const A = FINGER_ANGLES;
+      const angles = d === 0 ? [state[1] * A.thumbBase, state[1] * A.thumbTip] : [state[0] * A.knuckle + state[1] * A.curlBase, state[1] * A.curlTip];
+      if (first) first.bone.quaternion.copy(first.rest).multiply(jointQuat.setFromAxisAngle(AXIS_X, angles[0] * DEG));
+      if (second) second.bone.quaternion.copy(second.rest).multiply(jointQuat.setFromAxisAngle(AXIS_X, angles[1] * DEG));
+    });
+  }
+
+  /** Repere de repos d'un bras exprime dans celui du torse (bras le long du corps) : +Y vers le bas, +X exterieur. */
+  function restArmFrame(torso, i) {
+    const flip = i === 0 ? -1 : 1;
+    return { x: torso.x.map((c) => c * flip), y: torso.y, z: torso.z.map((c) => c * flip) };
   }
 
   /** Reglages de la patte du manifeste, sous les noms attendus par body-rig.js. */
@@ -345,7 +418,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
    * Corps partiel (pas de torse exploitable) : par cote, la patte et ce qui est reellement vu du bras
    * (avant-bras si le coude est vu, haut du bras si l'epaule l'est aussi). Le reste du corps est cache.
    */
-  function updatePartial(body, face, spec) {
+  function updatePartial(body, face, spec, dt) {
     skeleton = null;
     const rest = spec.lengths;
     const arms = solveArms(face.body ?? null, face.hands ?? null, { w: face.w, h: face.h }, {
@@ -362,18 +435,22 @@ export function createSkin3DRenderer({ canvas } = {}) {
       const handThick = Math.min(3, Math.max(armThick * 0.85, hand.length / rest.hand));
       placePart(body.parts.Hand[i], hand, rest.hand, handThick, handThick * handMirror(body, hand));
       placeJoint(body.parts.Wrist[i], hand, arm.wrist, armThick * spec.hand.bracelet);
+      poseFingers(body, i, arm.curls, dt);
       // Ce qui n'est pas vu du bras se replie sur la derniere articulation visible.
+      const stump = arm.elbow ?? arm.wrist;
       hidePart(body, body.parts.Forearm[i], arm.wrist);
-      hidePart(body, body.parts.UpperArm[i], arm.elbow ?? arm.wrist);
+      hidePart(body, body.parts.Elbow[i], arm.wrist);
+      hidePart(body, body.parts.UpperArm[i], stump);
+      hidePart(body, body.parts.Shoulder[i], stump);
       if (arm.elbow) {
         const fore = limbFrame(arm.elbow, arm.wrist, arm.outward);
+        const upper = arm.shoulder ? limbFrame(arm.shoulder, arm.elbow, arm.outward) : null;
         placePart(body.parts.Forearm[i], fore, rest.forearm, armThick);
-        placeJoint(body.parts.Elbow[i], fore, arm.elbow, armThick);
-      }
-      if (arm.shoulder) {
-        const upper = limbFrame(arm.shoulder, arm.elbow, arm.outward);
-        placePart(body.parts.UpperArm[i], upper, rest.upperArm, armThick);
-        placeJoint(body.parts.Shoulder[i], upper, arm.shoulder, armThick);
+        placeJoint(body.parts.Elbow[i], fore, arm.elbow, armThick, body.skinned ? upper : null);
+        if (upper) {
+          placePart(body.parts.UpperArm[i], upper, rest.upperArm, armThick);
+          placeJoint(body.parts.Shoulder[i], upper, arm.shoulder, armThick);
+        }
       }
       setArmFront(body, i, false);
     });
@@ -396,7 +473,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       : null;
     if (!raw) {
       // Pas de corps exploitable (personne presque sortie du champ...) : on garde ce qui est reellement vu des bras.
-      if (face.hands || face.body) updatePartial(body, face, spec);
+      if (face.hands || face.body) updatePartial(body, face, spec, dt);
       else hideBody(entry);
       return;
     }
@@ -409,6 +486,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
     const torso = torsoFrame(skeleton);
     // Torse : largeur propre (le buste reel deborde des articulations d'epaule), sans toucher a sa profondeur.
     placePart(body.parts.Torso, torso, rest.torso, thick, thick * spec.torsoWidth);
+    if (body.depthPush) body.depthPush.value = spec.torsoRecess * thick;
 
     // Ailes (facultatives) : attachees au dos, dans le repere du torse, battement autour de son axe avant.
     if (body.parts.Wing?.[0]) {
@@ -463,8 +541,9 @@ export function createSkin3DRenderer({ canvas } = {}) {
       // longueur comme en largeur), jamais plus fine que le bras.
       const handThick = Math.min(3, Math.max(armThick * 0.85, hand.length / rest.hand));
       placePart(body.parts.Hand[i], hand, rest.hand, handThick, handThick * handMirror(body, hand));
-      placeJoint(body.parts.Shoulder[i], upper, arm.shoulder, armThick);
-      placeJoint(body.parts.Elbow[i], fore, arm.elbow, armThick);
+      placeJoint(body.parts.Shoulder[i], upper, arm.shoulder, armThick, body.skinned ? restArmFrame(torso, i) : null);
+      placeJoint(body.parts.Elbow[i], fore, arm.elbow, armThick, body.skinned ? upper : null);
+      poseFingers(body, i, arm.curls, dt);
       // Bracelet du poignet : un peu plus fin que le bras (`hand.bracelet`), sinon il ecrase la main.
       placeJoint(body.parts.Wrist[i], hand, arm.wrist, armThick * spec.hand.bracelet);
       // Premier plan seulement si la main est devant le plan du visage (ou a peine derriere). Nettement
