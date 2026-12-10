@@ -4,7 +4,8 @@
 // exception non capturée, comme il fermait le compagnon.
 import net from 'node:net';
 
-const HANDSHAKE_KEY = 'dGhlIHNhbXBsZSBub25jZQ==';
+// Clé d'exemple de la RFC 6455, pas un secret.
+const HANDSHAKE_KEY = 'dGhlIHNhbXBsZSBub25jZQ=='; // gitleaks:allow
 
 /**
  * Ouvre une connexion, envoie une requête d'upgrade WebSocket vers `target`, attend la
