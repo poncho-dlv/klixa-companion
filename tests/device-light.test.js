@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLightPayload, createDeviceLightController, sanitizeLightFields } from '../src/device-light.js';
-import { createHoldRegistry } from '../src/integrations/light-utils.js';
 
 const COLOR_LAMP = {
   id: 'lamp',
@@ -59,11 +58,13 @@ function makeHub(element, getStateResult = { on: true, color: '#00FF00', brightn
 
 function makeController(hub) {
   const timers = [];
-  const registry = createHoldRegistry({
-    setTimer: (fn, ms) => { const timer = { fn, ms }; timers.push(timer); return timer; },
-    clearTimer: (timer) => { timer.cleared = true; }
-  });
-  return { controller: createDeviceLightController(hub, { registry }), timers };
+  return {
+    controller: createDeviceLightController(hub, {
+      setTimer: (fn, ms) => { const timer = { fn, ms }; timers.push(timer); return timer; },
+      clearTimer: (timer) => { timer.cleared = true; }
+    }),
+    timers
+  };
 }
 
 test('setLight sans maintien : applique l\'état, sans snapshot', async () => {
@@ -131,4 +132,31 @@ test('un élément qui n\'est pas une lampe est refusé', async () => {
     controller.setLight({ deviceId: 'd1', elementId: 'relay', state: {} }),
     (error) => error.code === 'DEVICE_NOT_A_LIGHT'
   );
+});
+
+test('un état permanent arrivé pendant la lecture d’état d’un maintien est celui qui reste à l’échéance', async () => {
+  const calls = [];
+  let releaseRead;
+  const hub = {
+    getElement: (deviceId, elementId) => (deviceId === 'd1' && elementId === COLOR_LAMP.id ? COLOR_LAMP : null),
+    trigger: async (deviceId, elementId, action, { payload } = {}) => {
+      calls.push({ action, payload });
+      if (action === 'getState') {
+        await new Promise((resolve) => { releaseRead = resolve; });
+        return { on: true, color: '#FFFFFF', brightness: 50 };
+      }
+      return {};
+    }
+  };
+  const { controller, timers } = makeController(hub);
+  const held = controller.setLight({ deviceId: 'd1', elementId: 'lamp', state: { color: '#ff0000' }, holdMs: 3000 });
+  await new Promise((resolve) => setImmediate(resolve));
+  await controller.setLight({ deviceId: 'd1', elementId: 'lamp', state: { color: '#0000ff', brightness: 60 } });
+  releaseRead();
+  assert.deepEqual(await held, { applied: true, restorable: true });
+
+  timers.at(-1).fn();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls.at(-1), { action: 'set', payload: { on: true, color: '#0000FF', brightness: 60 } });
 });

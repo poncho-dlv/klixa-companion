@@ -15,6 +15,7 @@
 // - l'enregistrement d'une lampe reste vivant pendant une restauration en vol : un effet qui
 //   démarre à ce moment reprend l'origine connue au lieu de lire un état à moitié restauré.
 // Les écritures sur l'appareil restent à la charge de l'appelant (aucune file ici).
+import { MAX_HOLD_MS } from './light-utils.js';
 
 /**
  * @param {object} options
@@ -134,8 +135,12 @@ export function createLightEffectCoordinator({
      * Maintien : `apply()` écrit l'état temporaire `state` sur `ids` (et renvoie la liste des
      * lampes réellement écrites), puis la lampe retrouve son état d'avant après `holdMs`.
      * Sans origine connue, l'état est appliqué sans restauration (comportement historique).
+     * @returns {Promise<string[]>} lampes dont la restauration est armée
      */
     async hold(ids, holdMs, state, apply) {
+      const armed = [];
+      // Borné : jamais de timer aberrant si un payload arrive d'ailleurs (Klixa borne à 1 h).
+      const delay = Math.max(1, Math.min(MAX_HOLD_MS, Math.round(Number(holdMs) || 0)));
       const entries = ids.map((id) => {
         const record = acquire(id);
         record.pending += 1;
@@ -161,10 +166,12 @@ export function createLightEffectCoordinator({
               return;
             }
             settle(id, record).catch(() => {});
-          }, holdMs);
+          }, delay);
           hold.timer?.unref?.();
           record.hold = hold;
+          armed.push(id);
         }
+        return armed;
       } finally {
         for (const [id, record] of entries) {
           record.pending -= 1;

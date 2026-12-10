@@ -1,4 +1,6 @@
-import { clamp, createHoldRegistry, isHexColor } from './integrations/light-utils.js';
+import { clamp, isHexColor } from './integrations/light-utils.js';
+import { createLightEffectCoordinator } from './integrations/light-effects.js';
+import { createLogger } from './logger.js';
 import { t } from './i18n/core.js';
 
 // Contrat des éléments de type `light` d'un appareil LAN (protocole v2, cf.
@@ -84,6 +86,8 @@ export function buildLightPayload(state, element) {
   return payload;
 }
 
+const log = createLogger('device-light');
+
 function keyOf(deviceId, elementId) {
   return `${deviceId}::${elementId}`;
 }
@@ -92,7 +96,7 @@ function keyOf(deviceId, elementId) {
  * @param {{ getElement: (deviceId: string, elementId: string) => object | null,
  *           trigger: (deviceId: string, elementId: string, action: string, opts?: object) => Promise<any> }} hub
  */
-export function createDeviceLightController(hub, { registry = createHoldRegistry() } = {}) {
+export function createDeviceLightController(hub, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   function requireLight(deviceId, elementId) {
     const element = hub.getElement(deviceId, elementId);
     if (!element || element.type !== 'light' || !element.actions.includes(LIGHT_SET_ACTION)) {
@@ -116,6 +120,27 @@ export function createDeviceLightController(hub, { registry = createHoldRegistry
     }
   }
 
+  // Lampe ciblée par clé (deviceId::elementId), pour que le coordinateur sache la relire et
+  // la restaurer. Élément relu à chaque commande : un script reconnecté peut l'avoir changé.
+  const targets = new Map();
+
+  // Maintiens qui se chevauchent et états permanents (thème) arrivés pendant la lecture de
+  // l'état d'origine : même règles que pour Hue (cf. integrations/light-effects.js) — un
+  // second maintien garde l'origine, un état permanent devient l'état à retrouver.
+  const effects = createLightEffectCoordinator({
+    readState: async (key) => {
+      const target = targets.get(key);
+      return target ? readSnapshot(target.deviceId, target.elementId, target.element) : null;
+    },
+    restore: async (key, payload) => {
+      const target = targets.get(key);
+      if (target) await apply(target.deviceId, target.elementId, payload);
+    },
+    warn: (message, detail) => log.warn(message, detail),
+    setTimer,
+    clearTimer
+  });
+
   return {
     /**
      * Applique un état à une lampe d'appareil. `holdMs > 0` : l'état dure ce temps puis la
@@ -126,32 +151,25 @@ export function createDeviceLightController(hub, { registry = createHoldRegistry
       const element = requireLight(deviceId, elementId);
       const payload = buildLightPayload(state, element);
       const key = keyOf(deviceId, elementId);
+      targets.set(key, { deviceId, elementId, element });
       const hold = Number(holdMs) > 0;
 
-      if (!hold) {
-        registry.cancel([key]);
+      // Sans maintien, ou sans moyen de relire l'état d'avant : état permanent.
+      if (!hold || !element.actions.includes(LIGHT_GET_STATE_ACTION)) {
+        effects.setPermanent(key, payload);
         await apply(deviceId, elementId, payload);
-        return { applied: true };
+        return hold ? { applied: true, restorable: false } : { applied: true };
       }
 
-      if (!element.actions.includes(LIGHT_GET_STATE_ACTION)) {
-        registry.cancel([key]);
+      const armed = await effects.hold([key], holdMs, payload, async () => {
         await apply(deviceId, elementId, payload);
-        return { applied: true, restorable: false };
-      }
-
-      // Un second maintien garde le snapshot d'origine (cf. createHoldRegistry).
-      const snapshot = registry.has(key) ? registry.snapshotOf(key) : await readSnapshot(deviceId, elementId, element);
-      await apply(deviceId, elementId, payload);
-
-      if (!snapshot) return { applied: true, restorable: false };
-
-      registry.arm(key, snapshot, holdMs, (origin) => apply(deviceId, elementId, origin));
-      return { applied: true, restorable: true };
+        return [key];
+      });
+      return { applied: true, restorable: armed.includes(key) };
     },
 
     stop() {
-      registry.clear();
+      effects.clear();
     }
   };
 }
