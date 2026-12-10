@@ -280,6 +280,21 @@ test('onTrackingDemand : demande quand un skin est actif, retire quand il dispar
   }
 });
 
+test('arrêter l’intégration pendant un skin actif retire la demande de suivi (webcam libérée)', async () => {
+  const calls = [];
+  const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
+  await camskin.commands['camskin.set-skin']({ skin: 'cat', durationMs: 60000 });
+  await camskin.stop();
+  assert.deepEqual(calls, [true, false]);
+});
+
+test('arrêter l’intégration sans skin actif ne prévient pas l’hôte', async () => {
+  const calls = [];
+  const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
+  await camskin.stop();
+  assert.deepEqual(calls, []);
+});
+
 test('un port deja pris fait echouer le healthcheck sans lever a la creation', async () => {
   const first = await start();
   try {

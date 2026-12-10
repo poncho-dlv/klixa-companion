@@ -72,6 +72,9 @@ function showWindow() {
 // plus (la camera est alors liberee). `backgroundThrottling: false` : sans ca, Chromium
 // ralentit une fenetre cachee a ~1 image/s.
 let trackerWindow = null;
+// Port servi à la fenêtre de suivi à sa création : si le port CamSkin change, la page
+// chargée vise un serveur qui n'existe plus (et une origine qui n'a plus la caméra).
+let trackerWindowPort = null;
 let trackingDemand = false;
 let camskinPort = 4777;
 
@@ -84,9 +87,18 @@ function isCamskinOrigin(value) {
   }
 }
 
+function destroyTrackerWindow() {
+  if (trackerWindow && !trackerWindow.isDestroyed()) trackerWindow.destroy();
+  trackerWindow = null;
+}
+
 function ensureTrackerWindow() {
-  if (trackerWindow && !trackerWindow.isDestroyed()) return trackerWindow;
-  trackerWindow = new BrowserWindow({
+  if (trackerWindow && !trackerWindow.isDestroyed()) {
+    if (trackerWindowPort === camskinPort) return trackerWindow;
+    destroyTrackerWindow();
+  }
+  trackerWindowPort = camskinPort;
+  const created = new BrowserWindow({
     width: 960,
     height: 600,
     title: t('camskin.previewTitle'),
@@ -98,18 +110,21 @@ function ensureTrackerWindow() {
       backgroundThrottling: false
     }
   });
-  trackerWindow.setMenuBarVisibility(false);
-  trackerWindow.loadURL(`http://127.0.0.1:${camskinPort}/tracker.html`);
-  trackerWindow.on('close', (event) => {
+  trackerWindow = created;
+  created.setMenuBarVisibility(false);
+  created.loadURL(`http://127.0.0.1:${camskinPort}/tracker.html`);
+  created.on('close', (event) => {
     // Un skin est actif : on garde le suivi, la fenetre se cache seulement.
     if (!quitting && trackingDemand) {
       event.preventDefault();
-      trackerWindow.hide();
+      created.hide();
     }
   });
-  trackerWindow.on('closed', () => { trackerWindow = null; });
-  trackerWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  trackerWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  // `closed` d'une fenêtre remplacée (port changé) arrive après la création de la
+  // suivante : ne pas oublier celle-ci, qui tiendrait la caméra hors de tout contrôle.
+  created.on('closed', () => { if (trackerWindow === created) trackerWindow = null; });
+  created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  created.webContents.on('will-navigate', (event) => event.preventDefault());
   return trackerWindow;
 }
 
@@ -226,6 +241,9 @@ function buildRuntimeConfig(values) {
     store.save({ ...current, DEVICES_TOKENS_JSON: tokensJson });
   };
   camskinPort = runtimeConfig.camskin.port;
+  // Port changé : l'ancienne fenêtre (même ouverte en aperçu) tourne à vide sur l'ancien
+  // serveur avec la caméra ouverte. Elle sera recréée au prochain besoin.
+  if (trackerWindowPort !== null && trackerWindowPort !== camskinPort) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
   return runtimeConfig;
 }

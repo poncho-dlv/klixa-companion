@@ -411,6 +411,12 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     },
     async stop() {
       clearTimer();
+      // Reconfiguration ou désactivation pendant un skin actif : sans ce retrait, l'hôte
+      // garde la fenêtre de suivi (et la webcam) ouverte, et la nouvelle instance, qui
+      // démarre sans demande, ne le préviendra jamais.
+      state.skin = null;
+      state.expiresAt = null;
+      syncDemand();
       for (const ws of [...overlays, ...trackers]) ws.terminate();
       overlays.clear();
       trackers.clear();
