@@ -160,7 +160,9 @@ function renderHeaderStatus() {
   const ok = connected && lastStatus.running;
   statusMessage.textContent = connected
     ? t('status.connected')
-    : lastCloudStatus.authError ? t('status.tokenRejected') : lastStatus.message;
+    : lastCloudStatus.companionOutdated ? t('status.companionOutdated')
+      : lastCloudStatus.serverOutdated ? t('status.serverOutdated')
+        : lastCloudStatus.authError ? t('status.tokenRejected') : lastStatus.message;
   statusLine.className = `status-line ${ok ? 'ok' : 'error'}`;
   statusIcon.querySelector('path').setAttribute('d', ok ? ICON_CHECK : ICON_WARNING);
 }

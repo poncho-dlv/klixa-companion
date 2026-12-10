@@ -1,0 +1,8 @@
+{
+  "type": "hello",
+  "protocolVersion": 1,
+  "appVersion": "0.9.13",
+  "tenantId": "",
+  "token": "<COMPANION_TOKEN>",
+  "capabilities": ["hue.trigger", "obs.get-scenes"]
+}

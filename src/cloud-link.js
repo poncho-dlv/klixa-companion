@@ -1,5 +1,12 @@
 import { WebSocket } from 'ws';
 import { createLogger } from './logger.js';
+import {
+  APP_VERSION,
+  COMPANION_PROTOCOL_VERSION,
+  OUTDATED_CLOSE_CODE,
+  isServerTooOld,
+  protocolHeaders,
+} from './protocol-version.js';
 
 const log = createLogger('cloud-link');
 const COMMAND_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -9,6 +16,9 @@ const COMMAND_CACHE_MAX_ENTRIES = 1000;
 // appairage règle le problème.
 const AUTH_REJECTED_CLOSE_CODES = new Set([4401, 4403]);
 const AUTH_RETRY_DELAY_MS = 5 * 60 * 1000;
+// Versions incompatibles (compagnon ou serveur trop ancien) : seule une mise à jour règle
+// le problème ; on réessaie rarement (le serveur a pu revenir en arrière ou être mis à jour).
+const VERSION_RETRY_DELAY_MS = 30 * 60 * 1000;
 
 export function createWebSocketHeartbeat(socket, {
   intervalMs = 30000,
@@ -78,6 +88,10 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
   let reconnectTimer = null;
   let stopHeartbeat = null;
   let disconnectTimer = null;
+  // Posé par un `connected` dont la fenêtre de protocole est trop ancienne : la fermeture
+  // qui suit est alors signalée comme incompatibilité, pas comme une coupure.
+  let serverTooOld = false;
+  const appVersion = config.appVersion || APP_VERSION;
   const commandDeduplicator = createCommandDeduplicator();
 
   // Une coupure suivie d'une reconnexion réussie avant ce délai reste invisible pour
@@ -100,15 +114,22 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
     disconnectTimer.unref?.();
   }
 
-  function scheduleReconnect({ authRejected = false } = {}) {
+  function scheduleReconnect({ authRejected = false, versionMismatch = false } = {}) {
     if (stopped) return;
     attempt += 1;
-    const { minDelayMs, maxDelayMs, authRetryMs = AUTH_RETRY_DELAY_MS } = config.reconnect;
+    const {
+      minDelayMs,
+      maxDelayMs,
+      authRetryMs = AUTH_RETRY_DELAY_MS,
+      versionRetryMs = VERSION_RETRY_DELAY_MS,
+    } = config.reconnect;
     // Token refusé : on réessaie quand même, mais rarement (le cloud a pu être
     // restauré), plutôt que d'ouvrir une connexion TLS par seconde indéfiniment.
-    const delay = authRejected
-      ? Math.max(authRetryMs, maxDelayMs)
-      : Math.min(maxDelayMs, minDelayMs * 2 ** (attempt - 1));
+    const delay = versionMismatch
+      ? Math.max(versionRetryMs, maxDelayMs)
+      : authRejected
+        ? Math.max(authRetryMs, maxDelayMs)
+        : Math.min(maxDelayMs, minDelayMs * 2 ** (attempt - 1));
     log.warn(`Reconnexion dans ${delay} ms (tentative ${attempt})`);
     reconnectTimer = setTimeout(connect, delay);
   }
@@ -141,6 +162,14 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
     // porte les features tenant — ex. machine à fumée — pour que l'app desktop n'affiche
     // que les intégrations effectivement autorisées).
     if (msg.type === 'connected') {
+      // Serveur resté en arrière d'une montée cassante : ce compagnon ne sait plus lui
+      // parler. On ferme et on le signale (rien à mettre à jour de ce côté).
+      if (isServerTooOld(msg.serverProtocol)) {
+        log.error('Serveur Klixa trop ancien pour ce compagnon', msg.serverProtocol);
+        serverTooOld = true;
+        ws?.close(1000, 'server-protocol-too-old');
+        return;
+      }
       // Le backoff ne repart de zéro qu'une fois le cloud ayant ACCEPTÉ la liaison :
       // le serveur termine le handshake avant de fermer en 4401, `open` ne prouve rien.
       attempt = 0;
@@ -179,7 +208,12 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
     }
     log.info(`Connexion à ${config.url}`);
     ws = new WebSocket(config.url, {
-      headers: config.token ? { authorization: `Bearer ${config.token}` } : {},
+      // Version de protocole lue par le serveur À L'UPGRADE : hors fenêtre, il ferme en
+      // 4426 avant tout message.
+      headers: {
+        ...protocolHeaders(appVersion),
+        ...(config.token ? { authorization: `Bearer ${config.token}` } : {}),
+      },
       // Échoue vite si le handshake n'aboutit pas (ex. 524 Cloudflare ~100 s) pour
       // que le backoff de reconnexion s'applique au lieu de pendre.
       handshakeTimeout: 10000,
@@ -197,6 +231,8 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
       });
       send({
         type: 'hello',
+        protocolVersion: COMPANION_PROTOCOL_VERSION,
+        appVersion,
         tenantId: config.tenantId,
         token: config.token,
         capabilities: registry.listCommands({ source: 'cloud' }),
@@ -212,6 +248,21 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
       // ne publie plus aucun statut. Sinon son « déconnecté » différé arriverait après le
       // « connecté » du lien suivant, qui partage le même `onCloudStatus`.
       if (stopped) return;
+      if (code === OUTDATED_CLOSE_CODE || serverTooOld) {
+        // Incompatibilité de version : signalée tout de suite à l'IHM, qui propose la
+        // mise à jour (compagnon trop ancien) ou prévient que le serveur l'est.
+        const companionOutdated = code === OUTDATED_CLOSE_CODE;
+        serverTooOld = false;
+        if (disconnectTimer) clearTimeout(disconnectTimer);
+        disconnectTimer = null;
+        onCloudStatus({
+          connected: false,
+          features: {},
+          ...(companionOutdated ? { companionOutdated: true } : { serverOutdated: true }),
+        });
+        scheduleReconnect({ versionMismatch: true });
+        return;
+      }
       if (AUTH_REJECTED_CLOSE_CODES.has(code)) {
         // Signalé tout de suite (pas de délai anti-clignotement) : l'IHM doit dire que
         // le token est refusé et qu'il faut refaire l'appairage.

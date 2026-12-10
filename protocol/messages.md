@@ -15,12 +15,35 @@ acceptée qu'à la réception de `connected` (c'est là que son backoff repart d
 `4401` (ou `4403`), il ne réessaie plus que toutes les 5 minutes et signale à l'IHM que
 le token est refusé (nouvel appairage nécessaire).
 
+## Versions
+
+Le handshake porte deux en-têtes : `x-klixa-companion-protocol` (version de protocole parlée,
+`src/protocol-version.js`) et `x-klixa-companion-version` (version de l'app, informative,
+affichée sur la carte « Compagnon » de la console avec un avertissement si une release plus
+récente existe). Le serveur négocie **à l'upgrade** : en-tête absent = protocole 1 (compagnons
+d'avant le versionnement) ; plus récent que le serveur = descend à la version du serveur ;
+sous son minimum = fermeture **`4426`** avant tout message. Sur `4426`, le compagnon ne
+réessaie plus que toutes les 30 minutes, signale `companionOutdated` à l'IHM et l'app desktop
+lance aussitôt la recherche de mise à jour. `connected` renvoie la version négociée
+(`protocolVersion`) et la fenêtre du serveur (`serverProtocol: { min, max }`) ; si le serveur
+ne parle plus aucune version connue du compagnon, celui-ci ferme lui-même et signale
+`serverOutdated`.
+
+Règle : un changement **additif** (commande, champ optionnel) ne change pas la version, les
+`capabilities` suffisent. Un changement **cassant** l'incrémente avec une fenêtre N / N-1 :
+(1) le serveur parle N et N-1, (2) publication du compagnon N, (3) plus tard le minimum
+serveur monte à N. Les messages de référence de chaque version sont dans
+`protocol/fixtures/v<N>/`, **copiés** dans le dépôt Klixa (`tests/fixtures/companion-protocol/`)
+et testés des deux côtés : toute modification se fait dans les deux dépôts.
+
 ## Compagnon → Cloud
 
 ### `hello` (à la connexion)
 ```json
 {
   "type": "hello",
+  "protocolVersion": 1,
+  "appVersion": "0.9.13",
   "tenantId": "<tenant>",
   "token": "<COMPANION_TOKEN>",
   "capabilities": ["devices.list", "devices.trigger"]
@@ -53,7 +76,7 @@ côté cloud, dans le contexte du tenant résolu depuis le token. Pas de file : 
 
 ### `connected` (fin du handshake)
 ```json
-{ "type": "connected", "connectedAt": 1765360000000, "features": { "devices": true, "camskin": false, "timers": true } }
+{ "type": "connected", "connectedAt": 1765360000000, "features": { "devices": true, "camskin": false, "timers": true }, "protocolVersion": 1, "serverProtocol": { "min": 1, "max": 1 } }
 ```
 Envoyé par le serveur juste après l'upgrade, une fois le token accepté. C'est ce message,
 et non l'ouverture du WebSocket, qui fait passer la liaison à « connectée » côté

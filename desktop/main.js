@@ -200,8 +200,12 @@ function updateStatus(next) {
 }
 
 function updateCloudStatus(next) {
+  const wasOutdated = cloudStatus.companionOutdated === true;
   cloudStatus = { connected: false, features: {}, ...next };
   window?.webContents.send('cloud:status', cloudStatus);
+  // Le cloud refuse cette version (fermeture 4426) : on cherche la mise à jour tout de
+  // suite plutôt qu'au prochain check horaire ; le téléchargement et le prompt suivent.
+  if (cloudStatus.companionOutdated === true && !wasOutdated) triggerUpdateCheck?.();
 }
 
 function updateIntegrationStatus(next) {
@@ -635,6 +639,9 @@ const UPDATE_RETRY_DELAYS_MS = [2 * 60 * 1000, 10 * 60 * 1000];
 // (electron-updater re-emet update-downloaded pour un fichier deja en cache) ou de
 // l'empiler si l'utilisateur n'a pas encore repondu. La banniere reste disponible.
 let promptedUpdateVersion = null;
+// Check de mise à jour à la demande (posé par configureUpdates, app packagée seulement) :
+// déclenché quand le cloud ferme la liaison parce que ce compagnon est trop ancien.
+let triggerUpdateCheck = null;
 
 async function promptRestartToInstall(version) {
   if (promptedUpdateVersion === version) return;
@@ -769,6 +776,7 @@ function configureUpdates() {
   };
   check();
   setInterval(check, UPDATE_CHECK_INTERVAL_MS);
+  triggerUpdateCheck = check;
 }
 
 // Reconstruit le menu tray avec les libellés de la langue courante — appelé au

@@ -30,6 +30,8 @@ export default {
     error: 'Erreur : %message%',
     localPortInUse: 'Actif, mais le port local %port% est déjà utilisé : appareils LAN indisponibles (pris par un autre logiciel)',
     localServerError: 'Actif, mais serveur local indisponible : %message%',
+    companionOutdated: "Ce compagnon est trop ancien pour Klixa : mise à jour en cours de recherche, installez-la puis redémarrez",
+    serverOutdated: "Le serveur Klixa n'est pas encore compatible avec cette version du compagnon : réessai automatique plus tard",
     tokenRejected: "Token compagnon refusé par Klixa (régénéré ou espace supprimé) : déconnectez puis refaites l'appairage"
   },
   nav: {
