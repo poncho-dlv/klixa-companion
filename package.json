@@ -99,22 +99,28 @@
   },
   "overrides": {
     "@eslint/config-array": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.12"
     },
     "eslint-plugin-sonarjs": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.12"
     },
     "test-exclude": {
-      "minimatch": "^11.0.1",
+      "minimatch": "^11.0.12",
       "glob": {
-        "minimatch": "^11.0.1"
+        ".": "^14.0.9",
+        "minimatch": "^11.0.12"
       }
     },
     "app-builder-lib": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.12",
+      "tar": "^8.1.7"
     },
     "@electron/universal": {
-      "minimatch": "^11.0.1"
-    }
+      "minimatch": "^11.0.12"
+    },
+    "dir-compare": {
+      "minimatch": "^11.0.12"
+    },
+    "@electron/asar": "^4.3.4"
   }
 }
