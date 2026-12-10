@@ -169,6 +169,26 @@ export function sanitizeFace(raw) {
  * (fenetre Electron) qu'il faut lancer ou arreter le suivi.
  * Serveur DEDIE, loopback uniquement, separe du serveur de commandes (actions sensibles).
  */
+// Au-delà de ce volume en attente d'envoi (≈ 16 trames maximales), un overlay ne lit
+// plus (source OBS figée, débogueur en pause) : ses trames sont jetées au lieu de
+// s'accumuler dans la mémoire du compagnon (60 trames/s, sans fin).
+export const MAX_OVERLAY_BUFFERED_BYTES = 64 * 1024;
+
+/**
+ * Relaie une trame de visage aux overlays ouverts. Les trames sont jetables (seule la
+ * dernière compte) : un overlay dont la file d'envoi dépasse `maxBuffered` est sauté.
+ * @returns {number} nombre d'overlays servis
+ */
+export function relayFaceFrame(overlays, frame, maxBuffered = MAX_OVERLAY_BUFFERED_BYTES) {
+  let sent = 0;
+  for (const overlay of overlays) {
+    if (overlay.readyState !== 1 || overlay.bufferedAmount > maxBuffered) continue;
+    overlay.send(frame);
+    sent++;
+  }
+  return sent;
+}
+
 export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
   const webDir = path.join(directory, 'camskin', 'web');
   const mounts = [
@@ -356,8 +376,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
         if (message?.type !== 'face') return;
         const face = message.face === null ? null : sanitizeFace(message.face);
         if (message.face !== null && !face) return;
-        const frame = JSON.stringify({ type: 'face', face });
-        for (const overlay of overlays) if (overlay.readyState === 1) overlay.send(frame);
+        relayFaceFrame(overlays, JSON.stringify({ type: 'face', face }));
       });
       ws.on('close', () => {
         group.delete(ws);

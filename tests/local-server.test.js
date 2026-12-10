@@ -83,7 +83,7 @@ test('le serveur rejette une requête cross-origin ou rebindée avec 403', async
     listCommands: () => ['devices.trigger'],
     dispatch: async () => ({ triggered: true })
   };
-  const server = createLocalServer({ host: '127.0.0.1', port: 0, production: false, localToken: '' }, registry);
+  const server = createLocalServer({ host: '127.0.0.1', port: 0, localToken: '' }, registry);
   server.start();
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('listen timeout')), 2000);
@@ -118,19 +118,25 @@ test('le serveur rejette une requête cross-origin ou rebindée avec 403', async
   }
 });
 
-test('le serveur refuse une écoute LAN anonyme en production', () => {
+test('le serveur refuse une écoute LAN anonyme, même hors production (headless depuis .env.example)', () => {
   const registry = { healthcheck: async () => ({}), listCommands: () => [] };
-  assert.throws(
-    () => createLocalServer({ host: '0.0.0.0', port: 8786, production: true, localToken: '' }, registry),
-    /COMPANION_LOCAL_TOKEN obligatoire/
-  );
+  // Mode headless : `npm start` ne met pas NODE_ENV=production ; la garde doit tenir quand même.
+  for (const host of ['0.0.0.0', '192.168.1.20', '::']) {
+    assert.throws(
+      () => createLocalServer({ host, port: 8786, localToken: '' }, registry),
+      /COMPANION_LOCAL_TOKEN obligatoire/
+    );
+  }
+  // Avec un secret, l'écoute LAN est acceptée ; en loopback, aucun secret n'est exigé.
+  assert.doesNotThrow(() => createLocalServer({ host: '0.0.0.0', port: 8786, localToken: 'secret' }, registry));
+  assert.doesNotThrow(() => createLocalServer({ host: '127.0.0.1', port: 8786, localToken: '' }, registry));
   assert.equal(isLoopbackHost('127.0.0.1'), true);
   assert.equal(isLoopbackHost('0.0.0.0'), false);
 });
 
 async function startLocalServer(options = {}, config = {}) {
   const registry = { healthcheck: async () => ({}), listCommands: () => [], dispatch: async () => ({}) };
-  const server = createLocalServer({ host: '127.0.0.1', port: 0, production: false, localToken: '', ...config }, registry, options);
+  const server = createLocalServer({ host: '127.0.0.1', port: 0, localToken: '', ...config }, registry, options);
   server.start();
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('listen timeout')), 2000);
@@ -165,7 +171,7 @@ test('un port déjà utilisé est signalé sans exception non capturée', async 
   const registry = { healthcheck: async () => ({}), listCommands: () => [] };
   try {
     const reported = await new Promise((resolve) => {
-      const server = createLocalServer({ host: '127.0.0.1', port, production: false, localToken: '' }, registry, {
+      const server = createLocalServer({ host: '127.0.0.1', port, localToken: '' }, registry, {
         onError: (error, details) => resolve({ code: error.code, details, server })
       });
       server.start();

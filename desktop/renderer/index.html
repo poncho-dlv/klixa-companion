@@ -223,7 +223,7 @@
             <h3 data-i18n="network.heading">Réseau local</h3>
             <p class="field-hint" data-i18n="network.hint">Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d'autre à configurer : la sécurisation de l'accès et le pare-feu Windows sont gérés automatiquement.</p>
             <label class="toggle switch-row"><input name="LAN_DEVICES_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="network.enableLabel">Autoriser les appareils LAN à se connecter</span></label>
-            <p class="field-hint" data-i18n="network.firewallHint">Windows te demandera une autorisation (fenêtre native) à l'enregistrement : c'est pour ouvrir automatiquement le port dans le pare-feu.</p>
+            <p class="field-hint" data-i18n="network.firewallHint">Windows te demandera une autorisation (fenêtre native) à l'enregistrement : c'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.</p>
             <button type="submit" class="primary page-save-btn" data-integration="network" data-i18n="common.save">Enregistrer</button>
           </section>
         </div>

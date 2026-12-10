@@ -32,6 +32,33 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
   let stopped = false;
   let loggedOffline = false;
 
+  // Supervision : après un handshake raté (Hello absent sous 5 s, requête d'ouverture en
+  // échec, authentification refusée), @streamerbot/client appelle lui-même disconnect(),
+  // qui coupe sa reconnexion automatique pour de bon. Sans connexion au bout du délai, le
+  // client est donc recréé, avec un délai qui double jusqu'à 60 s (remis à zéro à la
+  // connexion). Une coupure ordinaire reste gérée par la reconnexion de la bibliothèque.
+  const baseRecoveryMs = Math.max(100, Number(sbConfig.recoveryDelayMs) || 10000);
+  let recoveryMs = baseRecoveryMs;
+  let recoveryTimer = null;
+  let loggedRecovery = false;
+
+  function scheduleRecovery() {
+    if (stopped || recoveryTimer) return;
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      if (stopped || connected) return;
+      recoveryMs = Math.min(60000, recoveryMs * 2);
+      // Une seule ligne par panne (Streamer.bot absent du PC = cas courant, pas de log chaque minute).
+      if (!loggedRecovery) log.info('Streamer.bot toujours injoignable : nouvelles connexions jusqu\'à son retour');
+      loggedRecovery = true;
+      const previous = client;
+      previous?.disconnect?.().catch(() => {});
+      connect();
+      scheduleRecovery();
+    }, recoveryMs);
+    recoveryTimer.unref?.();
+  }
+
   function noteOffline(msg, detail) {
     if (stopped || loggedOffline) return;
     loggedOffline = true;
@@ -64,20 +91,38 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
       autoReconnect: true,
       retries: -1,
       logLevel: 'none',
-      onConnect: () => { connected = true; loggedOffline = false; log.info('Connecte a Streamer.bot'); },
-      onDisconnect: () => {
-        connected = false;
-        noteOffline('Connexion Streamer.bot perdue (reconnexion auto en cours)');
+      onConnect: () => {
+        if (client !== current) return; // client remplacé par la supervision
+        connected = true;
+        loggedOffline = false;
+        recoveryMs = baseRecoveryMs;
+        loggedRecovery = false;
+        log.info('Connecte a Streamer.bot');
       },
-      onError: (err) => { noteOffline('Connexion Streamer.bot indisponible (reconnexion auto en cours)', err?.message || String(err)); }
+      onDisconnect: () => {
+        if (client !== current) return;
+        connected = false;
+        noteOffline('Connexion Streamer.bot perdue (reconnexion en cours)');
+        scheduleRecovery();
+      },
+      onError: (err) => {
+        if (client !== current) return;
+        const message = err?.message || String(err);
+        // Mot de passe absent ou refusé : erreur de réglage, qu'une reconnexion ne corrige pas.
+        if (/authentication/i.test(message)) noteOffline('Streamer.bot refuse l\'authentification : vérifier le mot de passe', message);
+        else noteOffline('Connexion Streamer.bot indisponible (reconnexion en cours)', message);
+        scheduleRecovery();
+      }
     });
+    const current = client;
 
     for (const name of events) {
       client.on(name, (payload) => forward(name, payload));
     }
 
     client.connect().catch((err) => {
-      noteOffline('Connexion initiale Streamer.bot echouee (reconnexion auto)', err?.message || String(err));
+      noteOffline('Connexion initiale Streamer.bot echouee (reconnexion en cours)', err?.message || String(err));
+      scheduleRecovery();
     });
   }
 
@@ -102,6 +147,8 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
     },
     stop() {
       stopped = true;
+      if (recoveryTimer) clearTimeout(recoveryTimer);
+      recoveryTimer = null;
       client?.disconnect?.().catch(() => {});
     }
   };

@@ -148,7 +148,7 @@ export default {
     heading: 'Réseau local',
     hint: 'Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d\'autre à configurer : la sécurisation de l\'accès et le pare-feu Windows sont gérés automatiquement.',
     enableLabel: 'Autoriser les appareils LAN à se connecter',
-    firewallHint: 'Windows te demandera une autorisation (fenêtre native) à l\'enregistrement : c\'est pour ouvrir automatiquement le port dans le pare-feu.'
+    firewallHint: 'Windows te demandera une autorisation (fenêtre native) à l\'enregistrement : c\'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n\'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.'
   },
   update: {
     installButton: 'Redémarrer et installer',
@@ -188,11 +188,12 @@ export default {
     obsHostRequired: 'IP ou hôte OBS requis',
     obsPortInvalid: 'Port OBS invalide',
     huePortInvalid: 'Port Hue invalide',
-    cloudUrlInvalid: 'URL cloud invalide (ws:// ou wss:// attendu)',
+    cloudUrlInvalid: 'URL cloud invalide (wss:// attendu, ws:// seulement en local)',
     firewallRuleFailed: 'Config enregistrée, mais le pare-feu n’a pas pu être configuré automatiquement (%message%). Autorise le port manuellement dans le pare-feu Windows si les appareils LAN n’arrivent pas à se connecter.',
+    firewallRuleRemoveFailed: 'Config enregistrée, mais la règle de pare-feu des appareils LAN n’a pas pu être supprimée (%message%). Nouvelle tentative au prochain enregistrement.',
     hueBridgeIpRequired: 'IP du bridge requise',
     companionStarting: 'Compagnon en cours de démarrage, réessaie dans un instant',
-    pairInstanceUrlInvalid: 'URL d’instance invalide (http:// ou https:// attendu)',
+    pairInstanceUrlInvalid: 'URL d’instance invalide (https:// attendu, http:// seulement en local)',
     unknownCommand: 'Commande inconnue : %name%',
     camskinPortInvalid: 'Port des skins caméra invalide',
     camskinUnknownSkin: 'Skin inconnu : %skin%',
@@ -201,6 +202,8 @@ export default {
     healthcheckTimeout: 'Healthcheck expiré après %timeoutMs% ms',
     obsConnectTimeout: 'Timeout de connexion (10 s)',
     obsNotConnected: 'OBS non connecté',
+    obsRequestTimeout: 'OBS n’a pas répondu à %request% en %seconds% s',
+    obsConnectionLost: 'Connexion OBS perdue pendant %request%',
     obsMissingOverlayToken: 'overlayToken manquant',
     obsMissingOverlayBase: 'overlayBase manquant (fourni par le serveur)',
     obsMissingSceneName: 'sceneName manquant',

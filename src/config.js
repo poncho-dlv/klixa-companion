@@ -19,7 +19,6 @@ return {
   port: int(env.PORT, 8786),
   host: env.COMPANION_HOST || '127.0.0.1',
   localToken: env.COMPANION_LOCAL_TOKEN || '',
-  production: env.NODE_ENV === 'production',
   cloud: {
     url: env.CLOUD_WS_URL || '',
     token: env.COMPANION_TOKEN || '',

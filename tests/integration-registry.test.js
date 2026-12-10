@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIntegrationRegistry } from '../src/integration-registry.js';
+import { registerOrStop } from '../src/integrations/index.js';
+import { createSerialQueue } from '../src/serial-queue.js';
 
 test('registry.stop ferme toutes les intégrations qui exposent stop', async () => {
   const registry = createIntegrationRegistry();
@@ -85,4 +87,42 @@ test('registry échoue fermé pour une source de dispatch inconnue', async () =>
 
   await assert.rejects(registry.dispatch('safe.local', {}, { source: 'remote' }), /Source de commande invalide/);
   assert.throws(() => registry.listCommands({ source: 'remote' }), /Source de commande invalide/);
+});
+
+test('registry arrêté : un nouvel enregistrement est refusé', async () => {
+  const registry = createIntegrationRegistry();
+  await registry.stop();
+  assert.throws(() => registry.register({ id: 'late' }), /arrêté/);
+});
+
+test('registerOrStop arrête une intégration refusée par le registre (pas de client fantôme)', async () => {
+  const registry = createIntegrationRegistry();
+  registry.register({ id: 'obs' });
+  let stopped = 0;
+  const duplicate = { id: 'obs', stop: () => { stopped++; } };
+  assert.equal(registerOrStop(registry, duplicate, 'OBS'), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, 1);
+  assert.equal(registerOrStop(createIntegrationRegistry(), { id: 'obs' }, 'OBS'), true);
+});
+
+test('deux reconfigurations sérialisées ne laissent aucune instance orpheline', async () => {
+  const registry = createIntegrationRegistry();
+  const queue = createSerialQueue();
+  const live = new Set();
+  let created = 0;
+  const make = () => {
+    const instance = { id: 'obs', n: ++created, stop: async () => { await new Promise((resolve) => setTimeout(resolve, 5)); live.delete(instance); } };
+    live.add(instance);
+    return instance;
+  };
+  registerOrStop(registry, make(), 'OBS');
+  const reconfigure = () => queue.run(async () => {
+    await registry.unregister('obs');
+    registerOrStop(registry, make(), 'OBS');
+  });
+  await Promise.all([reconfigure(), reconfigure()]);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(created, 3);
+  assert.deepEqual([...live].map((instance) => instance.n), [3]);
 });

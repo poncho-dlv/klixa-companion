@@ -109,6 +109,99 @@ export function buildSceneItems({ sceneName, canvas, items, inputs }, overlayBas
   return { canvas: { width: num(canvas?.baseWidth), height: num(canvas?.baseHeight) }, currentScene: String(sceneName || ''), items: out };
 }
 
+const BOUNDS_NONE = 'OBS_BOUNDS_NONE';
+// Délai max d'une requête obs-websocket (le serveur Klixa abandonne la commande à 8 s).
+const REQUEST_TIMEOUT_MS = 5000;
+
+/**
+ * Transformation d'un élément enfant (dans un groupe ou une scène imbriquée) ramenée dans le repère
+ * du parent (pure + testée). `GetSceneItemList` ne liste que le premier niveau : sans cette
+ * composition, un overlay rangé dans un groupe « Overlays » serait invisible pour Klixa.
+ * Le repère local d'un groupe a pour origine son coin haut-gauche (OBS recale les enfants), celui
+ * d'une scène imbriquée est son canevas : dans les deux cas, un point local (x, y) va dans le repère
+ * du parent par « coin visible + (local − rognage) × échelle ». L'ancrage (`alignment`) et le
+ * rognage de l'enfant restent valables tels quels (application affine sans rotation).
+ * Parent tourné ou avec cadre englobant : composition non supportée, l'enfant hérite de la rotation
+ * ou du cadre du parent pour que Klixa l'écarte plutôt que de le mal placer.
+ * @param {object} parent  sceneItemTransform brut du groupe / de la scène imbriquée
+ * @param {object} child   sceneItemTransform brut de l'enfant
+ * @returns {object} sceneItemTransform de l'enfant dans le repère du parent
+ */
+export function composeSceneItemTransform(parent = {}, child = {}) {
+  const p = {
+    positionX: num(parent.positionX), positionY: num(parent.positionY),
+    scaleX: num(parent.scaleX, 1), scaleY: num(parent.scaleY, 1),
+    rotation: num(parent.rotation), alignment: num(parent.alignment, 5),
+    cropLeft: num(parent.cropLeft), cropRight: num(parent.cropRight),
+    cropTop: num(parent.cropTop), cropBottom: num(parent.cropBottom),
+    sourceWidth: num(parent.sourceWidth), sourceHeight: num(parent.sourceHeight),
+    boundsType: String(parent.boundsType || BOUNDS_NONE)
+  };
+  const childRotation = num(child.rotation);
+  if (p.rotation !== 0 || p.boundsType !== BOUNDS_NONE) {
+    return {
+      ...child,
+      rotation: (p.rotation + childRotation) % 360 || p.rotation || childRotation,
+      boundsType: p.boundsType !== BOUNDS_NONE ? p.boundsType : String(child.boundsType || BOUNDS_NONE)
+    };
+  }
+  const width = (p.sourceWidth - p.cropLeft - p.cropRight) * p.scaleX;
+  const height = (p.sourceHeight - p.cropTop - p.cropBottom) * p.scaleY;
+  // `alignment` = point d'ancrage de `position` (bits OBS : gauche 1, droite 2, haut 4, bas 8 ; aucun = centre).
+  const left = p.positionX - (p.alignment & 1 ? 0 : p.alignment & 2 ? width : width / 2);
+  const top = p.positionY - (p.alignment & 4 ? 0 : p.alignment & 8 ? height : height / 2);
+  return {
+    ...child,
+    positionX: left + (num(child.positionX) - p.cropLeft) * p.scaleX,
+    positionY: top + (num(child.positionY) - p.cropTop) * p.scaleY,
+    scaleX: num(child.scaleX, 1) * p.scaleX,
+    scaleY: num(child.scaleY, 1) * p.scaleY,
+    width: num(child.width) * p.scaleX,
+    height: num(child.height) * p.scaleY
+  };
+}
+
+// Bornes de la descente dans les groupes / scènes imbriquées (une scène ne peut pas se contenir
+// elle-même dans OBS, mais on reste défensif) ; 200 = plafond lu par Klixa (mascot-obs-layout).
+const MAX_SCENE_DEPTH = 4;
+const MAX_SCENE_ITEMS = 200;
+
+/**
+ * Éléments de la scène `sceneName` à plat : chaque groupe ou scène imbriquée est suivi de ses
+ * enfants, transformations composées dans le repère du canevas et visibilité héritée du parent.
+ * @param {(type: string, data?: object) => Promise<any>} call  appel obs-websocket (borné)
+ * @param {string} sceneName
+ */
+async function collectSceneItems(call, sceneName) {
+  const out = [];
+  const visit = async (items, parent, depth, visited) => {
+    for (const item of Array.isArray(items) ? items : []) {
+      if (out.length >= MAX_SCENE_ITEMS) return;
+      const flat = parent
+        ? {
+          ...item,
+          sceneItemEnabled: parent.sceneItemEnabled !== false && item?.sceneItemEnabled !== false,
+          sceneItemTransform: composeSceneItemTransform(parent.sceneItemTransform, item?.sceneItemTransform)
+        }
+        : item;
+      out.push(flat);
+
+      const name = String(item?.sourceName || '');
+      const isGroup = item?.isGroup === true;
+      const isScene = !isGroup && item?.sourceType === 'OBS_SOURCE_TYPE_SCENE';
+      if (!name || (!isGroup && !isScene) || depth >= MAX_SCENE_DEPTH || visited.has(name)) continue;
+      let children;
+      try {
+        ({ sceneItems: children } = await call(isGroup ? 'GetGroupSceneItemList' : 'GetSceneItemList', { sceneName: name }));
+      } catch { continue; } // groupe/scène illisible : ses enfants restent inconnus, le reste est renvoyé
+      await visit(children, flat, depth + 1, new Set([...visited, name]));
+    }
+  };
+  const { sceneItems } = await call('GetSceneItemList', { sceneName });
+  await visit(sceneItems, null, 0, new Set([sceneName]));
+  return out;
+}
+
 /**
  * Intégration OBS NATIVE (obs-websocket) : le compagnon parle directement à OBS sur
  * le LAN. Remplace l'action Streamer.bot ObsSyncOverlayToken.cs ET la souscription SB
@@ -120,6 +213,8 @@ export function buildSceneItems({ sceneName, canvas, items, inputs }, overlayBas
 export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   const obs = new OBSWebSocket();
   const url = obsConfig.url || 'ws://127.0.0.1:4455';
+  const requestTimeoutMs = obsConfig.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const reconnectDelayMs = obsConfig.reconnectDelayMs ?? 5000;
   let connected = false;
   let stopped = false;
   let reconnectTimer = null;
@@ -129,7 +224,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
 
   function scheduleReconnect() {
     if (stopped || reconnectTimer) return;
-    reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 5000);
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, reconnectDelayMs);
   }
 
   // Si OBS est hors ligne avec un pare-feu qui « drop » les paquets, obs.connect() peut rester
@@ -204,10 +299,32 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   obs.on('SceneItemCreated', notifySceneItemsChanged);
   obs.on('SceneItemRemoved', notifySceneItemsChanged);
 
+  // obs.call d'obs-websocket-js n'a ni délai ni rejet à la fermeture : si OBS se ferme pendant la
+  // requête, son écouteur de réponse est retiré (cleanup) et la promesse ne se règle JAMAIS ; si OBS
+  // se fige en restant connecté, idem. Toute requête passe donc par ce helper, qui rejette à
+  // l'expiration du délai ou dès la fermeture de la connexion.
+  function call(requestType, requestData) {
+    return new Promise((resolve, reject) => {
+      let timer = null;
+      const onClosed = () => settle(new Error(t('errors.obsConnectionLost', { request: requestType })));
+      function settle(err, result) {
+        clearTimeout(timer);
+        obs.off('ConnectionClosed', onClosed);
+        if (err) reject(err); else resolve(result);
+      }
+      timer = setTimeout(
+        () => settle(new Error(t('errors.obsRequestTimeout', { request: requestType, seconds: requestTimeoutMs / 1000 }))),
+        requestTimeoutMs
+      );
+      obs.once('ConnectionClosed', onClosed);
+      obs.call(requestType, requestData).then((result) => settle(null, result), (err) => settle(err));
+    });
+  }
+
   connect();
 
   // obs.sync-overlay-token — réécrit le token overlay dans les sources navigateur OBS
-  // dont l'URL pointe vers `overlayBase`. Port fidèle de ObsSyncOverlayToken.cs.
+  // dont l'URL est sur l'origine de `overlayBase` (et sous son chemin, cf. urlMatchesBase).
   async function syncOverlayToken(payload = {}) {
     if (!connected) throw new Error(t('errors.obsNotConnected'));
 
@@ -222,7 +339,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     // donc plus les scènes horizontales classiques (GetSceneList), qui rataient les
     // sources navigateur d'Aitum Vertical : celles-ci vivent sur un canevas séparé,
     // absent de GetSceneList, mais bien présentes ici comme inputs `browser_source`.
-    const { inputs } = await obs.call('GetInputList');
+    const { inputs } = await call('GetInputList');
     let updated = 0;
     let alreadyOk = 0;
     let scanned = 0;
@@ -233,14 +350,14 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       scanned++;
 
       let inputSettings;
-      try { ({ inputSettings } = await obs.call('GetInputSettings', { inputName })); }
+      try { ({ inputSettings } = await call('GetInputSettings', { inputName })); }
       catch { continue; }
 
       const decision = resolveOverlayUrlUpdate(inputSettings?.url || '', base, token);
       if (decision.action === 'ok') { alreadyOk++; continue; }
       if (decision.action !== 'update') continue;
 
-      await obs.call('SetInputSettings', { inputName, inputSettings: { url: decision.url } });
+      await call('SetInputSettings', { inputName, inputSettings: { url: decision.url } });
       updated++;
     }
 
@@ -255,7 +372,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   async function getScenes() {
     if (!connected) throw new Error(t('errors.obsNotConnected'));
 
-    const { scenes, currentProgramSceneName } = await obs.call('GetSceneList');
+    const { scenes, currentProgramSceneName } = await call('GetSceneList');
     const names = (scenes || [])
       .slice()
       .sort((a, b) => (b?.sceneIndex ?? 0) - (a?.sceneIndex ?? 0))
@@ -274,7 +391,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     const sceneName = String(payload.sceneName || '').trim();
     if (!sceneName) throw new Error(t('errors.obsMissingSceneName'));
 
-    await obs.call('SetCurrentProgramScene', { sceneName });
+    await call('SetCurrentProgramScene', { sceneName });
     return { sceneName };
   }
 
@@ -287,8 +404,8 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     if (!connected) throw new Error(t('errors.obsNotConnected'));
 
     const [{ inputs }, { scenes }] = await Promise.all([
-      obs.call('GetInputList'),
-      obs.call('GetSceneList')
+      call('GetInputList'),
+      call('GetSceneList')
     ]);
 
     const names = new Set();
@@ -307,7 +424,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     const sourceName = String(payload.sourceName || '').trim();
     if (!sourceName) throw new Error(t('errors.obsMissingSourceName'));
 
-    const { filters } = await obs.call('GetSourceFilterList', { sourceName });
+    const { filters } = await call('GetSourceFilterList', { sourceName });
     return {
       filters: (filters || []).map((filter) => ({
         name: filter?.filterName || '',
@@ -329,7 +446,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     if (!filterName) throw new Error(t('errors.obsMissingFilterName'));
 
     const filterEnabled = payload.enabled !== false;
-    await obs.call('SetSourceFilterEnabled', { sourceName, filterName, filterEnabled });
+    await call('SetSourceFilterEnabled', { sourceName, filterName, filterEnabled });
     return { sourceName, filterName, enabled: filterEnabled };
   }
 
@@ -342,18 +459,20 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
 
     const overlayBase = String(payload.overlayBase || '').trim();
     const [{ sceneName }, canvas] = await Promise.all([
-      obs.call('GetCurrentProgramScene'),
-      obs.call('GetVideoSettings')
+      call('GetCurrentProgramScene'),
+      call('GetVideoSettings')
     ]);
-    const { sceneItems } = await obs.call('GetSceneItemList', { sceneName });
+    // Groupes et scènes imbriquées dépliés (overlays rangés dans un groupe « Overlays », etc.).
+    const sceneItems = await collectSceneItems(call, sceneName);
 
     const inputs = {};
-    await Promise.all((sceneItems || [])
+    await Promise.all([...new Set(sceneItems
       .filter((item) => item?.inputKind === 'browser_source' && item.sourceName)
-      .map(async (item) => {
+      .map((item) => item.sourceName))]
+      .map(async (sourceName) => {
         try {
-          const { inputSettings } = await obs.call('GetInputSettings', { inputName: item.sourceName });
-          inputs[item.sourceName] = inputSettings;
+          const { inputSettings } = await call('GetInputSettings', { inputName: sourceName });
+          inputs[sourceName] = inputSettings;
         } catch { /* source illisible : traitée comme navigateur non Klixa */ }
       }));
 

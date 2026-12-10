@@ -153,3 +153,29 @@ test('une liaison ouverte puis fermée sans `connected` du cloud ne remet pas le
   // `open` remettait le compteur à zéro).
   assert.ok(connections <= 4, `${connections} connexions`);
 });
+
+test('un lien arrêté ne publie plus « déconnecté » après coup (redémarrage du runtime)', { timeout: 5000 }, async () => {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => wss.once('listening', resolve));
+  wss.on('connection', (socket) => socket.send(JSON.stringify({ type: 'connected', features: {} })));
+  const statuses = [];
+  const link = createCloudLink({
+    url: `ws://127.0.0.1:${wss.address().port}`,
+    token: 'test',
+    tenantId: '',
+    heartbeatMs: 60000,
+    reconnect: { minDelayMs: 50, maxDelayMs: 50 }
+  }, { listCommands: () => [], dispatch: async () => ({}) }, { onCloudStatus: (next) => statuses.push(next) });
+  try {
+    link.start();
+    while (!statuses.some((status) => status.connected)) await new Promise((resolve) => setTimeout(resolve, 10));
+    await link.stop();
+    // Au-delà du délai anti-clignotement (minDelayMs) : l'ancien code publiait ici
+    // `{ connected: false }`, qui écrasait le « connecté » du lien suivant.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(statuses, [{ connected: true, features: {} }]);
+  } finally {
+    await link.stop();
+    await new Promise((resolve) => wss.close(resolve));
+  }
+});

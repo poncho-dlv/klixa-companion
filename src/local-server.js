@@ -127,8 +127,11 @@ function rejectUpgrade(socket, message) {
  */
 export function createLocalServer(config, registry, { deviceHub, onError } = {}) {
   const host = config.host || '127.0.0.1';
-  if (config.production && !isLoopbackHost(host) && !config.localToken) {
-    throw new Error('COMPANION_LOCAL_TOKEN obligatoire en production lorsque le serveur écoute sur le LAN');
+  // Écoute LAN sans secret refusée quel que soit le mode : en headless (`npm start`), rien ne
+  // met NODE_ENV=production, et tout poste du LAN pourrait sinon appeler POST /commands/*
+  // (actions Streamer.bot, Hue, OBS, génération/révocation de tokens device).
+  if (!isLoopbackHost(host) && !config.localToken) {
+    throw new Error('COMPANION_LOCAL_TOKEN obligatoire lorsque le serveur écoute sur le LAN');
   }
   const server = http.createServer(async (req, res) => {
     try {

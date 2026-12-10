@@ -9,8 +9,10 @@
    console Klixa, Parametres puis Compagnon, pendant qu'il est valide (10 minutes).
    L'URL WebSocket et le token sont recuperes automatiquement, sans copier-coller
    (device-code flow, cf. `server/companion-pairing-service.js` cote Klixa ; instance
-   ciblee = `https://klixa.live`, en dur cote client desktop — pas de champ pour la
-   surcharger, cf. `desktop/config-store.js`).
+   ciblee = `https://klixa.live` par defaut, `DEFAULT_CLOUD_PAIR_URL` dans
+   `desktop/main.js`). Aucun champ de l'IHM ne la change : seule la cle
+   `CLOUD_PAIR_URL` du `config.json` du compagnon, editee a la main (self-host, tests),
+   la surcharge ; `https://` est exige (`http://` seulement vers la boucle locale).
 3. Une fois connecte, les sections d'integration (OBS, Streamer.bot, Philips Hue)
    apparaissent ; verifier les reglages puis enregistrer. La section « Machine a
    fumee » ne s'affiche que si la feature tenant correspondante est activee cote
@@ -21,7 +23,7 @@
 
 Le menu de l'icone permet de rouvrir l'application, ouvrir les logs, consulter
 « À propos » (version courante + bouton « Vérifier les mises à jour » qui court-circuite
-le check périodique de 4h, cf. section suivante) ou quitter. L'option de demarrage
+le check périodique horaire, cf. section suivante) ou quitter. L'option de demarrage
 Windows est configuree pour l'utilisateur courant, sans droits admin.
 
 ## Developpement et publication
@@ -35,7 +37,8 @@ Les mises a jour automatiques utilisent le provider `github` d'electron-builder
 (`build.publish` dans `package.json`, deduit du depot `poncho-dlv/klixa-companion`) :
 electron-builder ecrit `app-update.yml` dans les ressources au build, aucune URL a
 gerer a la main. Le compagnon verifie une mise a jour au demarrage puis toutes les
-`UPDATE_CHECK_INTERVAL_MS` (4h, `desktop/main.js`) — il tourne en tray potentiellement
+`UPDATE_CHECK_INTERVAL_MS` (1 h, `desktop/main.js` ; apres un echec, reprises a 2 puis
+10 min, `UPDATE_RETRY_DELAYS_MS`) — il tourne en tray potentiellement
 plusieurs jours, un seul check au lancement ne suffit pas. Telechargement automatique
 en arriere-plan ; une fois prete, un dialogue natif ET une banniere dans l'UI
 ("Redemarrer et installer") declenchent `autoUpdater.quitAndInstall()` — le dialogue
@@ -47,13 +50,39 @@ Le menu tray « À propos » affiche la version courante et propose « Vérifier
 le prochain tick de `UPDATE_CHECK_INTERVAL_MS`, avec retour via dialogues natifs (a jour
 / telechargement en cours / erreur).
 
-**Attention : une release `draft` (creee par `Publish release`) est invisible pour
-l'auto-updater** : il faut explicitement la publier sur GitHub (bouton "Publish
-release") pour que les clients installes la detectent — c'est le garde-fou de
-rollout avant diffusion large.
+**La publication est directe, sans brouillon** (choix assume) : un tag publie la version
+a tous les compagnons installes a leur prochain check (au plus 1 h). Il n'y a pas de
+garde-fou de rollout : ne pousser un tag que pour une version prete a etre diffusee. Les
+garde-fous sont donc AVANT la publication, dans `Publish release`
+(`.github/workflows/release.yml`) :
 
-Publier une nouvelle version : incrementer `version` dans `package.json`, pousser un
-tag `vX.Y.Z` : le workflow `Publish release` construit et attache l'EXE, le blockmap
-et `latest.yml` a une release (brouillon si elle n'existe pas). Verifier le build puis
-publier la release. Si l'upload echoue, relancer le workflow depuis l'onglet Actions
-avec le tag concerne.
+1. `version` : le tag doit valoir `v` + la `version` de `package.json` (sinon `latest.yml`
+   annonce une autre version que la release et les clients l'ignorent) ;
+2. `checks` : les memes gates que sur main (`build.yml`, appele en reutilisable : gitleaks,
+   lint, tests + couverture, knip, jscpd, `npm audit`), puis l'installeur Windows, construit
+   avec un token en LECTURE seule et `persist-credentials: false` (le `GITHUB_TOKEN` ne
+   reste pas sur le disque pendant `npm ci`) ;
+3. `publish` : seul job avec `contents: write` ; il n'installe aucune dependance npm et ne
+   fait que publier l'artefact construit en 2 (`gh release create`, ou upload + publication
+   si la release existe deja, brouillon prepare a la main compris).
+
+Les actions des workflows sont epinglees par SHA (tag en commentaire) ; Dependabot
+(`.github/dependabot.yml`) propose leurs mises a jour.
+
+Publier une nouvelle version : incrementer `version` dans `package.json`, committer, puis
+pousser un tag `vX.Y.Z` correspondant. Si l'upload echoue, relancer `Publish release`
+depuis l'onglet Actions avec le tag concerne (les gates sont rejouees).
+
+**Installeur non signe pour l'instant** (pas de certificat) : SmartScreen avertit a
+l'installation, et electron-updater n'est configure pour verifier aucune signature. Quand
+un certificat sera disponible : renseigner `build.win.signtoolOptions.publisherName` (pour
+qu'electron-updater verifie la signature avant d'installer), et si la signature se fait
+APRES electron-builder (SignPath), regenerer `latest.yml` et le blockmap sur l'exe signe.
+
+**Fuses Electron** (`build.electronFuses` dans `package.json`, poses par electron-builder) :
+`runAsNode`, `NODE_OPTIONS` et `--inspect` desactives (l'exe ne peut pas servir a executer
+du Node arbitraire), app chargee uniquement depuis `app.asar`, integrite de l'asar
+verifiee au lancement, cookies chiffres. Verifies sur un build Linux (fuses poses, app
+qui demarre) ; **la verification d'integrite de l'asar n'a pas encore ete testee sous
+Windows** : installer l'artefact `klixa-companion-windows-unsigned` de la CI et verifier
+que l'app demarre avant de pousser le prochain tag.

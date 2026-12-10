@@ -15,36 +15,42 @@ export function registerIntegrations(registry, config, { emitEvent } = {}) {
   for (const id of ['hue', 'obs', 'streamerbot', 'camskin']) registerIntegration(registry, id, config, { emitEvent });
 }
 
+const FACTORIES = {
+  hue: { label: 'Hue', enabled: (config) => config.hue.enabled, create: (config, options) => createHueIntegration(config.hue, options) },
+  obs: { label: 'OBS', enabled: (config) => config.obs.enabled, create: (config, options) => createObsIntegration(config.obs, options) },
+  streamerbot: { label: 'Streamer.bot', enabled: (config) => config.streamerbot.enabled, create: (config, options) => createStreamerbotIntegration(config.streamerbot, options) },
+  camskin: { label: 'skins caméra', enabled: (config) => config.camskin?.enabled, create: (config, options) => createCamskinIntegration(config.camskin, options) }
+};
+
+/**
+ * Enregistre une intégration déjà construite ; si le registre la refuse (id déjà pris,
+ * registre arrêté), l'arrête aussitôt : OBS et Streamer.bot se connectent dès leur
+ * construction, une instance refusée et abandonnée resterait connectée et relaierait
+ * chaque event en double au cloud.
+ * @returns {boolean} true si l'intégration a été enregistrée.
+ */
+export function registerOrStop(registry, integration, label) {
+  try {
+    registry.register(integration);
+    return true;
+  } catch (err) {
+    log.error(`Intégration ${label} non chargée`, err.message);
+    Promise.resolve()
+      .then(() => integration?.stop?.())
+      .catch((stopError) => log.error(`Arrêt de l'intégration ${label} refusée impossible`, stopError?.message));
+    return false;
+  }
+}
+
 export function registerIntegration(registry, id, config, { emitEvent } = {}) {
-  if (id === 'hue' && config.hue.enabled) {
-    try {
-      registry.register(createHueIntegration(config.hue, { emitEvent }));
-    } catch (err) {
-      log.error('Intégration Hue non chargée', err.message);
-    }
+  const factory = FACTORIES[id];
+  if (!factory?.enabled(config)) return;
+  let integration;
+  try {
+    integration = factory.create(config, { emitEvent });
+  } catch (err) {
+    log.error(`Intégration ${factory.label} non chargée`, err.message);
+    return;
   }
-
-  if (id === 'obs' && config.obs.enabled) {
-    try {
-      registry.register(createObsIntegration(config.obs, { emitEvent }));
-    } catch (err) {
-      log.error('Intégration OBS non chargée', err.message);
-    }
-  }
-
-  if (id === 'streamerbot' && config.streamerbot.enabled) {
-    try {
-      registry.register(createStreamerbotIntegration(config.streamerbot, { emitEvent }));
-    } catch (err) {
-      log.error('Intégration Streamer.bot non chargée', err.message);
-    }
-  }
-
-  if (id === 'camskin' && config.camskin?.enabled) {
-    try {
-      registry.register(createCamskinIntegration(config.camskin, { emitEvent }));
-    } catch (err) {
-      log.error('Intégration skins caméra non chargée', err.message);
-    }
-  }
+  registerOrStop(registry, integration, factory.label);
 }

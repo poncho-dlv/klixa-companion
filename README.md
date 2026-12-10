@@ -88,10 +88,7 @@ Les lampes SmallRig déjà utilisées avec une version ≤ 0.5.x sont à appaire
 | `COMPANION_TOKEN` | Token d'auth dédié, généré côté Klixa (Paramètres → Compagnon). Distinct du token overlay. Le serveur en déduit le tenant. |
 | `PORT` | Port du serveur local (défaut 8786). |
 | `COMPANION_HOST` | Adresse d'écoute (défaut `127.0.0.1`). Utiliser `0.0.0.0` pour un accès LAN. |
-| `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire en production si l'écoute n'est pas limitée à loopback. |
-| `SMOKE_ENABLED` | Active l'intégration fumée (défaut true). |
-| `SMOKE_SERVICE_URL` | URL du service GPIO sur le RPi (ex. `http://192.168.1.50:8787`). |
-| `SMOKE_DEFAULT_MS` / `SMOKE_MIN_MS` / `SMOKE_MAX_MS` | Bornes de durée d'impulsion. |
+| `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire dès que l'écoute n'est pas limitée à loopback : sans lui, le compagnon refuse de démarrer. |
 | `HUE_ENABLED` | Active l'intégration Hue native (défaut true). |
 | `HUE_BRIDGE_IP` | IP du bridge Philips Hue sur le LAN (ex. `192.168.1.40`). En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
 | `HUE_APP_KEY` | Clé d'application Hue (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |

@@ -1,75 +1,87 @@
 name: Publish release
 
+# Publication AUTOMATIQUE d'un tag `v*` (décision assumée : pas de brouillon) : chaque
+# compagnon installé voit la version dans l'heure (check horaire d'electron-updater). Les
+# garde-fous sont donc ici, AVANT la publication :
+#   1. le tag doit correspondre à la version de package.json (sinon latest.yml annonce une
+#      autre version que la release, et les clients l'ignorent) ;
+#   2. les mêmes gates que sur main (build.yml : gitleaks, lint, tests + couverture, knip,
+#      jscpd, audit), puis l'installeur Windows, construits avec un token en LECTURE seule ;
+#   3. seul le dernier job a le droit d'écrire, et il n'installe aucune dépendance npm : il
+#      ne fait que publier l'artefact construit plus haut.
+# Installeur NON SIGNÉ tant qu'il n'y a pas de certificat : electron-updater n'en vérifie
+# alors aucune signature (cf. README, section Release).
+
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag de la release existante (ex. v0.1.0)
+        description: Tag de la release (ex. v0.1.0)
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+# Actions épinglées par SHA (tag en commentaire), mises à jour par Dependabot.
 jobs:
-  publish-windows:
-    runs-on: windows-latest
+  version:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Cache du binaire Electron
-        uses: actions/cache@v4
-        with:
-          path: ~/AppData/Local/electron/Cache
-          key: electron-win-${{ hashFiles('package-lock.json') }}
-      # Le téléchargement d'Electron (releases GitHub) renvoie parfois des 504 :
-      # on le fait ici avec des retries plutôt qu'au premier require('electron') des tests.
-      - name: Télécharger Electron (retries)
-        shell: bash
-        run: |
-          for i in 1 2 3 4 5 6; do
-            node node_modules/electron/install.js && exit 0
-            echo "Tentative $i échouée, nouvel essai dans 30 s"; sleep 30
-          done
-          exit 1
-      - run: npm test
-      - name: Cache electron-builder (NSIS, 7zip)
-        uses: actions/cache@v4
-        with:
-          path: ~/AppData/Local/electron-builder/Cache
-          key: electron-builder-win-${{ hashFiles('package-lock.json') }}
-      # Les outils d'empaquetage sont téléchargés depuis les releases GitHub (504 intermittents).
-      - name: Construire l'installeur Windows (retries)
-        shell: bash
-        run: |
-          for i in 1 2 3 4; do
-            npm run dist:win && exit 0
-            echo "Tentative $i échouée, nouvel essai dans 45 s"; sleep 45
-          done
-          exit 1
-      - name: Attacher les binaires a la release
-        shell: pwsh
+          persist-credentials: false
+      - name: Le tag correspond à package.json
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          $assets = @(
-            (Get-ChildItem 'release/Klixa-Companion-Setup-*.exe').FullName
-            (Get-ChildItem 'release/Klixa-Companion-Setup-*.exe.blockmap').FullName
-            (Resolve-Path 'release/latest.yml').Path
-          )
-          gh release view $env:RELEASE_TAG *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:RELEASE_TAG @assets --clobber
-            gh release edit $env:RELEASE_TAG --draft=false
-          } else {
-            gh release create $env:RELEASE_TAG @assets --title "Klixa Companion $env:RELEASE_TAG" --generate-notes
-          }
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$RELEASE_TAG" != "$expected" ]; then
+            echo "::error::Le tag $RELEASE_TAG ne correspond pas à la version de package.json ($expected)."
+            exit 1
+          fi
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
+    # Aucun secret transmis : le GITHUB_TOKEN (lecture seule ici) suffit à gitleaks.
+    permissions:
+      contents: read
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: klixa-companion-windows-unsigned
+          path: release
+      - name: Publier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          shopt -s nullglob
+          assets=(release/Klixa-Companion-Setup-*.exe release/Klixa-Companion-Setup-*.exe.blockmap release/latest.yml)
+          if [ "${#assets[@]}" -ne 3 ]; then
+            echo "::error::Artefact incomplet : ${assets[*]}"
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --draft=false
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --title "Klixa Companion $RELEASE_TAG" --generate-notes --verify-tag
+          fi

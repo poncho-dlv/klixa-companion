@@ -295,6 +295,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
     } catch (error) {
       console.error('Corps du skin : chargement impossible', error);
       body.status = 'failed';
+      body.failedAt = performance.now();
     }
   }
 
@@ -461,6 +462,9 @@ export function createSkin3DRenderer({ canvas } = {}) {
     const body = entry.body;
     const spec = entry.manifest.body;
     if (!body || body.status !== 'ready') {
+      // Echec ponctuel du modele du corps (fichier verrouille, reexport) : retente apres le
+      // meme delai que la tete, sinon la tete resterait sans corps pour toute la session.
+      if (body?.status === 'failed' && spec && performance.now() - body.failedAt > RETRY_MS) loadBody(entry, entry.manifestUrl);
       hideBody(entry);
       return;
     }

@@ -2,8 +2,10 @@
 // elle qui ouvre la camera (webcam, ou "OBS Virtual Camera" pour partager la vraie webcam
 // avec OBS) et envoie les donnees de visage a l'overlay OBS via le serveur local.
 import { createFaceEngine } from './engine.js';
-import { SKINS, is3D, hasBody } from './skins.js';
+import { SKINS, is3D, needsBodyTracking } from './skins.js';
 import { BODY_JOINT } from './body-rig.js';
+import { createLazyLoader } from './lazy-loader.js';
+import { decodeCalibration, encodeCalibration, manifestFingerprint } from './calibration-store.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam');
@@ -36,33 +38,39 @@ $('debug').onchange = (e) => { state.debug = e.target.checked; };
 // La sortie 3D est dessinee dans un canvas WebGL cache, puis recopiee dans l'apercu.
 const CALIB_KEY = 'camskin.calib.';
 let renderer3d = null;
-let renderer3dLoading = false;
-function ensureRenderer3d() {
-  if (renderer3d || renderer3dLoading) return renderer3d;
-  renderer3dLoading = true;
-  import('./skin3d.js')
-    .then((module) => { renderer3d = module.createSkin3DRenderer({ canvas: $('stage3d') }); })
-    .catch((error) => { console.error('Rendu 3D indisponible', error); });
-  return null;
-}
+// Un echec (contexte WebGL, import) est retente apres un delai (cf. lazy-loader.js).
+const renderer3dLoader = createLazyLoader(
+  () => import('./skin3d.js').then((module) => { renderer3d = module.createSkin3DRenderer({ canvas: $('stage3d') }); return renderer3d; }),
+  { onError: (error) => console.error('Rendu 3D indisponible', error) }
+);
+const ensureRenderer3d = () => renderer3dLoader.get();
 
 const CALIB_FIELDS = [
   ['px', 'Position X', 'position', 0, -15, 15, 0.1], ['py', 'Position Y', 'position', 1, -15, 15, 0.1], ['pz', 'Position Z', 'position', 2, -15, 15, 0.1],
   ['rx', 'Rotation X', 'rotation', 0, -180, 180, 1], ['ry', 'Rotation Y', 'rotation', 1, -180, 180, 1], ['rz', 'Rotation Z', 'rotation', 2, -180, 180, 1]
 ];
 let calibSkin = null;
+// Empreinte du manifeste tel que livre (avant calibrage), relevee une fois par skin : le
+// calibrage memorise n'est reapplique que sur ce meme manifeste (cf. calibration-store.js).
+const calibBase = new Map();
+// Skins dont le calibrage memorise vient d'etre ignore (manifeste modifie depuis).
+const staleCalibration = new Set();
 
 // Reapplique les reglages de calibrage memorises (par navigateur) des que le modele est charge.
 function restoreCalibration(skinId) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(CALIB_KEY + skinId) ?? 'null');
-    if (saved) renderer3d.patchManifest(skinId, saved);
-  } catch { /* reglage memorise illisible : ignore */ }
+  if (!calibBase.has(skinId)) calibBase.set(skinId, manifestFingerprint(renderer3d.getManifest(skinId)));
+  const { patch, stale } = decodeCalibration(localStorage.getItem(CALIB_KEY + skinId), calibBase.get(skinId));
+  if (stale) {
+    localStorage.removeItem(CALIB_KEY + skinId);
+    staleCalibration.add(skinId);
+    console.warn(`Calibrage memorise de ${skinId} ignore : le manifeste a change depuis`);
+  }
+  if (patch) renderer3d.patchManifest(skinId, patch);
 }
 
 function saveCalibration(skinId) {
   const m = renderer3d.getManifest(skinId);
-  localStorage.setItem(CALIB_KEY + skinId, JSON.stringify({
+  localStorage.setItem(CALIB_KEY + skinId, encodeCalibration(calibBase.get(skinId), {
     transform: { position: m.position, rotation: m.rotation, scale: m.scale },
     occluder: m.occluder,
     light: m.light,
@@ -78,6 +86,11 @@ function buildCalibration(skinId) {
   const panel = $('calib-body');
   const manifest = renderer3d.getManifest(skinId);
   panel.replaceChildren();
+  if (staleCalibration.has(skinId)) {
+    const notice = document.createElement('p');
+    notice.textContent = 'Calibrage memorise ignore : le manifeste du skin a change depuis (mise a jour). Les curseurs partent du nouveau manifeste.';
+    panel.append(notice);
+  }
   const addRow = (label, min, max, step, value, onInput) => {
     const row = document.createElement('label');
     const name = document.createElement('span');
@@ -246,6 +259,8 @@ async function openCamera(deviceId) {
   return stream.getVideoTracks()[0].getSettings().deviceId;
 }
 
+// Ouvre une camera (la memorisee si elle existe), remplit la liste. Si la camera memorisee
+// refuse de s'ouvrir, on revient a celle qui vient de marcher (sinon plus aucune image).
 async function startCamera() {
   let currentId = await openCamera();
   const devices = await listCameras(currentId);
@@ -253,16 +268,51 @@ async function startCamera() {
   const saved = localStorage.getItem(CAMERA_KEY);
   const wanted = saved && devices.find((d) => d.label === saved);
   if (wanted && wanted.deviceId !== currentId) {
-    currentId = await openCamera(wanted.deviceId);
+    try {
+      currentId = await openCamera(wanted.deviceId);
+    } catch (error) {
+      console.warn('Camera memorisee indisponible, camera par defaut conservee', error);
+      currentId = await openCamera(currentId);
+    }
     await listCameras(currentId);
   }
 }
+
+// Camera indisponible au lancement (tenue en exclusivite par OBS, branchement USB en
+// cours) : la fenetre est souvent cachee, personne ne peut cliquer. On remplit quand meme
+// la liste (choix manuel possible dans l'apercu) et on retente seul, periodiquement et a
+// chaque branchement/debranchement, jusqu'a ce qu'une camera s'ouvre.
+const CAMERA_RETRY_MS = 4000;
+let cameraReady = false;
+let cameraStarting = false;
+let cameraRetryTimer = null;
+
+async function ensureCamera() {
+  if (cameraReady || cameraStarting) return;
+  cameraStarting = true;
+  clearTimeout(cameraRetryTimer);
+  try {
+    await startCamera();
+    cameraReady = true;
+    state.error = '';
+  } catch (error) {
+    state.error = `${error.name} - ${error.message}`;
+    console.error('Camera indisponible, nouvelle tentative', error);
+    await listCameras(null).catch(() => {});
+    cameraRetryTimer = setTimeout(ensureCamera, CAMERA_RETRY_MS);
+  } finally {
+    cameraStarting = false;
+  }
+}
+navigator.mediaDevices.addEventListener?.('devicechange', () => { ensureCamera(); });
 
 $('device').onchange = async (e) => {
   try {
     const id = await openCamera(e.target.value);
     const label = (await listCameras(id)).find((d) => d.deviceId === id)?.label;
     if (label) localStorage.setItem(CAMERA_KEY, label);
+    cameraReady = true;
+    clearTimeout(cameraRetryTimer);
     state.error = '';
   } catch (error) {
     state.error = `${error.name} - ${error.message}`;
@@ -369,9 +419,26 @@ function render(face, landmarks, body, hands) {
   if (hands) drawHandsDebug(dctx, hands, w, h);
 }
 
+// Le moteur de suivi est cree une seule fois, independamment de la camera : la boucle
+// demarre des qu'il est pret et attend simplement qu'une image arrive (camera ouverte au
+// lancement, par une nouvelle tentative ou par un choix dans la liste).
+const ENGINE_RETRY_MS = 5000;
+
+async function createEngineWithRetry() {
+  for (;;) {
+    try {
+      return await createFaceEngine();
+    } catch (error) {
+      $('status').textContent = `Erreur moteur de suivi : ${error.name} - ${error.message}`;
+      console.error('Moteur de suivi indisponible, nouvelle tentative', error);
+      await new Promise((resolve) => setTimeout(resolve, ENGINE_RETRY_MS));
+    }
+  }
+}
+
 async function main() {
-  await startCamera();
-  const engine = await createFaceEngine();
+  ensureCamera();
+  const engine = await createEngineWithRetry();
   let lastVideoTime = -1;
 
   let lastStatus = '';
@@ -386,8 +453,9 @@ async function main() {
         // Sans skin a afficher, on ne lance pas l'inference (la fenetre reste une simple camera).
         if (state.override || state.serverSkin || state.debug) {
           const t = performance.now();
-          const skinId = state.override || state.serverSkin;
-          result = engine.detect(video, state.debug, state.body && hasBody(SKINS[skinId]));
+          // Le corps est calcule si le skin pose par Klixa (envoye a OBS) OU celui de l'apercu en a un :
+          // un skin d'apercu sans corps ne doit pas priver l'overlay OBS du torse et des bras.
+          result = engine.detect(video, state.debug, needsBodyTracking(state));
           stats.inferMs.push(performance.now() - t);
           if (state.serverSkin) send(result.face);
         } else {
@@ -409,7 +477,7 @@ async function main() {
       stats.inferMs = [];
       stats.lastLog = now;
     }
-    const status = state.error ? `Erreur camera : ${state.error}` : stats.text;
+    const status = state.error ? `Erreur camera : ${state.error}${cameraReady ? '' : ' (nouvelle tentative automatique)'}` : stats.text;
     if (status !== lastStatus) {
       lastStatus = status;
       $('status').textContent = status;
@@ -422,7 +490,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  state.error = `${error.name} - ${error.message}`;
-  $('status').textContent = `Erreur camera : ${state.error}`;
+  $('status').textContent = `Erreur suivi : ${error.name} - ${error.message}`;
   console.error(error);
 });

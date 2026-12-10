@@ -1,0 +1,240 @@
+// Chemins réseau de l'intégration OBS contre un faux serveur obs-websocket 5 (msgpack, comme le vrai
+// client Node d'obs-websocket-js) : handshake Hello/Identify, requêtes, events, coupures.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WebSocketServer } from 'ws';
+import { encode, decode } from '@msgpack/msgpack';
+import { createObsIntegration, composeSceneItemTransform } from '../src/integrations/obs.js';
+
+const BASE = 'https://overlays.klixa.live';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(predicate, timeoutMs = 3000) {
+  const start = Date.now();
+  while (!(await predicate())) {
+    if (Date.now() - start > timeoutMs) throw new Error('condition non atteinte');
+    await sleep(10);
+  }
+}
+
+// `handlers[requestType]` : objet (responseData), fonction (data, ws) → responseData, `'hang'` (jamais
+// de réponse : OBS figé) ou `'close'` (OBS quitte à la réception de la requête).
+async function createFakeObs(handlers = {}) {
+  const wss = new WebSocketServer({ port: 0, handleProtocols: (protocols) => [...protocols][0] });
+  await new Promise((resolve) => wss.on('listening', resolve));
+  const requests = [];
+  const sockets = new Set();
+  wss.on('connection', (ws) => {
+    sockets.add(ws);
+    ws.on('close', () => sockets.delete(ws));
+    ws.send(encode({ op: 0, d: { obsWebSocketVersion: '5.5.0', rpcVersion: 1 } }));
+    ws.on('message', async (raw) => {
+      const { op, d } = decode(raw);
+      if (op === 1) { ws.send(encode({ op: 2, d: { negotiatedRpcVersion: 1 } })); return; }
+      if (op !== 6) return;
+      requests.push({ type: d.requestType, data: d.requestData });
+      const handler = handlers[d.requestType];
+      if (handler === 'hang') return;
+      if (handler === 'close') { ws.terminate(); return; }
+      if (handler === undefined) {
+        ws.send(encode({ op: 7, d: { requestType: d.requestType, requestId: d.requestId, requestStatus: { result: false, code: 600, comment: 'inconnu' } } }));
+        return;
+      }
+      const responseData = typeof handler === 'function' ? await handler(d.requestData || {}) : handler;
+      ws.send(encode({ op: 7, d: { requestType: d.requestType, requestId: d.requestId, requestStatus: { result: true, code: 100 }, responseData } }));
+    });
+  });
+  return {
+    url: `ws://127.0.0.1:${wss.address().port}`,
+    requests,
+    emit(eventType, eventData) {
+      for (const ws of sockets) ws.send(encode({ op: 5, d: { eventType, eventIntent: 1, eventData } }));
+    },
+    connections: () => sockets.size,
+    async close() {
+      for (const ws of sockets) ws.terminate();
+      await new Promise((resolve) => wss.close(resolve));
+    }
+  };
+}
+
+async function connectedObs(fake, config = {}, deps = {}) {
+  const obs = createObsIntegration({ url: fake.url, ...config }, deps);
+  await waitFor(() => obs.healthcheck().then(() => true, () => false));
+  return obs;
+}
+
+test('OBS : obs.sync-overlay-token réécrit seulement les sources navigateur de l’origine overlay', async () => {
+  const settings = {
+    Alertes: { url: `${BASE}/Alerts/?wsToken=ancien` },
+    Chat: { url: `${BASE}/Chat/?wsToken=bon` },
+    Autre: { url: 'https://autre.site/?wsToken=ancien' }
+  };
+  const fake = await createFakeObs({
+    GetInputList: { inputs: [
+      { inputName: 'Alertes', inputKind: 'browser_source' },
+      { inputName: 'Chat', inputKind: 'browser_source' },
+      { inputName: 'Autre', inputKind: 'browser_source' },
+      { inputName: 'Cam', inputKind: 'dshow_input' }
+    ] },
+    GetInputSettings: ({ inputName }) => ({ inputSettings: settings[inputName] }),
+    SetInputSettings: ({ inputName, inputSettings }) => { settings[inputName] = inputSettings; return {}; }
+  });
+  const obs = await connectedObs(fake);
+  try {
+    const result = await obs.commands['obs.sync-overlay-token']({ overlayToken: 'bon', overlayBase: BASE });
+    assert.deepEqual(result, { updated: 1, alreadyOk: 1, sources: 3 });
+    assert.equal(settings.Alertes.url, `${BASE}/Alerts/?wsToken=bon`);
+    assert.equal(settings.Autre.url, 'https://autre.site/?wsToken=ancien');
+    assert.deepEqual(fake.requests.filter((r) => r.type === 'SetInputSettings').map((r) => r.data.inputName), ['Alertes']);
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : une requête sans réponse (OBS figé) échoue au bout du délai au lieu de rester en suspens', async () => {
+  const fake = await createFakeObs({ GetInputList: 'hang' });
+  const obs = await connectedObs(fake, { requestTimeoutMs: 150 });
+  try {
+    const started = Date.now();
+    await assert.rejects(
+      obs.commands['obs.sync-overlay-token']({ overlayToken: 't', overlayBase: BASE }),
+      /OBS n’a pas répondu à GetInputList/
+    );
+    assert.ok(Date.now() - started < 2000);
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : OBS qui se ferme pendant la requête fait échouer la commande aussitôt, puis l’intégration se reconnecte', async () => {
+  const fake = await createFakeObs({ GetSceneList: 'close' });
+  const obs = await connectedObs(fake, { requestTimeoutMs: 10000, reconnectDelayMs: 50 });
+  try {
+    const started = Date.now();
+    await assert.rejects(obs.commands['obs.get-scenes'](), /Connexion OBS perdue pendant GetSceneList/);
+    assert.ok(Date.now() - started < 2000, 'rejet à la fermeture, sans attendre le délai');
+    await waitFor(() => obs.healthcheck().then(() => true, () => false));
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : erreur renvoyée par OBS propagée, commandes de scène et de filtres relayées', async () => {
+  const fake = await createFakeObs({
+    GetSceneList: { currentProgramSceneName: 'Live', scenes: [{ sceneName: 'Bas', sceneIndex: 0 }, { sceneName: 'Live', sceneIndex: 1 }] },
+    SetCurrentProgramScene: {},
+    GetSourceFilterList: { filters: [{ filterName: 'Flou', filterEnabled: false, filterKind: 'blur' }] },
+    SetSourceFilterEnabled: {}
+  });
+  const obs = await connectedObs(fake);
+  try {
+    assert.deepEqual(await obs.commands['obs.get-scenes'](), { scenes: ['Live', 'Bas'], currentScene: 'Live' });
+    assert.deepEqual(await obs.commands['obs.set-scene']({ sceneName: 'Bas' }), { sceneName: 'Bas' });
+    assert.deepEqual(await obs.commands['obs.get-source-filters']({ sourceName: 'Cam' }), {
+      filters: [{ name: 'Flou', enabled: false, kind: 'blur' }]
+    });
+    assert.deepEqual(
+      await obs.commands['obs.set-source-filter-enabled']({ sourceName: 'Cam', filterName: 'Flou', enabled: true }),
+      { sourceName: 'Cam', filterName: 'Flou', enabled: true }
+    );
+    assert.deepEqual(fake.requests.find((r) => r.type === 'SetSourceFilterEnabled').data, { sourceName: 'Cam', filterName: 'Flou', filterEnabled: true });
+    // GetInputList n'a pas de handler : OBS répond requestStatus.result = false.
+    await assert.rejects(obs.commands['obs.get-sources'](), /inconnu/);
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : events de scène et de stream relayés au cloud', async () => {
+  const fake = await createFakeObs();
+  const events = [];
+  const obs = await connectedObs(fake, {}, { emitEvent: (event) => events.push(event) });
+  try {
+    fake.emit('CurrentProgramSceneChanged', { sceneName: 'Pause' });
+    fake.emit('StreamStateChanged', { outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED' });
+    await waitFor(() => events.length === 2);
+    assert.deepEqual(events[0], { event: { source: 'Obs', type: 'SceneChanged' }, data: { scene: { sceneName: 'Pause' } } });
+    assert.deepEqual(events[1].event, { source: 'Obs', type: 'StreamingStarted' });
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+const transform = (overrides = {}) => ({
+  positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotation: 0, alignment: 5,
+  cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, sourceWidth: 0, sourceHeight: 0,
+  width: 0, height: 0, boundsType: 'OBS_BOUNDS_NONE', ...overrides
+});
+
+test('OBS : obs.get-scene-items descend dans les groupes et les scènes imbriquées', async () => {
+  const fake = await createFakeObs({
+    GetCurrentProgramScene: { sceneName: 'Live' },
+    GetVideoSettings: { baseWidth: 1920, baseHeight: 1080 },
+    GetSceneItemList: ({ sceneName }) => ({
+      Live: { sceneItems: [
+        { sourceName: 'Cam', sceneItemId: 1, sceneItemEnabled: true, inputKind: 'dshow_input', sourceType: 'OBS_SOURCE_TYPE_INPUT', isGroup: false,
+          sceneItemTransform: transform({ sourceWidth: 1280, sourceHeight: 720 }) },
+        // Groupe déplacé et réduit de moitié.
+        { sourceName: 'Overlays', sceneItemId: 2, sceneItemEnabled: true, inputKind: null, sourceType: 'OBS_SOURCE_TYPE_SCENE', isGroup: true,
+          sceneItemTransform: transform({ positionX: 100, positionY: 50, scaleX: 0.5, scaleY: 0.5, sourceWidth: 1920, sourceHeight: 1080 }) },
+        // Scène imbriquée masquée.
+        { sourceName: 'Sous-scène', sceneItemId: 3, sceneItemEnabled: false, inputKind: null, sourceType: 'OBS_SOURCE_TYPE_SCENE', isGroup: false,
+          sceneItemTransform: transform({ sourceWidth: 1920, sourceHeight: 1080 }) }
+      ] },
+      'Sous-scène': { sceneItems: [
+        { sourceName: 'Chat', sceneItemId: 1, sceneItemEnabled: true, inputKind: 'browser_source', sourceType: 'OBS_SOURCE_TYPE_INPUT', isGroup: false,
+          sceneItemTransform: transform({ positionX: 10, positionY: 20, sourceWidth: 400, sourceHeight: 600 }) }
+      ] }
+    })[sceneName],
+    GetGroupSceneItemList: ({ sceneName }) => (sceneName === 'Overlays' ? { sceneItems: [
+      { sourceName: 'Mascotte', sceneItemId: 4, sceneItemEnabled: true, inputKind: 'browser_source', sourceType: 'OBS_SOURCE_TYPE_INPUT', isGroup: false,
+        sceneItemTransform: transform({ positionX: 200, positionY: 300, scaleX: 2, scaleY: 2, sourceWidth: 1920, sourceHeight: 1080 }) }
+    ] } : null),
+    GetInputSettings: ({ inputName }) => ({ inputSettings: {
+      Mascotte: { url: `${BASE}/Mascot/?wsToken=secret` },
+      Chat: { url: `${BASE}/Chat/?wsToken=secret` }
+    }[inputName] })
+  });
+  const obs = await connectedObs(fake);
+  try {
+    const out = await obs.commands['obs.get-scene-items']({ overlayBase: BASE });
+    assert.deepEqual(out.items.map((i) => i.sourceName), ['Cam', 'Overlays', 'Mascotte', 'Sous-scène', 'Chat']);
+    const mascot = out.items.find((i) => i.sourceName === 'Mascotte');
+    assert.equal(mascot.kind, 'overlay');
+    assert.equal(mascot.overlay, 'mascot');
+    assert.equal(mascot.enabled, true);
+    // 100 + 200 × 0,5 = 200 ; 50 + 300 × 0,5 = 200 ; échelle 2 × 0,5 = 1.
+    assert.deepEqual([mascot.transform.positionX, mascot.transform.positionY, mascot.transform.scaleX], [200, 200, 1]);
+    const chat = out.items.find((i) => i.sourceName === 'Chat');
+    assert.equal(chat.overlay, 'chat');
+    assert.equal(chat.enabled, false, 'masqué avec la scène imbriquée');
+    assert.ok(!JSON.stringify(out).includes('secret'));
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('composeSceneItemTransform : ancrage centré et rognage du parent, parent tourné écarté', () => {
+  // Parent centré en (960, 540), 1000 × 500 rogné de 100 à gauche, échelle 1 : coin visible (510, 290).
+  const parent = transform({ positionX: 960, positionY: 540, alignment: 0, sourceWidth: 1000, sourceHeight: 500, cropLeft: 100 });
+  const child = transform({ positionX: 150, positionY: 10, alignment: 5, cropTop: 4 });
+  const out = composeSceneItemTransform(parent, child);
+  assert.equal(out.positionX, 510 + (150 - 100));
+  assert.equal(out.positionY, 290 + 10);
+  assert.equal(out.cropTop, 4);
+  assert.equal(out.alignment, 5);
+
+  const rotated = composeSceneItemTransform(transform({ rotation: 90 }), child);
+  assert.equal(rotated.rotation, 90);
+  const bounded = composeSceneItemTransform(transform({ boundsType: 'OBS_BOUNDS_SCALE_INNER' }), child);
+  assert.equal(bounded.boundsType, 'OBS_BOUNDS_SCALE_INNER');
+  // Rotations qui s'annulent : l'enfant reste écarté (rotation non nulle).
+  assert.notEqual(composeSceneItemTransform(transform({ rotation: 90 }), transform({ rotation: -90 })).rotation, 0);
+});

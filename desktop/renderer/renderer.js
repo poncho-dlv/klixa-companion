@@ -106,9 +106,9 @@ const ICON_WARNING = 'M256 0c14.7 0 28.2 8.1 35.2 21l216 400c6.7 12.4 6.4 27.4-.
 // les pages (un bouton "Enregistrer" par page ne fait que declencher le meme submit
 // via son attribut form) : masquer une page via [hidden] ne retire pas ses champs de
 // FormData, donc chaque "Enregistrer" sauvegarde en realite l'integralite de la
-// config, quelle que soit la page affichee — sans consequence puisque les autres
-// pages refletent deja l'etat persiste tant qu'elles n'ont pas ete modifiees sans
-// sauvegarder.
+// config, quelle que soit la page affichee. Le main (config:save) reconfigure donc
+// chaque integration dont la config a change, pas seulement celle du bouton clique
+// (cf. planRuntimeUpdate dans desktop/main-helpers.js).
 const lockBanner = document.querySelector('#lockBanner');
 const lockBannerMessage = document.querySelector('#lockBannerMessage');
 const pageTitle = document.querySelector('#pageTitle');
@@ -999,7 +999,7 @@ pairBtn.addEventListener('click', async () => {
   pairMessage.className = '';
   pairMessage.textContent = t('connexion.generatingCode');
   try {
-    const { userCode, expiresInMs } = await window.klixa.pairingStart({});
+    const { userCode, expiresInMs } = await window.klixa.pairingStart();
     pairingActive = true;
     pairCodeValue.textContent = userCode;
     pairCode.hidden = false;

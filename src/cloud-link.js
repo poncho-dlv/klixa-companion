@@ -208,6 +208,10 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
       stopHeartbeat = null;
       const detail = reason?.toString() || '';
       log.warn(`Liaison cloud fermée${code ? ` (code ${code}${detail ? ` : ${detail}` : ''})` : ''}`);
+      // Fermeture voulue (`stop()`, ex. redémarrage du runtime par le desktop) : ce lien
+      // ne publie plus aucun statut. Sinon son « déconnecté » différé arriverait après le
+      // « connecté » du lien suivant, qui partage le même `onCloudStatus`.
+      if (stopped) return;
       if (AUTH_REJECTED_CLOSE_CODES.has(code)) {
         // Signalé tout de suite (pas de délai anti-clignotement) : l'IHM doit dire que
         // le token est refusé et qu'il faut refaire l'appairage.

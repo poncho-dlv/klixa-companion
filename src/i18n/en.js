@@ -148,7 +148,7 @@ export default {
     heading: 'Local network',
     hint: 'Enable this to connect LAN devices (Raspberry Pi, ESP...) to the companion — see the "LAN devices" page. Nothing else to configure: access security and the Windows firewall are handled automatically.',
     enableLabel: 'Allow LAN devices to connect',
-    firewallHint: 'Windows will ask for permission (native dialog) when you save: this opens the port in the firewall automatically.'
+    firewallHint: 'Windows will ask for permission (native dialog) when you save: this opens the port in the firewall automatically, on private networks only (never on public Wi-Fi). If devices can\'t connect, make sure your network is set to "Private" in Windows.'
   },
   update: {
     installButton: 'Restart and install',
@@ -188,11 +188,12 @@ export default {
     obsHostRequired: 'OBS IP or hostname required',
     obsPortInvalid: 'Invalid OBS port',
     huePortInvalid: 'Invalid Hue port',
-    cloudUrlInvalid: 'Invalid cloud URL (ws:// or wss:// expected)',
+    cloudUrlInvalid: 'Invalid cloud URL (wss:// expected, ws:// only locally)',
     firewallRuleFailed: 'Settings saved, but the firewall could not be configured automatically (%message%). Allow the port manually in Windows Firewall if LAN devices can\'t connect.',
+    firewallRuleRemoveFailed: 'Settings saved, but the LAN devices firewall rule could not be removed (%message%). It will be retried on the next save.',
     hueBridgeIpRequired: 'Bridge IP required',
     companionStarting: 'Companion is starting, try again in a moment',
-    pairInstanceUrlInvalid: 'Invalid instance URL (http:// or https:// expected)',
+    pairInstanceUrlInvalid: 'Invalid instance URL (https:// expected, http:// only locally)',
     unknownCommand: 'Unknown command: %name%',
     camskinPortInvalid: 'Invalid camera skins port',
     camskinUnknownSkin: 'Unknown skin: %skin%',
@@ -201,6 +202,8 @@ export default {
     healthcheckTimeout: 'Healthcheck timed out after %timeoutMs% ms',
     obsConnectTimeout: 'Connection timeout (10s)',
     obsNotConnected: 'OBS not connected',
+    obsRequestTimeout: 'OBS did not answer %request% within %seconds%s',
+    obsConnectionLost: 'OBS connection lost during %request%',
     obsMissingOverlayToken: 'overlayToken missing',
     obsMissingOverlayBase: 'overlayBase missing (provided by the server)',
     obsMissingSceneName: 'sceneName missing',

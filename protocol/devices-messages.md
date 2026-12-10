@@ -13,10 +13,11 @@ en dur dans le compagnon, il s'annonce lui-même avec ses éléments pilotables.
 
 À la connexion (sur le path `/devices/ws`), le script présente un header HTTP
 `Authorization: Bearer <token-device>`. **Le compagnon résout le `deviceId` à partir du
-token** (hash SHA-256 comparé au registre local, cf. `device-token-store.js`) — le
-`deviceId` annoncé ensuite dans le `hello` doit correspondre, il n'est jamais une source
-de confiance à lui seul. Token invalide/manquant → handshake accepté puis fermé avec le
-code `4401`. Un token est généré **par device**, jamais un secret partagé : il n'autorise
+token** (hash SHA-256 comparé au registre local, cf. `device-token-store.js`) : c'est
+le seul identifiant retenu. Le `deviceId` éventuellement présent dans le `hello` n'est
+**ni lu ni comparé** (un script mal configuré qui annonce un autre id n'est donc pas
+signalé : il est enregistré sous l'id de son token). Token invalide/manquant → handshake
+accepté puis fermé avec le code `4401`. Un token est généré **par device**, jamais un secret partagé : il n'autorise
 à se faire passer que pour CE device précis, jamais à déclencher une autre commande du
 compagnon (contrairement à `COMPANION_LOCAL_TOKEN`).
 
@@ -78,7 +79,6 @@ le compagnon redémarre.
 {
   "type": "hello",
   "protocolVersion": 1,
-  "deviceId": "smoke-machine",
   "name": "Machine à fumée",
   "elements": [
     {
@@ -94,11 +94,12 @@ le compagnon redémarre.
 
 `elements` = tout ce que ce device sait piloter, déclaré par le script lui-même — le
 compagnon ne connaît AUCUNE commande métier en dur pour cette intégration (contrairement
-à Hue/OBS). Bornes appliquées côté compagnon : 20 éléments max, 20 actions max
-par élément. `params`, s'il est fourni, sert uniquement à construire un input typé côté
+à Hue/OBS). `name` est facultatif (défaut : le `deviceId` du token). Bornes appliquées
+côté compagnon : 20 éléments max, 20 actions max par élément, et 256 Kio par trame
+WebSocket (au-delà, la connexion du device est fermée avec le code `1009`). `params`, s'il est fourni, sert uniquement à construire un input typé côté
 admin Klixa (min/max/default) — le compagnon ne le valide pas plus loin, c'est indicatif.
 
-Une reconnexion avec le même `deviceId` (même token) ferme proprement l'ancienne
+Une reconnexion avec le même token (donc le même `deviceId`) ferme proprement l'ancienne
 connexion (`4409`, `re-registered`) — jamais de doublon.
 
 ### `ack` (réponse à une commande)
@@ -174,8 +175,12 @@ tardif sera simplement ignoré (id déjà purgé).
 | `devices.revokeToken` | local uniquement | `{ deviceId }` | Révoque un device (son token cesse de fonctionner immédiatement) |
 
 `listTokens`/`generateToken`/`revokeToken` sont **portée `local`** : jamais déclenchables
-depuis le cloud, uniquement depuis l'IHM desktop du compagnon (IPC `devices:*`,
-`desktop/main.js`) — seul le streamer décide quels devices existent.
+depuis le cloud (refus `COMMAND_NOT_ALLOWED`, et absentes des `capabilities` annoncées).
+Elles le sont depuis l'IHM desktop du compagnon (IPC `devices:*`, `desktop/main.js`) et,
+comme toute commande, par `POST /commands/<nom>` sur le serveur HTTP local
+(`local-server.js`) — protégé par `COMPANION_LOCAL_TOKEN` (header `x-companion-token`),
+obligatoire dès que ce serveur écoute ailleurs qu'en loopback (sinon le compagnon refuse
+de démarrer). Seul le streamer décide quels devices existent.
 
 ## Heartbeat
 

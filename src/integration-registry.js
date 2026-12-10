@@ -12,6 +12,9 @@ const log = createLogger('registry');
 export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) {
   const integrations = new Map(); // id -> integration
   const commands = new Map(); // name -> { integrationId, handler }
+  // Registre arrêté (runtime remplacé) : une intégration enregistrée après coup ne serait
+  // jamais arrêtée, elle garderait sa connexion à OBS / Streamer.bot.
+  let stopped = false;
 
   function validateSource(source) {
     if (!['local', 'cloud'].includes(source)) throw new Error(`Source de commande invalide : ${source}`);
@@ -19,6 +22,7 @@ export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) 
 
   function register(integration) {
     if (!integration?.id) throw new Error('Intégration sans id');
+    if (stopped) throw new Error(`Registre arrêté, intégration refusée : ${integration.id}`);
     if (integrations.has(integration.id)) {
       throw new Error(`Intégration déjà enregistrée : ${integration.id}`);
     }
@@ -89,6 +93,7 @@ export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) 
   }
 
   async function stop() {
+    stopped = true;
     const stops = [];
     for (const integration of integrations.values()) {
       if (typeof integration.stop === 'function') {
