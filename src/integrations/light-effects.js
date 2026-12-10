@@ -180,7 +180,33 @@ export function createLightEffectCoordinator({
       }
     },
 
-    /** Arrêt de l'intégration : plus aucune restauration programmée. */
+    /**
+     * Arrêt de l'intégration (réglages réenregistrés, bridge dissocié, fermeture de l'app) :
+     * les maintiens en cours sont restaurés TOUT DE SUITE au lieu d'être abandonnés, sinon
+     * la lampe restait dans l'état temporaire pour toujours. Un clignotement en cours se
+     * restaure lui-même à sa fin. Attente bornée à `timeoutMs` (l'app ne doit pas pendre à
+     * la fermeture sur un bridge muet).
+     */
+    async releaseHolds({ timeoutMs = 3000 } = {}) {
+      const restores = [];
+      for (const [id, record] of records) {
+        if (!record.hold) continue;
+        clearTimer(record.hold.timer);
+        record.hold = null;
+        if (record.blinks > 0) continue;
+        restores.push(settle(id, record));
+      }
+      if (restores.length === 0) return;
+      let timer;
+      const deadline = new Promise((resolve) => {
+        timer = setTimer(resolve, Math.max(1, timeoutMs));
+        timer?.unref?.();
+      });
+      await Promise.race([Promise.allSettled(restores), deadline]);
+      clearTimer(timer);
+    },
+
+    /** Arrêt sans restauration : plus aucune restauration programmée. */
     clear() {
       for (const record of records.values()) {
         if (record.hold) clearTimer(record.hold.timer);

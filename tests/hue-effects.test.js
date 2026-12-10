@@ -11,6 +11,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function createFakeBridge(ids, { latency = () => 5, missing = [], failGets = {} } = {}) {
   const lights = Object.fromEntries(ids.map((id) => [id, structuredClone(INITIAL)]));
   const gets = { ...failGets };
+  const puts = [];
   const request = async (_ip, _port, _key, method, path, body) => {
     await sleep(latency());
     const id = decodeURIComponent(path.split('/').pop());
@@ -21,20 +22,29 @@ function createFakeBridge(ids, { latency = () => 5, missing = [], failGets = {} 
         throw new Error('Erreur HTTP 503');
       }
       const light = lights[id];
-      return { data: [{ on: { on: light.on }, dimming: { brightness: light.bri }, color: { xy: light.xy } }] };
+      const data = { on: { on: light.on }, dimming: { brightness: light.bri }, color: { xy: light.xy } };
+      // Comme le vrai bridge : une lampe en blanc réglable renvoie aussi un xy approché.
+      if (light.mirek != null) data.color_temperature = { mirek: light.mirek, mirek_valid: true };
+      else data.color_temperature = { mirek: null, mirek_valid: false };
+      return { data: [data] };
     }
     const light = lights[id];
     if (body.on) light.on = body.on.on;
     if (body.dimming) light.bri = body.dimming.brightness;
-    if (body.color) light.xy = body.color.xy;
+    if (body.color) {
+      light.xy = body.color.xy;
+      if (light.mirek !== undefined) light.mirek = null; // xy repasse la lampe en mode couleur
+    }
+    if (body.color_temperature) light.mirek = body.color_temperature.mirek;
+    puts.push({ id, at: Date.now(), body });
     return { data: [] };
   };
-  return { lights, request };
+  return { lights, request, puts };
 }
 
-function createHue(bridge) {
+function createHue(bridge, config = {}) {
   return createHueIntegration(
-    { bridgeIp: '192.168.1.2', appKey: 'cle', concurrency: 3 },
+    { bridgeIp: '192.168.1.2', appKey: 'cle', concurrency: 3, ...config },
     { request: bridge.request }
   );
 }
@@ -104,8 +114,11 @@ test('Hue : une lampe absente du bridge n’empêche pas les autres de clignoter
       if (args[3] === 'PUT' && args[5]?.color?.xy?.x === RED.x) colored += 1;
       return request(...args);
     };
-    const hue = createHue(bridge);
-    const result = await hue.commands['hue.color']({ lightIds: ids, color: '#FF0000', mode: 'simple', durationMs: 300, transitionMs: 0 });
+    // Débit relevé : ce test porte sur la tolérance aux pannes, pas sur le limiteur.
+    const hue = createHue(bridge, { maxCommandsPerSecond: 50 });
+    // 600 ms : la lecture ratée de l3 est retentée après 250 ms, et les écritures arrivées
+    // après l'échéance ne partent plus.
+    const result = await hue.commands['hue.color']({ lightIds: ids, color: '#FF0000', mode: 'simple', durationMs: 600, transitionMs: 0 });
     assert.deepEqual(result.failed, ['l3']);
     assert.ok(colored >= 11, `${colored} allumages rouges`);
     for (const id of ids.filter((id) => id !== 'l3')) assert.deepEqual(bridge.lights[id], INITIAL, `${id} (essai ${run})`);
@@ -168,4 +181,70 @@ test('mapWithConcurrency : ne rejette qu’une fois les opérations en vol termi
   }), /boum/);
   assert.deepEqual(started.sort(), [0, 1, 2]);
   assert.deepEqual(finished.sort(), [1, 2]);
+});
+
+test('Hue : les écritures vers le bridge respectent le débit configuré, même pour deux commandes simultanées', async () => {
+  const ids = Array.from({ length: 6 }, (_, index) => `l${index}`);
+  const bridge = createFakeBridge(ids, { latency: () => 1 });
+  const hue = createHue(bridge, { maxCommandsPerSecond: 10 });
+  const color = hue.commands['hue.color'];
+  await Promise.all([
+    color({ lightIds: ids, color: '#FF0000', mode: 'simple', durationMs: 1500, transitionMs: 0 }),
+    color({ lightIds: ids, color: '#0000FF', brightness: 70, holdMs: 200, transitionMs: 0 })
+  ]);
+  await sleep(1600); // restauration du maintien, au débit du limiteur
+  const times = bridge.puts.map((put) => put.at);
+  // Seau de 10 jetons, 10/s : sur toute fenêtre glissante d'1 s, au plus 10 + 10 écritures
+  // (réserve pleine + recharge), et la cadence moyenne au-delà de la réserve reste ~10/s.
+  const span = (times.at(-1) - times[0]) / 1000;
+  assert.ok(times.length - 10 <= Math.ceil(span * 10) + 1, `${times.length} écritures en ${span.toFixed(2)} s`);
+  for (const id of ids) assert.deepEqual(bridge.lights[id], INITIAL, id);
+  await hue.stop();
+});
+
+test('Hue : un clignotement ne déborde pas de sa durée quand le limiteur ne peut pas suivre (beaucoup de lampes)', async () => {
+  const ids = Array.from({ length: 30 }, (_, index) => `l${index}`);
+  const bridge = createFakeBridge(ids, { latency: () => 1 });
+  const hue = createHue(bridge, { maxCommandsPerSecond: 10, concurrency: 5 });
+  const started = Date.now();
+  await hue.commands['hue.color']({ lightIds: ids, color: '#FF0000', mode: 'simple', durationMs: 500, transitionMs: 0 });
+  const colorPuts = bridge.puts.filter((put) => put.body.color?.xy?.x === RED.x);
+  assert.ok(colorPuts.every((put) => put.at - started <= 560), 'aucune écriture de clignotement après l’échéance');
+  for (const id of ids) assert.deepEqual(bridge.lights[id], INITIAL, id);
+  await hue.stop();
+});
+
+test('Hue : arrêter l’intégration pendant un maintien restaure les lampes tout de suite', async () => {
+  const bridge = createFakeBridge(['l1', 'l2']);
+  const hue = createHue(bridge);
+  await hue.commands['hue.color']({ lightIds: ['l1', 'l2'], color: '#0000FF', brightness: 70, holdMs: 600000, transitionMs: 0 });
+  assert.deepEqual(bridge.lights.l1.xy, BLUE);
+  await hue.stop();
+  assert.deepEqual(bridge.lights.l1, INITIAL);
+  assert.deepEqual(bridge.lights.l2, INITIAL);
+});
+
+test('Hue : une lampe en blanc réglable est restaurée en température, sans xy', async () => {
+  const bridge = createFakeBridge(['l1']);
+  bridge.lights.l1.mirek = 370;
+  const hue = createHue(bridge);
+  await hue.commands['hue.color']({ lightIds: ['l1'], color: '#FF0000', mode: 'simple', durationMs: 200, transitionMs: 0 });
+  const restore = bridge.puts.at(-1).body;
+  assert.deepEqual(restore.color_temperature, { mirek: 370 });
+  assert.equal(restore.color, undefined);
+  assert.equal(bridge.lights.l1.mirek, 370);
+  await hue.stop();
+});
+
+test('Hue : un identifiant de lampe qui sortirait du chemin /resource/light est refusé', async () => {
+  const bridge = createFakeBridge(['l1']);
+  let requests = 0;
+  const request = bridge.request;
+  bridge.request = (...args) => { requests += 1; return request(...args); };
+  const hue = createHue(bridge);
+  for (const id of ['..', 'a/b', '%2e%2e', 'x.y']) {
+    await assert.rejects(hue.commands['hue.color']({ lightIds: [id], color: '#FF0000' }), /invalide|invalid/i);
+  }
+  assert.equal(requests, 0);
+  await hue.stop();
 });

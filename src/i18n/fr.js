@@ -231,6 +231,7 @@ export default {
     hueNotConfigured: 'Bridge Hue non configuré (à faire depuis l’app Klixa Companion, section Philips Hue)',
     hueNoTargetLight: 'Aucune lampe cible (lightIds vide)',
     hueNoReachableLight: 'Aucune lampe Hue joignable : état des lampes illisible sur le bridge',
+    hueInvalidLightId: 'Identifiant de lampe Hue invalide : %id%',
     hueTooManyLights: 'Trop de lampes ciblées (%count%, maximum %max%)',
     hueInvalidColor: 'Couleur invalide: %color%'
   }

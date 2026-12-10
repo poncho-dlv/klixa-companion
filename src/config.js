@@ -39,6 +39,8 @@ return {
     appKey: env.HUE_APP_KEY || '',
     maxLights: int(env.HUE_MAX_LIGHTS, 50),
     concurrency: int(env.HUE_CONCURRENCY, 5),
+    // Écritures par seconde vers le bridge (~10 conseillé par Philips), toutes commandes confondues.
+    maxCommandsPerSecond: int(env.HUE_MAX_COMMANDS_PER_SECOND, 10),
     // Lampes utilisées avec Klixa, choisies dans l'assistant du compagnon (JSON ou liste
     // séparée par virgules). `selectionConfigured` distingue « jamais choisi » (chaîne
     // vide : Klixa garde sa sélection d'avant) d'un choix explicite, même vide (`[]`).

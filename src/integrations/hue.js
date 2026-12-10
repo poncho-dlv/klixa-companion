@@ -2,8 +2,12 @@ import https from 'node:https';
 import net from 'node:net';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
-import { clamp, forEachLightTolerant, isHexColor, mapWithConcurrency, MAX_HOLD_MS, normalizeLightIds } from './light-utils.js';
+import { clamp, createRateLimiter, forEachLightTolerant, isHexColor, mapWithConcurrency, MAX_HOLD_MS, normalizeLightIds } from './light-utils.js';
 import { createLightEffectCoordinator } from './light-effects.js';
+
+// Identifiant de lampe accepté dans un chemin CLIP v2 : un UUID, soit lettres, chiffres et
+// tirets — jamais `.`, `/` ou `%` (sortir de /resource/light/<id>).
+const HUE_LIGHT_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 
 const log = createLogger('hue');
 
@@ -206,6 +210,11 @@ export async function registerHueBridge(bridgeIp, bridgePort = 443, devicetype =
 export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueRequest, sleepFn = sleep } = {}) {
   const maxLights = Math.max(1, Math.min(200, Math.trunc(hueConfig.maxLights) || 50));
   const requestConcurrency = Math.max(1, Math.min(20, Math.trunc(hueConfig.concurrency) || 5));
+  // Débit des ÉCRITURES vers le bridge, partagé par toutes les commandes de l'intégration :
+  // Philips conseille ~10 commandes/s sur les lampes (le bridge sérialise l'émission Zigbee,
+  // au-delà il met en file ou répond 429). Les lectures n'émettent rien en Zigbee : non limitées.
+  const commandsPerSecond = Math.max(1, Math.min(50, Number(hueConfig.maxCommandsPerSecond) || 10));
+  const writeLimiter = createRateLimiter({ ratePerSecond: commandsPerSecond, sleepFn });
 
   // Opération sur chaque lampe ; l'échec de l'une n'interrompt pas les autres.
   function eachLight(lightIds, operation) {
@@ -246,40 +255,54 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
     return { bridgeIp, bridgePort, appKey };
   }
 
-  async function setLightColor(creds, lightId, xy, brightness, transitionMs) {
-    return request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, {
+  // Écriture sur une lampe, au débit du limiteur. `deadline` (clignotement) : si le tour de la
+  // requête arrive après l'échéance, elle ne part pas (la restauration prend le relais) au
+  // lieu de déborder sur le créneau de l'alerte suivante.
+  async function putLight(creds, lightId, body, deadline) {
+    await writeLimiter.acquire();
+    if (deadline && Date.now() >= deadline) return null;
+    return request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, body);
+  }
+
+  async function setLightColor(creds, lightId, xy, brightness, transitionMs, deadline) {
+    return putLight(creds, lightId, {
       on: { on: true },
       dimming: { brightness },
       color: { xy },
       dynamics: { duration: transitionMs }
-    });
+    }, deadline);
   }
 
   // État SANS couleur : allume la lampe et n'envoie que ce qu'elle supporte (le serveur
   // ne fournit `brightness`/`kelvin` que pour les lampes qui savent les appliquer).
-  async function setLightState(creds, lightId, { brightness, mirek }, transitionMs) {
+  async function setLightState(creds, lightId, { brightness, mirek }, transitionMs, deadline) {
     const body = { on: { on: true }, ...dynamicsFor(transitionMs) };
     if (Number.isFinite(brightness)) body.dimming = { brightness };
     if (Number.isFinite(mirek)) body.color_temperature = { mirek };
-    return request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, body);
+    return putLight(creds, lightId, body, deadline);
   }
 
-  async function setLightOn(creds, lightId, on, transitionMs) {
-    return request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, {
+  async function setLightOn(creds, lightId, on, transitionMs, deadline) {
+    return putLight(creds, lightId, {
       on: { on },
       ...dynamicsFor(transitionMs)
-    });
+    }, deadline);
   }
 
   async function readLightState(creds, lightId) {
     const res = await request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'GET', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, null);
     const d = res?.data?.[0];
     if (!d) return null;
+    // Une lampe couleur en blanc réglable renvoie AUSSI un `color.xy` (équivalent approché) :
+    // restaurer les deux la repasserait en mode couleur, avec un blanc légèrement faux et un
+    // `mirek` perdu pour la restauration suivante. `mirek_valid` dit quel mode est actif.
+    const mirek = d.color_temperature?.mirek;
+    const temperatureMode = d.color_temperature?.mirek_valid === true && Number.isFinite(mirek);
     return {
       on: d.on?.on,
       brightness: d.dimming?.brightness,
-      xy: d.color?.xy,
-      mirek: d.color_temperature?.mirek,
+      xy: temperatureMode ? undefined : d.color?.xy,
+      mirek: temperatureMode ? mirek : undefined,
       effect: d.effects?.status
     };
   }
@@ -304,7 +327,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
     if (state.xy) body.color = { xy: state.xy };
     if (Number.isFinite(state.mirek)) body.color_temperature = { mirek: state.mirek };
     if (state.effect && state.effect !== 'no_effect') body.effects = { effect: state.effect };
-    await request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, body);
+    await putLight(creds, lightId, body);
   }
 
   // Clignotement coloré puis restauration (mode alerte « simple »). `xy` null = lampe sans
@@ -314,7 +337,6 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
   // l'échéance : la file d'alertes du serveur réserve exactement cette durée (+ marge).
   async function blinkLights(creds, lightIds, xy, brightness, transitionMs, durationMs, mirek) {
     const endAt = Date.now() + durationMs;
-    const pulseMs = Math.max(180, Math.min(450, Math.floor(durationMs / 4)));
     rememberTransition(lightIds, transitionMs);
     const blink = await effects.beginBlink(lightIds);
     const failed = new Set();
@@ -323,6 +345,10 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
       const skipped = lightIds.filter((id) => !blink.origins.get(id));
       for (const id of skipped) log.warn(`Clignotement ignoré pour ${id} : état d'origine illisible`);
       if (targets.length === 0) throw new Error(t('errors.hueNoReachableLight'));
+      // Une phase écrit chaque lampe une fois : elle dure au moins le temps que le limiteur
+      // laisse passer ces N écritures, sinon les phases s'empileraient dans sa file (lampes
+      // en retard sur le rythme, et clignotement qui déborde de son créneau).
+      const pulseMs = Math.max(180, Math.min(450, Math.floor(durationMs / 4)), Math.ceil((targets.length * 1000) / commandsPerSecond));
 
       const phase = async (operation) => {
         const outcome = await eachLight(targets, operation);
@@ -333,11 +359,11 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
       };
       while (Date.now() < endAt) {
         await phase((id) => (xy
-          ? setLightColor(creds, id, xy, brightness, transitionMs)
-          : setLightState(creds, id, { brightness, mirek }, transitionMs)));
+          ? setLightColor(creds, id, xy, brightness, transitionMs, endAt)
+          : setLightState(creds, id, { brightness, mirek }, transitionMs, endAt)));
         await sleepFn(Math.min(pulseMs, Math.max(0, endAt - Date.now())));
         if (Date.now() >= endAt) break;
-        await phase((id) => setLightOn(creds, id, false, transitionMs));
+        await phase((id) => setLightOn(creds, id, false, transitionMs, endAt));
         await sleepFn(Math.min(pulseMs, Math.max(0, endAt - Date.now())));
       }
       return { failed: [...failed, ...skipped] };
@@ -380,6 +406,10 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
     const lightIds = normalizeLightIds(payload.lightIds ?? payload.hueLightIds);
     if (lightIds.length === 0) throw new Error(t('errors.hueNoTargetLight'));
     if (lightIds.length > maxLights) throw new Error(t('errors.hueTooManyLights', { count: lightIds.length, max: maxLights }));
+    // Les ids CLIP v2 sont des UUID : rien d'autre ne part dans le chemin (`..` viserait une
+    // autre ressource du bridge, `encodeURIComponent` le laisse passer).
+    const invalidId = lightIds.find((id) => !HUE_LIGHT_ID_PATTERN.test(id));
+    if (invalidId) throw new Error(t('errors.hueInvalidLightId', { id: invalidId }));
 
     const transitionMs = clamp(payload.transitionMs ?? payload.hueTransitionMs, 0, 10000, DEFAULTS.transitionMs);
 
@@ -510,9 +540,11 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
       'hue.status': status
     },
     healthcheck,
-    stop() {
+    // Les maintiens en cours sont restaurés avant de rendre la main (cf. releaseHolds), avec
+    // les identifiants de CETTE instance : les lampes appartiennent au bridge d'avant.
+    async stop() {
       if (notifyTimer) clearTimeout(notifyTimer);
-      effects.clear();
+      await effects.releaseHolds();
     }
   };
 }

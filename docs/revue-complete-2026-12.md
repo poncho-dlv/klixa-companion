@@ -57,7 +57,7 @@ Klixa cohérents.
 1. Décider et corriger les importants ci-dessus, avec tests (les chemins réseau des intégrations n'ont aujourd'hui aucun
    test ; les faux bridge Hue / obs-websocket / Streamer.bot écrits pour la revue en sont une base).
 2. Constats mineurs, dont la documentation du protocole (`protocol/messages.md`) à remettre en phase avec le code.
-3. Côté serveur Klixa (hors de ce dépôt) : le gap sans marge du pulse et du maintien d'automatisation dans la file Hue.
+3. ~~Côté serveur Klixa (hors de ce dépôt) : le gap sans marge du pulse et du maintien d'automatisation dans la file Hue.~~ (**corrigé le 2026-12-10** dans Klixa : le pulse tient dans le créneau réservé, traîne de restauration comprise.)
 
 ## Constats par périmètre
 
@@ -326,48 +326,53 @@ Scripts de reproduction : `/tmp/claude-0/s/237440144515/scratchpad/audit/hue/rep
 
 #### Un clignotement envoie au bridge plusieurs fois le débit conseillé (≈ 18 requêtes/s pour 5 lampes, 27 pour 10, 88 pour 50)
 
-- **Gravité** : mineur à important selon le nombre de lampes · **Type** : performance · **Vérification** : partiellement confirmé (volume de requêtes exact ; réaction du bridge réel non vérifiée)
+- **Gravité** : mineur à important selon le nombre de lampes · **Type** : performance · **Vérification** : partiellement confirmé (volume de requêtes exact ; réaction du bridge réel non vérifiée) ; **corrigé le 2026-12-10**
 - **Où** : `src/integrations/hue.js:286`
 - **Scénario** : Chaque phase du clignotement envoie un PUT par lampe : `N` lectures, puis `2N` requêtes par cycle, puis `N` restaurations. Mesuré sur faux bridge (latence 40 ms, `durationMs` 2 000) : 40 requêtes en 2,2 s pour 5 lampes (~18/s), 60 requêtes en 2,2 s pour 10 lampes (~27/s), 300 requêtes en 3,4 s pour 50 lampes (~88/s, plafond par défaut `maxLights` 50). Philips conseille environ 10 commandes/s sur `/light` ; au-delà, le bridge met en file (lampes en retard, débordement de la marge de la file d'alertes) ou répond 429. Un 429 déclenche alors le constat « une seule lampe en erreur… » et le constat sur la lecture d'état ratée. Une rafale d'alertes ou un palier BPM répète cela à chaque effet.
 - **Preuve avancée** : hue.js:286 `const pulseMs = Math.max(180, Math.min(450, Math.floor(durationMs / 4)));` (une phase toutes les 180 ms au minimum) ; 290-294, deux `forEachLight` par cycle, un PUT par lampe ; hue.js:207, concurrence par défaut de 5, sans limite de débit dans le temps ; aucun usage de `grouped_light`.
 - **Piste de correction** : Limiter le débit (seau à jetons ~10 req/s partagé par toute l'intégration, y compris les commandes simultanées). Allonger la phase minimale quand `N` est grand (`pulseMs >= N / 10 s`). Pour une sélection qui couvre une pièce ou une zone, piloter la ressource `grouped_light` (une requête au lieu de N).
 - **Contre-examen** : Mesures relancées : 40 / 60 / 300 requêtes pour 5 / 10 / 50 lampes, conformes à la formule `N + 2N·cycles + N`. Même une sélection courante (5 lampes) dépasse déjà les ~10 commandes/s, ce que le rapport ne disait pas. Limite de fidélité : le faux bridge traite 5 requêtes en parallèle à latence fixe, alors que le vrai bridge accepte les PUT puis sérialise l'émission Zigbee ; le débit réel est donc en partie auto-limité par la latence du bridge et l'effet visible (retard des lampes, 429 ou 503) n'est pas démontré. Le rapport présentait le 429 comme probable sans l'avoir observé. Gravité : mineur pour 1 à 5 lampes (retard visuel au pire), important au-delà d'une dizaine si le bridge réel renvoie bien des erreurs.
+- **Correctif (2026-12-10)** : Limiteur de débit des écritures (`createRateLimiter`, `src/integrations/light-utils.js`, seau à jetons servi dans l'ordre d'arrivée) partagé par toutes les commandes Hue : `HUE_MAX_COMMANDS_PER_SECOND`, 10 par défaut, lectures non limitées. Une phase de clignotement dure au moins `N / débit` s, et une écriture dont le tour arrive après l'échéance du clignotement ne part pas (la restauration prend le relais, la file d'alertes du serveur n'est pas débordée). `grouped_light` non utilisé (la sélection ne correspond pas forcément à une pièce). Tests : `tests/hue-effects.test.js` (débit tenu avec deux commandes simultanées ; 30 lampes sans écriture après l'échéance).
 
 #### Réenregistrer les réglages Hue ou arrêter le compagnon abandonne les maintiens en cours : les lampes restent dans l'état temporaire
 
-- **Gravité** : mineur · **Type** : fiabilite · **Vérification** : reproduit
+- **Gravité** : mineur · **Type** : fiabilite · **Vérification** : reproduit ; **corrigé le 2026-12-10**
 - **Où** : `src/integrations/hue.js:489`
 - **Scénario** : Une automatisation allume les lampes en bleu pour 10 min (`holdMs`, jusqu'à 1 h côté Klixa). Pendant ce temps le streamer enregistre la page Hue du compagnon (`desktop/main.js:449-450` → `reconfigureIntegration('hue')` → `unregister` → `stop()`), appaire ou dissocie le bridge (`hue:register`/`hue:disconnect`), ou ferme l'app. Les timers sont annulés sans restauration, et les lampes restent bleues pour toujours. Reproduit : après `stop()` puis l'échéance, état toujours `xy 0.1355/0.0399`.
 - **Preuve avancée** : hue.js:487-490 `stop() { if (notifyTimer) clearTimeout(notifyTimer); holds.clear(); }` ; light-utils.js:103-106 `clear()` ne fait que `clearTimer`. `src/runtime.js:78-80` (unregister puis recréation de l'intégration).
 - **Piste de correction** : Dans `stop()`, restaurer immédiatement (au mieux, avec un délai court) les snapshots des maintiens en cours avant de les vider. Autre option sur reconfiguration : transmettre le registre à la nouvelle instance quand le bridge reste le même.
 - **Contre-examen** : Reproduit (`stop-during-hold`). Chemins vérifiés : `desktop/main.js:449-450` (Enregistrer → `reconfigureIntegration`), `hue:register` (468) et `hue:disconnect` (484), `runtime.js:78-80`, `integration-registry.js:44` (`stop()` à l'unregister). Mineur justifié : il faut un maintien en cours au moment exact d'une reconfiguration ou d'une fermeture.
+- **Correctif (2026-12-10)** : `stop()` de l'intégration Hue est asynchrone et appelle `releaseHolds()` du coordinateur (`src/integrations/light-effects.js`) : chaque maintien en cours est restauré tout de suite, avec les identifiants de l'instance qui s'arrête (attente bornée à 3 s) ; un clignotement en cours se restaure lui-même à sa fin. `integration-registry` attendait déjà `stop()`. Test : `tests/hue-effects.test.js` (maintien de 10 min puis `stop()` : lampes revenues à l'origine).
 
 #### Tout clignotement de plus de 8 s est journalisé côté serveur comme « compagnon sans réponse » alors qu'il s'exécute
 
-- **Gravité** : mineur · **Type** : bug · **Vérification** : confirmé (par lecture du code)
+- **Gravité** : mineur · **Type** : bug · **Vérification** : confirmé (par lecture du code) ; **corrigé le 2026-12-10**
 - **Où** : `src/integrations/hue.js:387`
 - **Scénario** : Une alerte de 10 à 15 s (blink d'environ 9 à 14 s), une impulsion d'automatisation (jusqu'à 30 s) ou un palier BPM long : le compagnon n'envoie l'ack qu'à la fin du clignotement et de la restauration. Le serveur abandonne à 8 s et journalise « [Hue] Alerte non declenchee: Le compagnon n'a pas répondu (timeout) » ou « [Automations.Hue] Effet non declenche », alors que la lampe clignote bien. Le diagnostic en production est faussé. L'ack tardif est ignoré par le serveur (`pending` déjà supprimé).
 - **Preuve avancée** : hue.js:387 et 402 `await blinkLights(...)` avant `return`. Côté serveur : `server/companion-hub.js:9` `DEFAULT_COMMAND_TIMEOUT_MS = 8000` ; `server/hue-service.js:378` `sendCommand(tenantId, { name: 'hue.color', payload })` sans `timeoutMs` ; durées envoyées : `resolveHueBlinkDurationMs` plafonné à `MAX_QUEUE_GAP_MS` = 15 000 (`server/alert-effect-queue.js:5`), `AUTOMATION_PULSE_MAX_MS = 30000` (`server/hue-service.js:612`). Le maintien (`applyWithHold`) rend déjà la main immédiatement (commentaire hue.js:309).
 - **Piste de correction** : Rendre l'ack dès le premier allumage et laisser la suite du blink et la restauration en arrière-plan (comme pour le maintien), ou faire passer par le serveur `timeoutMs = durationMs + marge` pour `mode: 'simple'`.
 - **Contre-examen** : Toute la chaîne est vérifiée : `sendCommand(..., { timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS })` (companion-hub.js:203), aucun appelant Hue ne passe de délai, et `triggerHueForEvent` journalise bien le rejet en « Alerte non declenchee » (alert-event-orchestrator.js:107-115). Seuil réel : blink = durée de l'alerte − (transition + 600 ms), donc une alerte de plus de ~9 s avec les réglages par défaut. Mineur maintenu (diagnostic faussé, aucun effet sur les lampes). Scénario ajusté (« alerte de 15 s » → « de 10 à 15 s »).
+- **Correctif (2026-12-10)** : Côté serveur Klixa (`server/hue-service.js`, `resolveHueCommandTimeoutMs`) : un clignotement (`mode: 'simple'`) attend son ack pendant sa durée + 8 s, les autres commandes gardent 8 s. Tests : `tests/hue-service.test.js`.
 
 #### Un état permanent ne peut pas annuler une restauration de maintien déjà partie vers le bridge
 
-- **Gravité** : mineur · **Type** : concurrence · **Vérification** : confirmé par lecture du code (fenêtre très courte, non reproduit)
+- **Gravité** : mineur · **Type** : concurrence · **Vérification** : confirmé par lecture du code (fenêtre très courte, non reproduit) ; **corrigé le 2026-12-10**
 - **Où** : `src/integrations/light-utils.js:82`
 - **Scénario** : Un maintien arrive à échéance au moment où un changement de thème (permanent) est envoyé. Le timer a déjà retiré la lampe du registre et lancé le PUT de restauration. `cancel` ne trouve plus rien, et l'ordre d'arrivée des deux PUT au bridge n'est pas garanti : la restauration peut écraser le thème. Même course quand un nouveau maintien est armé pendant la restauration du précédent. La fenêtre fait un aller-retour HTTP.
 - **Preuve avancée** : light-utils.js:82-87 `holds.delete(id); Promise.resolve().then(() => onExpire(origin))` ; 93-100 `cancel` ne connaît que `holds`. hue.js:312-313 `holds.cancel(lightIds); await apply();`.
 - **Piste de correction** : Garder une entrée « restauration en vol » par lampe (avec un numéro de génération) : `cancel`/`arm` attendent sa fin, ou incrémentent la génération pour qu'un PUT de restauration obsolète soit sauté s'il n'est pas encore parti.
 - **Contre-examen** : La logique est exacte : entre `holds.delete(id)` et la réponse du PUT, `has`/`cancel` ignorent la restauration en vol, et les deux PUT partent sur des connexions distinctes, donc leur ordre n'est pas garanti. Pour le second cas (nouveau maintien), `applyWithHold` relit le bridge (hue.js:323) et peut capturer la couleur du maintien précédent comme origine, ce qui figerait la lampe. Fenêtre de quelques dizaines de millisecondes : probabilité très faible, mineur maintenu.
+- **Correctif (2026-12-10)** : Réglé par le coordinateur d'effets (`src/integrations/light-effects.js`, commit 26d91ea) : l'enregistrement d'une lampe reste vivant pendant la restauration en vol, `settle` réapplique un état permanent arrivé pendant l'écriture, et un nouveau maintien reprend l'origine connue au lieu de relire la lampe.
 
 #### La restauration envoie à la fois `color.xy` et `color_temperature.mirek` pour une lampe qui était en blanc réglable
 
-- **Gravité** : mineur · **Type** : bug · **Vérification** : partiellement confirmé (le code envoie bien les deux ; comportement du bridge réel non vérifiable ici)
+- **Gravité** : mineur · **Type** : bug · **Vérification** : partiellement confirmé (le code envoie bien les deux ; comportement du bridge réel non vérifiable ici) ; **corrigé le 2026-12-10**
 - **Où** : `src/integrations/hue.js:270`
 - **Scénario** : Une lampe couleur est en mode température (blanc chaud). En CLIP v2 la lecture renvoie aussi `color.xy` (équivalent courant) ; la restauration renvoie les deux. Si le bridge applique `xy` en priorité (comme `xy > ct` en API v1), la lampe revient en mode couleur avec une teinte approchée : blanc légèrement différent, et `mirek` vaut ensuite `null`, ce qui casse la restauration suivante en mode température.
 - **Preuve avancée** : hue.js:259-260 `xy: d.color?.xy, mirek: d.color_temperature?.mirek` ; 270-271 `if (state.xy) body.color = { xy: state.xy }; if (Number.isFinite(state.mirek)) body.color_temperature = { mirek: state.mirek };`. `mirek_valid` n'est pas lu.
 - **Piste de correction** : Lire `color_temperature.mirek_valid` : s'il vaut vrai, restaurer uniquement `mirek`, sinon uniquement `xy`.
 - **Contre-examen** : Le code est tel que décrit (lignes exactes) ; à l'inverse, une lampe en mode xy renvoie `mirek: null`, que `Number.isFinite` écarte, donc seul le cas « blanc réglable » est concerné. Le faux bridge des scripts ne modélise pas ce point, et la priorité appliquée par le vrai bridge à un PUT qui contient les deux champs n'est pas documentée dans le code ni démontrée. L'effet décrit reste une hypothèse plausible (au pire, un blanc légèrement différent après l'alerte). Mineur maintenu.
+- **Correctif (2026-12-10)** : `readLightState` lit `color_temperature.mirek_valid` : lampe en blanc réglable → seul `mirek` est gardé, sinon seul `xy`. Test : `tests/hue-effects.test.js` (faux bridge qui renvoie aussi un xy approché, restauration en `mirek` seul). Comportement du bridge réel toujours non vérifié.
 
 #### Le cloud, ou un modérateur, peut lancer n'importe quelle action Streamer.bot du PC, sans liste autorisée locale
 
@@ -380,12 +385,13 @@ Scripts de reproduction : `/tmp/claude-0/s/237440144515/scratchpad/audit/hue/rep
 
 #### Les identifiants de lampe venus du cloud ne sont pas validés : `..` vise une autre ressource du bridge
 
-- **Gravité** : mineur · **Type** : securite · **Vérification** : partiellement confirmé (validation absente côté compagnon, mais le serveur n'envoie que des ids issus de la sélection du compagnon ; normalisation côté bridge non vérifiée)
+- **Gravité** : mineur · **Type** : securite · **Vérification** : partiellement confirmé (validation absente côté compagnon, mais le serveur n'envoie que des ids issus de la sélection du compagnon ; normalisation côté bridge non vérifiée) ; **corrigé le 2026-12-10**
 - **Où** : `src/integrations/light-utils.js:31`
 - **Scénario** : Un payload `hue.color` contient `lightIds: [".."]`. `encodeURIComponent('..')` laisse `..` inchangé et la requête part vers `/clip/v2/resource/light/..`. Si le serveur web du bridge normalise le chemin, `readLightState` lit `/clip/v2/resource` (toutes les ressources) et prend la première comme snapshot ; les PUT visent une ressource non prévue. L'impact est faible (le bridge refusera la plupart des PUT), mais la commande sort du contrat « une lampe ».
 - **Preuve avancée** : light-utils.js:31-34, seuls le type et la longueur (≤ 128) sont filtrés ; hue.js:228, 253 `` `/clip/v2/resource/light/${encodeURIComponent(lightId)}` ``.
 - **Piste de correction** : Dans `color()`, n'accepter que des UUID v4 (format des ids CLIP v2) et rejeter les autres avec une erreur explicite.
 - **Contre-examen** : Le code compagnon est tel que décrit, et Node ne normalise pas le chemin d'`https.request`. Mais côté serveur, tous les chemins bornent les ids : `config.lightIds` n'est écrite que par `syncHueLightsFromCompanion` (ids renvoyés par le bridge), `PUT /api/hue/settings` n'accepte pas `lightIds` (seulement `alertLightIds`, filtré sur `lightIds`), et `testHueLight`, `triggerHueAutomationEffect`, `resolveQueuedEffectLightIds` et `resolveThemeLightColors` filtrent sur cette sélection. L'injection de `..` suppose donc un serveur compromis (ou l'API LAN `local-server.js`, hors périmètre). La normalisation par le serveur web du bridge n'est pas démontrée. Défense en profondeur seulement : mineur, à la limite de l'informatif.
+- **Correctif (2026-12-10)** : `hue.color` refuse tout id hors `[A-Za-z0-9-]{1,64}` (format des UUID CLIP v2) avant la moindre requête, avec l'erreur `errors.hueInvalidLightId`. Test : `tests/hue-effects.test.js` (`..`, `a/b`, `%2e%2e`, `x.y` refusés, aucune requête).
 
 #### `obs.get-scene-items` ne voit pas les overlays placés dans un groupe ou une scène imbriquée
 

@@ -82,3 +82,43 @@ export async function forEachLightTolerant(ids, limit, operation) {
 // Plafond d'un maintien d'état (`holdMs`) : 24 h. Klixa borne déjà à 1 h côté règle, ce
 // plafond ne sert qu'à ne jamais armer un timer aberrant si un payload arrive d'ailleurs.
 export const MAX_HOLD_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Limiteur de débit (seau à jetons) : `acquire()` rend la main quand une requête peut partir.
+ * Les demandes sont servies dans l'ordre d'arrivée (une file à promesse unique), pour qu'une
+ * restauration ne soit pas doublée indéfiniment par les phases d'un autre clignotement.
+ * @param {object} options
+ * @param {number} options.ratePerSecond jetons rendus par seconde
+ * @param {number} [options.burst] réserve maximale (rafale autorisée après un temps calme)
+ */
+export function createRateLimiter({ ratePerSecond, burst = ratePerSecond, now = Date.now, sleepFn }) {
+  const rate = Math.max(0.1, Number(ratePerSecond) || 1);
+  const capacity = Math.max(1, Number(burst) || 1);
+  const wait = sleepFn || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  let tokens = capacity;
+  let last = now();
+  let queue = Promise.resolve();
+
+  function refill() {
+    const current = now();
+    tokens = Math.min(capacity, tokens + ((current - last) * rate) / 1000);
+    last = current;
+  }
+
+  async function take() {
+    refill();
+    while (tokens < 1) {
+      await wait(Math.max(1, Math.ceil(((1 - tokens) * 1000) / rate)));
+      refill();
+    }
+    tokens -= 1;
+  }
+
+  return {
+    acquire() {
+      const turn = queue.then(take);
+      queue = turn.catch(() => {});
+      return turn;
+    }
+  };
+}
