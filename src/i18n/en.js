@@ -68,7 +68,9 @@ export default {
     enable: 'Enable OBS'
   },
   streamerbot: {
-    enable: 'Enable Streamer.bot'
+    enable: 'Enable Streamer.bot',
+    allowedActions: 'Actions allowed from Klixa',
+    allowedActionsHint: 'One Streamer.bot action id per line (right-click the action → Copy Action Id). Empty = every action: a moderator who can create a shortcut can then run any action on this PC.'
   },
   camskin: {
     enable: 'Enable camera skins',
@@ -211,6 +213,7 @@ export default {
     obsMissingFilterName: 'filterName missing',
     streamerbotMissingActionId: 'actionId missing',
     streamerbotNotConnected: 'Streamer.bot not connected',
+    streamerbotActionNotAllowed: 'Streamer.bot action not allowed in the companion: %id%',
     deviceProtocolVersion: 'Unsupported protocol version',
     deviceInvalidToken: 'Invalid device token',
     deviceLimitReached: 'Maximum number of connected devices reached',

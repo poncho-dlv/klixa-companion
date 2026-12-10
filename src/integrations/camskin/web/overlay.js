@@ -43,7 +43,19 @@ function connect() {
 }
 connect();
 
+// L'image suivante est planifiée AVANT de dessiner : une exception de rendu (trame
+// inattendue, modèle tiers incomplet) ne coûte qu'une image au lieu d'arrêter l'overlay
+// jusqu'au rechargement de la source OBS.
 function frame() {
+  requestAnimationFrame(frame);
+  try {
+    drawFrame();
+  } catch (error) {
+    console.warn('Image CamSkin non rendue', error);
+  }
+}
+
+function drawFrame() {
   const face = state.face;
   if (face && (canvas.width !== face.w || canvas.height !== face.h)) {
     canvas.width = face.w;
@@ -60,6 +72,5 @@ function frame() {
     if (!face.lost) skin.draw(ctx, face);
   }
   if (!drawn3d) renderer3d.current?.clear();
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

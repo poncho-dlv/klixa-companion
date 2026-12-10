@@ -99,6 +99,7 @@ Les lampes SmallRig déjà utilisées avec une version ≤ 0.5.x sont à appaire
 | `OBS_WS_URL` | URL obs-websocket (défaut `ws://127.0.0.1:4455`). |
 | `OBS_WS_PASSWORD` | Mot de passe obs-websocket (si activé dans OBS). |
 | `SB_ENABLED` | Active le pont Streamer.bot (défaut true). |
+| `SB_ALLOWED_ACTIONS` | Ids d'actions Streamer.bot que Klixa peut lancer (liste, une par ligne ou séparées par des virgules). Vide = toutes (comportement historique) : un modérateur autorisé à créer un raccourci de modération peut alors lancer n'importe quelle action du PC. |
 | `SB_HOST` / `SB_PORT` / `SB_ENDPOINT` / `SB_PASSWORD` / `SB_SCHEME` | Connexion au WebSocket Streamer.bot sur le LAN (`SB_HOST` = IP du PC SB, pas 127.0.0.1 si le compagnon tourne sur une autre machine). |
 
 Le bridge Hue utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.

@@ -87,13 +87,14 @@ label:first-child{margin-top:0}
 .toggle{display:flex;align-items:center;gap:9px;color:var(--text);font-size:14px}
 .row{display:grid;grid-template-columns:1fr 130px;gap:12px}
 
-input{
+input,textarea{
   width:100%;border:1px solid var(--border);border-radius:var(--r-md);padding:10px 12px;
   background:var(--bg-elevated);color:var(--text);font:inherit;font-size:.9rem;outline:none;
   transition:border-color .15s,box-shadow .15s;
 }
-input:hover{border-color:var(--border-focus)}
-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow)}
+input:hover,textarea:hover{border-color:var(--border-focus)}
+input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow)}
+textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:.82rem}
 input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
 
 /* ── Select (repris de Klixa admin/css/selects.css) : chevron custom en SVG

@@ -148,3 +148,21 @@ test('Streamer.bot : après un handshake raté (Hello absent), le pont se reconn
     await fake.close();
   }
 });
+
+test('Streamer.bot : avec une liste locale d’actions autorisées, une autre action est refusée sans être envoyée', async () => {
+  const fake = await createFakeStreamerbot();
+  const sb = createStreamerbotIntegration(
+    { host: '127.0.0.1', port: fake.port, endpoint: '/', scheme: 'ws', allowedActions: ['action-ok'] },
+    { emitEvent: () => {} }
+  );
+  try {
+    await waitFor(() => healthy(sb));
+    await assert.rejects(sb.commands['streamerbot.action']({ actionId: 'action-pirate' }), /non autorisée|not allowed/);
+    await sb.commands['streamerbot.action']({ actionId: 'action-ok' });
+    const actions = fake.requests.filter((r) => r.request === 'DoAction').map((r) => r.action?.id);
+    assert.deepEqual(actions, ['action-ok']);
+  } finally {
+    sb.stop();
+    await fake.close();
+  }
+});

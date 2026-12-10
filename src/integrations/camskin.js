@@ -131,6 +131,9 @@ export function sanitizeFace(raw) {
   const { w, h, cx, cy, u, angle, jaw } = raw;
   if (![w, h, cx, cy, u, angle, jaw].every(finite)) return null;
   if (w < 16 || h < 16 || w > 8192 || h > 8192) return null;
+  // Échelle du visage : négative, elle sert de rayon à ctx.arc (IndexSizeError). Une trame
+  // « mains seules » envoie u: 0.
+  if (u < 0) return null;
   const nose = point(raw.nose);
   const mouth = point(raw.mouth);
   const look = point(raw.look);

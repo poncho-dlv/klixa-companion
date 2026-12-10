@@ -65,6 +65,9 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
     log.warn(msg, detail);
   }
 
+  const allowedActions = new Set((Array.isArray(sbConfig.allowedActions) ? sbConfig.allowedActions : [])
+    .map((id) => String(id).trim()).filter(Boolean));
+
   const events = Array.isArray(sbConfig.events) && sbConfig.events.length
     ? sbConfig.events
     : DEFAULT_EVENTS;
@@ -131,6 +134,11 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
   async function action(payload = {}) {
     const actionId = String(payload.actionId || payload.id || '').trim();
     if (!actionId) throw new Error(t('errors.streamerbotMissingActionId'));
+    // Liste locale d'actions autorisées : Klixa (ou un modérateur, via un raccourci à
+    // l'actionId libre) ne lance alors que celles-là, même si le serveur l'accepte.
+    if (allowedActions.size > 0 && !allowedActions.has(actionId)) {
+      throw new Error(t('errors.streamerbotActionNotAllowed', { id: actionId }));
+    }
     if (!connected || !client) throw new Error(t('errors.streamerbotNotConnected'));
 
     const args = serializeArgs(payload.args && typeof payload.args === 'object' ? payload.args : {});

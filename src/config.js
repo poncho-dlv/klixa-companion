@@ -61,6 +61,9 @@ return {
     endpoint: env.SB_ENDPOINT || '/',
     password: env.SB_PASSWORD || '',
     scheme: env.SB_SCHEME || 'ws',
+    // Ids d'actions Streamer.bot que Klixa (cloud ou API locale) peut lancer ; vide = toutes
+    // (comportement historique : les raccourcis de modération existants continuent de marcher).
+    allowedActions: normalizeLightIds(env.SB_ALLOWED_ACTIONS),
   },
   camskin: {
     // Skins camera : page locale (suivi du visage + skins) a charger en Source navigateur OBS.
