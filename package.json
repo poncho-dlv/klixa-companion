@@ -121,6 +121,7 @@
     "dir-compare": {
       "minimatch": "^11.0.12"
     },
-    "@electron/asar": "^4.3.4"
+    "@electron/asar": "^4.3.4",
+    "node-gyp": "^13.2.0"
   }
 }
