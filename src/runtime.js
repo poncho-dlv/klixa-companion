@@ -31,7 +31,7 @@ function createDevicesIntegrationIfEnabled(config) {
   return { integration: createDevicesIntegration(deviceHub, tokenStore), deviceHub };
 }
 
-export function startCompanion(config, { onCloudStatus, onIntegrationStatus } = {}) {
+export function startCompanion(config, { onCloudStatus, onIntegrationStatus, onLocalServerError } = {}) {
   const registry = createIntegrationRegistry();
   const cloudLink = createCloudLink(config.cloud, registry, { onCloudStatus });
   registerIntegrations(registry, config, { emitEvent: (event) => cloudLink.sendEvent(event) });
@@ -43,7 +43,7 @@ export function startCompanion(config, { onCloudStatus, onIntegrationStatus } = 
       log.error('Intégration devices non chargée', err.message);
     }
   }
-  const localServer = createLocalServer(config, registry, { deviceHub });
+  const localServer = createLocalServer(config, registry, { deviceHub, onError: onLocalServerError });
   cloudLink.start();
   localServer.start();
   log.info('Compagnon Klixa demarre', { commands: registry.listCommands() });

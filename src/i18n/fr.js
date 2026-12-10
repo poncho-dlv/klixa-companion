@@ -27,7 +27,9 @@ export default {
     activeCloud: 'Compagnon actif',
     activeLocal: 'Actif en mode local',
     connected: 'Compagnon connecté',
-    error: 'Erreur : %message%'
+    error: 'Erreur : %message%',
+    localPortInUse: 'Actif, mais le port local %port% est déjà utilisé : appareils LAN indisponibles (pris par un autre logiciel)',
+    localServerError: 'Actif, mais serveur local indisponible : %message%'
   },
   nav: {
     connexion: 'Connexion',

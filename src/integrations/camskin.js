@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
 import { isAllowedOrigin, isAllowedRequestHost } from '../local-server.js';
+import { ignoreSocketErrors, parseRequestUrl } from '../ws-safety.js';
 import { SKINS } from './camskin/web/skins.js';
 import { sanitizePoseAndBlend } from './camskin/web/skin-manifest.js';
 import { sanitizeBody, sanitizeHands } from './camskin/web/body-rig.js';
@@ -249,9 +250,17 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     for (const [prefix, dir] of mounts) {
       if (!clean.startsWith(prefix)) continue;
       const file = path.resolve(dir, clean.slice(prefix.length));
-      if (file.startsWith(dir + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) return file;
+      if (file.startsWith(dir + path.sep) && isRegularFile(file)) return file;
     }
     return null;
+  }
+
+  function isRegularFile(file) {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
   }
 
   const server = http.createServer((req, res) => {
@@ -263,7 +272,11 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       res.writeHead(405).end('method not allowed');
       return;
     }
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const pathname = parseRequestUrl(req)?.pathname;
+    if (!pathname) {
+      res.writeHead(400).end('bad request');
+      return;
+    }
 
     if (pathname === '/state') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -282,28 +295,51 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       'Cache-Control': 'no-cache'
     };
     if (path.extname(file) === '.html') headers['Content-Security-Policy'] = PAGE_CSP;
-    res.writeHead(200, headers);
+    // Le fichier peut disparaître ou être verrouillé entre la résolution et la lecture
+    // (antivirus, réexport Blender, mise à jour) : une erreur de lecture répond 500 au
+    // lieu de lever hors de tout écouteur et de fermer le compagnon.
     if (file.startsWith(threeAddonsDir + path.sep) && path.extname(file) === '.js') {
-      res.end(rewriteThreeImports(fs.readFileSync(file, 'utf8')));
+      let source;
+      try {
+        source = fs.readFileSync(file, 'utf8');
+      } catch (err) {
+        log.warn('Fichier skins camera illisible', err.message);
+        res.writeHead(500).end('read error');
+        return;
+      }
+      res.writeHead(200, headers);
+      res.end(rewriteThreeImports(source));
       return;
     }
-    fs.createReadStream(file).pipe(res);
+    const stream = fs.createReadStream(file);
+    stream.once('open', () => {
+      res.writeHead(200, headers);
+      stream.pipe(res);
+    });
+    stream.once('error', (err) => {
+      log.warn('Fichier skins camera illisible', err.message);
+      if (!res.headersSent) res.writeHead(500).end('read error');
+      else res.destroy();
+    });
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD });
 
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'http://localhost');
+    socket.on('error', () => {});
+    const url = parseRequestUrl(req);
     // Meme garde que les routes HTTP : Origin et Host loopback uniquement (anti-CSRF et
     // anti-DNS-rebinding), puis chemin et role connus.
-    const role = url.searchParams.get('role');
-    if (!isAllowedOrigin(req.headers.origin) || !isAllowedRequestHost(req.headers.host, '127.0.0.1')
+    const role = url?.searchParams.get('role');
+    if (!url || !isAllowedOrigin(req.headers.origin) || !isAllowedRequestHost(req.headers.host, '127.0.0.1')
       || url.pathname !== WS_PATH || !['overlay', 'tracker'].includes(role)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      // Trame > MAX_WS_PAYLOAD ou invalide : sans écouteur, 'error' fermait le compagnon.
+      ignoreSocketErrors(ws);
       const group = role === 'tracker' ? trackers : overlays;
       group.add(ws);
       ws.send(JSON.stringify({ type: 'state', ...statusSnapshot() }));
@@ -335,6 +371,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => {
       server.removeListener('error', reject);
+      server.on('error', (err) => log.error('Serveur skins camera en erreur', err.message));
       log.info(`Skins camera : overlay OBS sur http://127.0.0.1:${server.address().port}/`);
       resolve();
     });

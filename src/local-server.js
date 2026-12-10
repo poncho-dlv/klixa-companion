@@ -3,6 +3,7 @@ import net from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createLogger } from './logger.js';
 import { DEVICES_WS_PATH } from './device-hub.js';
+import { parseRequestUrl } from './ws-safety.js';
 
 const log = createLogger('local-server');
 const MAX_BODY_BYTES = 64 * 1024;
@@ -124,7 +125,7 @@ function rejectUpgrade(socket, message) {
  * anti-DNS-rebinding sur l'upgrade que sur les routes HTTP ci-dessous avant de lui
  * déléguer l'authentification par token device.
  */
-export function createLocalServer(config, registry, { deviceHub } = {}) {
+export function createLocalServer(config, registry, { deviceHub, onError } = {}) {
   const host = config.host || '127.0.0.1';
   if (config.production && !isLoopbackHost(host) && !config.localToken) {
     throw new Error('COMPANION_LOCAL_TOKEN obligatoire en production lorsque le serveur écoute sur le LAN');
@@ -141,7 +142,11 @@ export function createLocalServer(config, registry, { deviceHub } = {}) {
         return;
       }
 
-      const url = new URL(req.url, 'http://localhost');
+      const url = parseRequestUrl(req);
+      if (!url) {
+        json(res, 400, { ok: false, error: 'URL invalide' });
+        return;
+      }
 
       if (req.method === 'GET' && url.pathname === '/live') {
         json(res, 200, { ok: true });
@@ -196,7 +201,11 @@ export function createLocalServer(config, registry, { deviceHub } = {}) {
   // ne doit pas pouvoir initier cette upgrade. L'authentification par token device est
   // ensuite entièrement déléguée au hub.
   server.on('upgrade', (req, socket, head) => {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    // Écouteur posé avant tout : un reset du client pendant le handshake émet 'error'
+    // sur la socket brute.
+    socket.on('error', () => {});
+    // Analyse AVANT la garde Origin : une cible `//` levait ici et fermait le compagnon.
+    const pathname = parseRequestUrl(req)?.pathname;
     if (pathname !== DEVICES_WS_PATH || !deviceHub) {
       socket.destroy();
       return;
@@ -206,6 +215,21 @@ export function createLocalServer(config, registry, { deviceHub } = {}) {
       return;
     }
     deviceHub.handleUpgrade(req, socket, head);
+  });
+
+  // Un échec d'écoute (port déjà pris par un autre logiciel ou une instance orpheline,
+  // plage réservée par Windows → EACCES) ne doit pas fermer le compagnon : la liaison
+  // cloud et les intégrations n'en dépendent pas. On le journalise et on le remonte.
+  server.on('error', (err) => {
+    const message = err.code === 'EADDRINUSE'
+      ? `Port ${config.port} déjà utilisé sur ${host} : serveur local et appareils LAN indisponibles`
+      : `Serveur local indisponible sur ${host}:${config.port} : ${err.message}`;
+    log.error(message);
+    try {
+      onError?.(err, { host, port: config.port });
+    } catch (callbackError) {
+      log.warn('Signalement de l erreur du serveur local en échec', callbackError?.message || String(callbackError));
+    }
   });
 
   function start() {

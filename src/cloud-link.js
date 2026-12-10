@@ -124,6 +124,10 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
       log.warn('Message illisible ignoré');
       return;
     }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      log.warn('Message non objet ignoré');
+      return;
+    }
     // Confirmation du handshake cloud (envoyée par le serveur juste après l'upgrade WS,
     // porte les features tenant — ex. machine à fumée — pour que l'app desktop n'affiche
     // que les intégrations effectivement autorisées).

@@ -243,7 +243,18 @@ async function restartRuntime(values) {
   try {
     runtime = startCompanion(
       buildRuntimeConfig(values),
-      { onCloudStatus: updateCloudStatus, onIntegrationStatus: updateIntegrationStatus }
+      {
+        onCloudStatus: updateCloudStatus,
+        onIntegrationStatus: updateIntegrationStatus,
+        // Port local déjà pris : le compagnon reste ouvert (liaison cloud intacte), mais
+        // le streamer doit savoir que les appareils LAN ne peuvent pas se connecter.
+        onLocalServerError: (error, { port }) => {
+          const message = error?.code === 'EADDRINUSE'
+            ? t('status.localPortInUse', { port })
+            : t('status.localServerError', { message: error?.message || String(error) });
+          updateStatus({ running: true, message });
+        }
+      }
     );
     updateStatus({ running: true, message: values.CLOUD_WS_URL ? t('status.activeCloud') : t('status.activeLocal') });
   } catch (error) {

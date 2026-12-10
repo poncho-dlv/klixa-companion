@@ -305,3 +305,22 @@ test('les commandes sont accessibles depuis le cloud via le registre', async () 
     await registry.stop();
   }
 });
+
+test('une cible `//`, une trame non masquée ou trop grosse ne font pas tomber le compagnon', { timeout: 10000 }, async () => {
+  const { rawGet, rawUpgrade, UNMASKED_TEXT_FRAME, oversizedFrameHeader } = await import('./raw-ws.js');
+  const camskin = await start();
+  try {
+    assert.equal(await rawGet(camskin.port, '//'), 400);
+    const badTarget = await rawUpgrade(camskin.port, '//');
+    assert.equal(badTarget.status, 403);
+    const unmasked = await rawUpgrade(camskin.port, '/ws?role=tracker', { frame: UNMASKED_TEXT_FRAME });
+    assert.equal(unmasked.status, 101);
+    assert.equal(unmasked.closedByServer, true);
+    const oversized = await rawUpgrade(camskin.port, '/ws?role=tracker', { frame: oversizedFrameHeader(64 * 1024) });
+    assert.equal(oversized.status, 101);
+    assert.equal(oversized.closedByServer, true);
+    assert.equal((await get(camskin.port, '/state')).status, 200);
+  } finally {
+    await camskin.stop();
+  }
+});

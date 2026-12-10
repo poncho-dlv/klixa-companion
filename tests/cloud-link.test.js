@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createCommandDeduplicator, createWebSocketHeartbeat } from '../src/cloud-link.js';
+import { WebSocketServer } from 'ws';
+import { createCloudLink, createCommandDeduplicator, createWebSocketHeartbeat } from '../src/cloud-link.js';
 
 test('le déduplicateur exécute une commande simultanée une seule fois', async () => {
   const deduplicator = createCommandDeduplicator();
@@ -80,4 +81,31 @@ test('le heartbeat expire après un ping sans pong', () => {
   ticks();
   ticks();
   assert.equal(timedOut, true);
+});
+
+test('un message JSON non objet du cloud (null, nombre, tableau) est ignoré sans exception', { timeout: 5000 }, async () => {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => wss.once('listening', resolve));
+  wss.on('connection', (socket) => {
+    for (const raw of ['null', '42', '[]']) socket.send(raw);
+    socket.send(JSON.stringify({ type: 'connected', features: { smoke: true } }));
+  });
+  const registry = { listCommands: () => [], dispatch: async () => ({}) };
+  let link;
+  try {
+    const status = await new Promise((resolve) => {
+      link = createCloudLink({
+        url: `ws://127.0.0.1:${wss.address().port}`,
+        token: 'test',
+        tenantId: '',
+        heartbeatMs: 60000,
+        reconnect: { minDelayMs: 1000, maxDelayMs: 1000 }
+      }, registry, { onCloudStatus: (next) => { if (next.connected) resolve(next); } });
+      link.start();
+    });
+    assert.deepEqual(status, { connected: true, features: { smoke: true } });
+  } finally {
+    await link?.stop();
+    await new Promise((resolve) => wss.close(resolve));
+  }
 });
