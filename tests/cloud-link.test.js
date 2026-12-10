@@ -109,3 +109,47 @@ test('un message JSON non objet du cloud (null, nombre, tableau) est ignoré san
     await new Promise((resolve) => wss.close(resolve));
   }
 });
+
+async function countConnections({ onConnection, reconnect, durationMs }) {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => wss.once('listening', resolve));
+  let connections = 0;
+  wss.on('connection', (socket) => { connections++; onConnection(socket); });
+  const statuses = [];
+  const link = createCloudLink({
+    url: `ws://127.0.0.1:${wss.address().port}`,
+    token: 'test',
+    tenantId: '',
+    heartbeatMs: 60000,
+    reconnect
+  }, { listCommands: () => [], dispatch: async () => ({}) }, { onCloudStatus: (next) => statuses.push(next) });
+  try {
+    link.start();
+    await new Promise((resolve) => setTimeout(resolve, durationMs));
+    return { connections, statuses };
+  } finally {
+    await link.stop();
+    await new Promise((resolve) => wss.close(resolve));
+  }
+}
+
+test('token refusé (4401 après le handshake) : statut authError immédiat et plus de reconnexion en rafale', { timeout: 5000 }, async () => {
+  const { connections, statuses } = await countConnections({
+    onConnection: (socket) => socket.close(4401, 'Token compagnon invalide ou manquant'),
+    reconnect: { minDelayMs: 20, maxDelayMs: 40, authRetryMs: 60000 },
+    durationMs: 400
+  });
+  assert.equal(connections, 1);
+  assert.deepEqual(statuses, [{ connected: false, features: {}, authError: true }]);
+});
+
+test('une liaison ouverte puis fermée sans `connected` du cloud ne remet pas le backoff à zéro', { timeout: 5000 }, async () => {
+  const { connections } = await countConnections({
+    onConnection: (socket) => socket.close(1011, 'erreur'),
+    reconnect: { minDelayMs: 50, maxDelayMs: 10000 },
+    durationMs: 500
+  });
+  // Délais 50, 100, 200, 400 ms : au plus 4 connexions en 500 ms (12 environ si chaque
+  // `open` remettait le compteur à zéro).
+  assert.ok(connections <= 4, `${connections} connexions`);
+});

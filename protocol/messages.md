@@ -10,6 +10,10 @@ connecte jamais au compagnon. Tous les messages sont du JSON (un objet par trame
 résout le tenant à partir du token** (cache `token → tenantId`) ; le `tenantId` annoncé
 dans le `hello` est purement informatif et n'est jamais une source de confiance. Token
 invalide/manquant → handshake fermé avec le code `4401`.
+Le serveur termine le handshake avant de fermer : le compagnon ne considère la liaison
+acceptée qu'à la réception de `connected` (c'est là que son backoff repart de zéro). Sur
+`4401` (ou `4403`), il ne réessaie plus que toutes les 5 minutes et signale à l'IHM que
+le token est refusé (nouvel appairage nécessaire).
 
 ## Compagnon → Cloud
 

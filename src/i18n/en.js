@@ -29,7 +29,8 @@ export default {
     connected: 'Companion connected',
     error: 'Error: %message%',
     localPortInUse: 'Active, but local port %port% is already in use: LAN devices unavailable (taken by another program)',
-    localServerError: 'Active, but the local server is unavailable: %message%'
+    localServerError: 'Active, but the local server is unavailable: %message%',
+    tokenRejected: 'Companion token rejected by Klixa (regenerated or space deleted): disconnect and pair again'
   },
   nav: {
     connexion: 'Connection',
@@ -161,6 +162,10 @@ export default {
     quit: 'Quit'
   },
   dialogs: {
+    configUnreadableMessage: "The companion's local configuration cannot be read.",
+    configUnreadableDetail: '%message%\n\nReset keeps what it can: only unreadable secrets (token, passwords) are cleared, or the damaged file is set aside. You may need to pair again.',
+    configReset: 'Reset',
+    quit: 'Quit',
     updateReadyTitle: 'Update ready',
     updateReadyMessage: 'Klixa Companion %version% is ready to install.',
     updateReadyDetail: 'Restart now to apply the update, or later from the tray menu.',

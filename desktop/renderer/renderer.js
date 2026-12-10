@@ -158,7 +158,9 @@ const pendingConnections = new Set();
 function renderHeaderStatus() {
   const connected = Boolean(lastCloudStatus.connected);
   const ok = connected && lastStatus.running;
-  statusMessage.textContent = connected ? t('status.connected') : lastStatus.message;
+  statusMessage.textContent = connected
+    ? t('status.connected')
+    : lastCloudStatus.authError ? t('status.tokenRejected') : lastStatus.message;
   statusLine.className = `status-line ${ok ? 'ok' : 'error'}`;
   statusIcon.querySelector('path').setAttribute('d', ok ? ICON_CHECK : ICON_WARNING);
 }

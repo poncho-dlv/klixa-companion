@@ -735,14 +735,18 @@ app.whenReady().then(async () => {
   // Langue résolue une fois au démarrage (réglage explicite en config, sinon locale
   // système via Intl, cf. src/i18n/core.js) — reappliquée par le handler IPC
   // `language:set` des qu'elle change depuis les Paramètres, sans redémarrer le runtime.
-  setLanguage(resolveLanguage(store.load().LANGUAGE));
+  const initialConfig = loadConfigAtStartup();
+  if (!initialConfig) return;
+  setLanguage(resolveLanguage(initialConfig.LANGUAGE));
   createWindow();
   tray = new Tray(trayImage());
   applyTrayLanguage();
   tray.on('double-click', showWindow);
   registerIpc();
-  await restartRuntime(store.load());
+  // Mises à jour branchées AVANT le runtime : si son démarrage échoue, une version
+  // corrigée doit encore pouvoir arriver.
   configureUpdates();
+  await restartRuntime(store.load());
   if (!process.argv.includes('--hidden')) showWindow();
 }).catch((error) => {
   log.error('Echec du demarrage de l\'application', error.stack || error.message);
@@ -751,8 +755,42 @@ app.whenReady().then(async () => {
     t('dialogs.startupErrorTitle'),
     t('dialogs.startupErrorDetail', { message: error.message })
   );
+  // Sans fenêtre (échec avant sa création), le process resterait vivant, invisible, et
+  // garderait le verrou d'instance unique : une relance ne ferait que le réveiller.
+  if (!window) {
+    app.exit(1);
+    return;
+  }
   showWindow();
 });
+
+// Config refusée par `store.load()` (fichier tronqué, secrets chiffrés sur un autre
+// PC) : sans elle rien ne démarre. L'utilisateur choisit entre réinitialiser (cf.
+// ConfigStore.recover, le fichier n'est jamais supprimé) et quitter. Renvoie null s'il quitte.
+function loadConfigAtStartup() {
+  try {
+    return store.load();
+  } catch (error) {
+    log.error('Configuration illisible au demarrage', error.stack || error.message);
+    const choice = dialog.showMessageBoxSync({
+      type: 'error',
+      title: t('dialogs.startupErrorTitle'),
+      message: t('dialogs.configUnreadableMessage'),
+      detail: t('dialogs.configUnreadableDetail', { message: error.message }),
+      buttons: [t('dialogs.configReset'), t('dialogs.quit')],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    });
+    if (choice !== 0) {
+      app.exit(1);
+      return null;
+    }
+    const { value, lostSecrets, backupFile } = store.recover();
+    log.warn('Configuration reinitialisee', JSON.stringify({ lostSecrets, backupFile }));
+    return value;
+  }
+}
 
 app.on('second-instance', showWindow);
 app.on('window-all-closed', () => {});

@@ -4,6 +4,11 @@ import { createLogger } from './logger.js';
 const log = createLogger('cloud-link');
 const COMMAND_CACHE_TTL_MS = 5 * 60 * 1000;
 const COMMAND_CACHE_MAX_ENTRIES = 1000;
+// Fermetures par lesquelles le cloud refuse le token compagnon (régénéré, espace
+// supprimé, token faux) : réessayer chaque seconde ne changera rien, seul un nouvel
+// appairage règle le problème.
+const AUTH_REJECTED_CLOSE_CODES = new Set([4401, 4403]);
+const AUTH_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 export function createWebSocketHeartbeat(socket, {
   intervalMs = 30000,
@@ -95,11 +100,15 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
     disconnectTimer.unref?.();
   }
 
-  function scheduleReconnect() {
+  function scheduleReconnect({ authRejected = false } = {}) {
     if (stopped) return;
     attempt += 1;
-    const { minDelayMs, maxDelayMs } = config.reconnect;
-    const delay = Math.min(maxDelayMs, minDelayMs * 2 ** (attempt - 1));
+    const { minDelayMs, maxDelayMs, authRetryMs = AUTH_RETRY_DELAY_MS } = config.reconnect;
+    // Token refusé : on réessaie quand même, mais rarement (le cloud a pu être
+    // restauré), plutôt que d'ouvrir une connexion TLS par seconde indéfiniment.
+    const delay = authRejected
+      ? Math.max(authRetryMs, maxDelayMs)
+      : Math.min(maxDelayMs, minDelayMs * 2 ** (attempt - 1));
     log.warn(`Reconnexion dans ${delay} ms (tentative ${attempt})`);
     reconnectTimer = setTimeout(connect, delay);
   }
@@ -132,6 +141,9 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
     // porte les features tenant — ex. machine à fumée — pour que l'app desktop n'affiche
     // que les intégrations effectivement autorisées).
     if (msg.type === 'connected') {
+      // Le backoff ne repart de zéro qu'une fois le cloud ayant ACCEPTÉ la liaison :
+      // le serveur termine le handshake avant de fermer en 4401, `open` ne prouve rien.
+      attempt = 0;
       notifyConnected({ connected: true, features: msg.features && typeof msg.features === 'object' ? msg.features : {} });
       return;
     }
@@ -174,7 +186,6 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
     });
 
     ws.on('open', () => {
-      attempt = 0;
       log.info('Liaison cloud établie');
       stopHeartbeat?.();
       stopHeartbeat = createWebSocketHeartbeat(ws, {
@@ -197,6 +208,15 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
       stopHeartbeat = null;
       const detail = reason?.toString() || '';
       log.warn(`Liaison cloud fermée${code ? ` (code ${code}${detail ? ` : ${detail}` : ''})` : ''}`);
+      if (AUTH_REJECTED_CLOSE_CODES.has(code)) {
+        // Signalé tout de suite (pas de délai anti-clignotement) : l'IHM doit dire que
+        // le token est refusé et qu'il faut refaire l'appairage.
+        if (disconnectTimer) clearTimeout(disconnectTimer);
+        disconnectTimer = null;
+        onCloudStatus({ connected: false, features: {}, authError: true });
+        scheduleReconnect({ authRejected: true });
+        return;
+      }
       notifyDisconnectedSoon();
       scheduleReconnect();
     });

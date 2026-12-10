@@ -29,7 +29,8 @@ export default {
     connected: 'Compagnon connecté',
     error: 'Erreur : %message%',
     localPortInUse: 'Actif, mais le port local %port% est déjà utilisé : appareils LAN indisponibles (pris par un autre logiciel)',
-    localServerError: 'Actif, mais serveur local indisponible : %message%'
+    localServerError: 'Actif, mais serveur local indisponible : %message%',
+    tokenRejected: "Token compagnon refusé par Klixa (régénéré ou espace supprimé) : déconnectez puis refaites l'appairage"
   },
   nav: {
     connexion: 'Connexion',
@@ -161,6 +162,10 @@ export default {
     quit: 'Quitter'
   },
   dialogs: {
+    configUnreadableMessage: 'La configuration locale du compagnon est illisible.',
+    configUnreadableDetail: "%message%\n\nRéinitialiser garde ce qui peut l'être : seuls les secrets illisibles (token, mots de passe) sont effacés, ou le fichier abîmé est mis de côté. Il faudra peut-être refaire l'appairage.",
+    configReset: 'Réinitialiser',
+    quit: 'Quitter',
     updateReadyTitle: 'Mise à jour prête',
     updateReadyMessage: 'Klixa Companion %version% est prêt à être installé.',
     updateReadyDetail: 'Redémarrer maintenant pour appliquer la mise à jour, ou plus tard depuis le menu de la zone de notification.',
