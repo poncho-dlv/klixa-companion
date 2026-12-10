@@ -2,7 +2,8 @@ import https from 'node:https';
 import net from 'node:net';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
-import { clamp, createHoldRegistry, isHexColor, mapWithConcurrency, MAX_HOLD_MS, normalizeLightIds } from './light-utils.js';
+import { clamp, forEachLightTolerant, isHexColor, mapWithConcurrency, MAX_HOLD_MS, normalizeLightIds } from './light-utils.js';
+import { createLightEffectCoordinator } from './light-effects.js';
 
 const log = createLogger('hue');
 
@@ -202,16 +203,37 @@ export async function registerHueBridge(bridgeIp, bridgePort = 443, devicetype =
  * (retiré avec `allowPayloadCredentials` : le cloud ne doit structurellement plus
  * jamais pouvoir fournir une IP/clé de bridge).
  */
-export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
+export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueRequest, sleepFn = sleep } = {}) {
   const maxLights = Math.max(1, Math.min(200, Math.trunc(hueConfig.maxLights) || 50));
   const requestConcurrency = Math.max(1, Math.min(20, Math.trunc(hueConfig.concurrency) || 5));
 
-  function forEachLight(lightIds, operation) {
-    return mapWithConcurrency(lightIds, requestConcurrency, operation);
+  // Opération sur chaque lampe ; l'échec de l'une n'interrompt pas les autres.
+  function eachLight(lightIds, operation) {
+    return forEachLightTolerant(lightIds, requestConcurrency, operation);
   }
 
-  // États maintenus pour une durée (`holdMs`) puis restaurés à l'état d'avant.
-  const holds = createHoldRegistry();
+  // Écriture d'un état : échoue seulement si AUCUNE lampe n'a pu être écrite.
+  async function writeLights(lightIds, operation) {
+    const outcome = await eachLight(lightIds, operation);
+    for (const { id, error } of outcome.failed) log.warn(`Commande impossible pour ${id}`, error.message);
+    if (outcome.ok.length === 0 && outcome.failed.length > 0) throw outcome.failed[0].error;
+    return outcome;
+  }
+
+  // Dernière durée de transition demandée par lampe : reprise par la restauration (0 pour une
+  // prise on/off, qui refuserait un `dynamics`).
+  const lightTransitions = new Map();
+  function rememberTransition(lightIds, transitionMs) {
+    for (const id of lightIds) lightTransitions.set(id, transitionMs);
+  }
+
+  // Clignotements et maintiens qui se chevauchent sur une même lampe : origine partagée,
+  // restauration par le dernier effet (cf. light-effects.js).
+  const effects = createLightEffectCoordinator({
+    readState: (id) => readLightStateWithRetry(resolveCredentials(), id),
+    restore: (id, state) => restoreLightState(resolveCredentials(), id, state, lightTransitions.get(id) ?? DEFAULTS.transitionMs),
+    warn: (message, detail) => log.warn(message, detail)
+  });
 
   function resolveCredentials() {
     const bridgeIp = String(hueConfig.bridgeIp || '').trim();
@@ -225,7 +247,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
   }
 
   async function setLightColor(creds, lightId, xy, brightness, transitionMs) {
-    return hueRequest(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, {
+    return request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, {
       on: { on: true },
       dimming: { brightness },
       color: { xy },
@@ -239,18 +261,18 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
     const body = { on: { on: true }, ...dynamicsFor(transitionMs) };
     if (Number.isFinite(brightness)) body.dimming = { brightness };
     if (Number.isFinite(mirek)) body.color_temperature = { mirek };
-    return hueRequest(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, body);
+    return request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, body);
   }
 
   async function setLightOn(creds, lightId, on, transitionMs) {
-    return hueRequest(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, {
+    return request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, {
       on: { on },
       ...dynamicsFor(transitionMs)
     });
   }
 
   async function readLightState(creds, lightId) {
-    const res = await hueRequest(creds.bridgeIp, creds.bridgePort, creds.appKey, 'GET', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, null);
+    const res = await request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'GET', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, null);
     const d = res?.data?.[0];
     if (!d) return null;
     return {
@@ -262,6 +284,18 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
     };
   }
 
+  // Lecture de l'état d'origine avant un effet : retentée une fois (bridge chargé, 429/503
+  // passager). Sans origine, la lampe est exclue du clignotement plutôt que de finir éteinte.
+  async function readLightStateWithRetry(creds, lightId) {
+    try {
+      return await readLightState(creds, lightId);
+    } catch (err) {
+      log.warn(`Snapshot impossible pour ${lightId}, nouvel essai`, err.message);
+      await sleepFn(250);
+      return readLightState(creds, lightId);
+    }
+  }
+
   async function restoreLightState(creds, lightId, state, transitionMs) {
     if (!state) return;
     const body = { ...dynamicsFor(transitionMs) };
@@ -270,75 +304,70 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
     if (state.xy) body.color = { xy: state.xy };
     if (Number.isFinite(state.mirek)) body.color_temperature = { mirek: state.mirek };
     if (state.effect && state.effect !== 'no_effect') body.effects = { effect: state.effect };
-    await hueRequest(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, body);
+    await request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'PUT', `/clip/v2/resource/light/${encodeURIComponent(lightId)}`, body);
   }
 
-  // Clignotement coloré puis restauration de l'état initial (mode alerte « simple »).
-  // `xy` null = lampe sans couleur : la phase « allumée » applique intensité/blanc.
+  // Clignotement coloré puis restauration (mode alerte « simple »). `xy` null = lampe sans
+  // couleur : la phase « allumée » applique intensité/blanc. L'origine et la restauration
+  // passent par le coordinateur d'effets (clignotements/maintiens qui se chevauchent). La
+  // durée court depuis la réception de la commande, et la dernière phase est coupée à
+  // l'échéance : la file d'alertes du serveur réserve exactement cette durée (+ marge).
   async function blinkLights(creds, lightIds, xy, brightness, transitionMs, durationMs, mirek) {
-    const previous = {};
-    await forEachLight(lightIds, async (id) => {
-      try { previous[id] = await readLightState(creds, id); }
-      catch (err) { log.warn(`Snapshot impossible pour ${id}`, err.message); }
-    });
-
     const endAt = Date.now() + durationMs;
     const pulseMs = Math.max(180, Math.min(450, Math.floor(durationMs / 4)));
-
+    rememberTransition(lightIds, transitionMs);
+    const blink = await effects.beginBlink(lightIds);
+    const failed = new Set();
     try {
+      const targets = lightIds.filter((id) => blink.origins.get(id));
+      const skipped = lightIds.filter((id) => !blink.origins.get(id));
+      for (const id of skipped) log.warn(`Clignotement ignoré pour ${id} : état d'origine illisible`);
+      if (targets.length === 0) throw new Error(t('errors.hueNoReachableLight'));
+
+      const phase = async (operation) => {
+        const outcome = await eachLight(targets, operation);
+        for (const { id, error } of outcome.failed) {
+          if (!failed.has(id)) log.warn(`Clignotement en échec pour ${id}`, error.message);
+          failed.add(id);
+        }
+      };
       while (Date.now() < endAt) {
-        await forEachLight(lightIds, (id) => (xy
+        await phase((id) => (xy
           ? setLightColor(creds, id, xy, brightness, transitionMs)
           : setLightState(creds, id, { brightness, mirek }, transitionMs)));
-        await sleep(Math.min(pulseMs, Math.max(0, endAt - Date.now())));
-        await forEachLight(lightIds, (id) => setLightOn(creds, id, false, transitionMs));
-        await sleep(Math.min(pulseMs, Math.max(0, endAt - Date.now())));
+        await sleepFn(Math.min(pulseMs, Math.max(0, endAt - Date.now())));
+        if (Date.now() >= endAt) break;
+        await phase((id) => setLightOn(creds, id, false, transitionMs));
+        await sleepFn(Math.min(pulseMs, Math.max(0, endAt - Date.now())));
       }
+      return { failed: [...failed, ...skipped] };
     } finally {
-      await forEachLight(lightIds, async (id) => {
-        try { await restoreLightState(creds, id, previous[id], transitionMs); }
-        catch (err) { log.warn(`Restauration impossible pour ${id}`, err.message); }
-      });
+      await blink.end();
     }
   }
 
-  // Applique un état STEADY. `holdMs` > 0 : l'état est maintenu ce temps puis la lampe
-  // retrouve son état d'avant (snapshot pris ici, ou celui du maintien déjà en cours sur
-  // la lampe — cf. createHoldRegistry). `holdMs` = 0 : état permanent, il annule tout
-  // maintien en cours pour que la restauration tardive ne l'écrase pas. La commande rend la
+  // Applique un état STEADY sur `lightIds` (`write(id)` par lampe ; `state` = ce même état au
+  // format de restauration). `holdMs` > 0 : maintenu ce temps puis la lampe retrouve son état
+  // d'avant (origine partagée avec les autres effets en cours, cf. light-effects.js). `holdMs`
+  // = 0 : état permanent, qui devient l'état à retrouver à la fin des effets en cours. Rend la
   // main dès l'état appliqué : la restauration part en arrière-plan.
-  async function applyWithHold(creds, lightIds, holdMs, transitionMs, apply) {
+  async function applyState(lightIds, holdMs, transitionMs, state, write) {
+    rememberTransition(lightIds, transitionMs);
     if (!(holdMs > 0)) {
-      holds.cancel(lightIds);
-      await apply();
-      return;
+      for (const id of lightIds) effects.setPermanent(id, state);
+      return writeLights(lightIds, write);
     }
-
-    const snapshots = {};
-    await forEachLight(lightIds, async (id) => {
-      if (holds.has(id)) {
-        snapshots[id] = holds.snapshotOf(id);
-        return;
-      }
-      try { snapshots[id] = await readLightState(creds, id); }
-      catch (err) { log.warn(`Snapshot impossible pour ${id}`, err.message); }
+    let outcome = { ok: [], failed: [] };
+    await effects.hold(lightIds, holdMs, state, async () => {
+      outcome = await writeLights(lightIds, write);
+      return outcome.ok;
     });
-
-    try {
-      await apply();
-    } finally {
-      for (const id of lightIds) {
-        if (!snapshots[id]) {
-          log.warn(`Maintien sans restauration pour ${id} : état d'origine inconnu`);
-          continue;
-        }
-        holds.arm(id, snapshots[id], holdMs, async (origin) => {
-          try { await restoreLightState(creds, id, origin, transitionMs); }
-          catch (err) { log.warn(`Restauration impossible pour ${id}`, err.message); }
-        });
-      }
-    }
+    return outcome;
   }
+
+  const failedIds = (outcome) => (outcome?.failed?.length
+    ? { failed: outcome.failed.map((entry) => (typeof entry === 'string' ? entry : entry.id)) }
+    : {});
 
   // hue.color — couleur sur les lampes ciblées. Payload : { lightIds, color, brightness,
   // transitionMs, durationMs, mode ('simple' = clignotement + restauration), holdMs (état
@@ -362,9 +391,9 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
     const holdMs = payload.mode || payload.hueMode ? 0 : clamp(payload.holdMs, 0, MAX_HOLD_MS, 0);
 
     if (payload.on === false) {
-      await applyWithHold(creds, lightIds, holdMs, transitionMs, () => forEachLight(lightIds, (id) => setLightOn(creds, id, false, transitionMs)));
+      const outcome = await applyState(lightIds, holdMs, transitionMs, { on: false }, (id) => setLightOn(creds, id, false, transitionMs));
       log.info('Lampes éteintes', { lights: lightIds.length, holdMs });
-      return { lights: lightIds.length, on: false };
+      return { lights: lightIds.length, on: false, ...failedIds(outcome) };
     }
 
     const hex = String(payload.color || payload.hueColor || '').trim().toUpperCase();
@@ -383,14 +412,13 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
         ? kelvinToMirek(payload.kelvin)
         : undefined;
 
-      if (mode === 'simple') {
-        await blinkLights(creds, lightIds, null, stateBrightness, transitionMs, durationMs, mirek);
-      } else {
-        await applyWithHold(creds, lightIds, holdMs, transitionMs, () => forEachLight(lightIds, (id) => setLightState(creds, id, { brightness: stateBrightness, mirek }, transitionMs)));
-      }
+      const steadyState = { on: true, ...(Number.isFinite(stateBrightness) ? { brightness: stateBrightness } : {}), ...(Number.isFinite(mirek) ? { mirek } : {}) };
+      const outcome = mode === 'simple'
+        ? await blinkLights(creds, lightIds, null, stateBrightness, transitionMs, durationMs, mirek)
+        : await applyState(lightIds, holdMs, transitionMs, steadyState, (id) => setLightState(creds, id, { brightness: stateBrightness, mirek }, transitionMs));
 
       log.info('Commande état envoyée', { lights: lightIds.length, mode: mode || 'steady' });
-      return { lights: lightIds.length, on: true };
+      return { lights: lightIds.length, on: true, ...failedIds(outcome) };
     }
 
     if (!isHexColor(hex)) throw new Error(t('errors.hueInvalidColor', { color: hex }));
@@ -398,19 +426,17 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
     const xy = hexToXy(hex);
     const brightness = clamp(payload.brightness ?? payload.hueBrightness, 1, 100, DEFAULTS.brightness);
 
-    if (mode === 'simple') {
-      await blinkLights(creds, lightIds, xy, brightness, transitionMs, durationMs);
-    } else {
-      await applyWithHold(creds, lightIds, holdMs, transitionMs, () => forEachLight(lightIds, (id) => setLightColor(creds, id, xy, brightness, transitionMs)));
-    }
+    const outcome = mode === 'simple'
+      ? await blinkLights(creds, lightIds, xy, brightness, transitionMs, durationMs)
+      : await applyState(lightIds, holdMs, transitionMs, { on: true, brightness, xy }, (id) => setLightColor(creds, id, xy, brightness, transitionMs));
 
     log.info('Commande couleur envoyée', { lights: lightIds.length, color: hex, mode: mode || 'steady', holdMs });
-    return { lights: lightIds.length, color: hex };
+    return { lights: lightIds.length, color: hex, ...failedIds(outcome) };
   }
 
   async function fetchBridgeLights() {
     const creds = resolveCredentials();
-    const lightsRes = await hueRequest(creds.bridgeIp, creds.bridgePort, creds.appKey, 'GET', '/clip/v2/resource/light', null);
+    const lightsRes = await request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'GET', '/clip/v2/resource/light', null);
 
     return (lightsRes?.data || [])
       .filter((l) => l?.id)
@@ -470,7 +496,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
 
   async function healthcheck() {
     const creds = resolveCredentials();
-    await hueRequest(creds.bridgeIp, creds.bridgePort, creds.appKey, 'GET', '/clip/v2/resource/bridge', null);
+    await request(creds.bridgeIp, creds.bridgePort, creds.appKey, 'GET', '/clip/v2/resource/bridge', null);
     return { bridgeIp: creds.bridgeIp };
   }
 
@@ -486,7 +512,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent } = {}) {
     healthcheck,
     stop() {
       if (notifyTimer) clearTimeout(notifyTimer);
-      holds.clear();
+      effects.clear();
     }
   };
 }

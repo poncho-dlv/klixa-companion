@@ -34,18 +34,49 @@ export function normalizeLightIds(raw) {
     .filter((id) => id && id.length <= 128))];
 }
 
+// À la première erreur, plus aucun élément n'est distribué, et le rejet n'intervient
+// qu'une fois TOUTES les opérations en vol terminées : sinon l'appelant (une restauration
+// dans un `finally`, typiquement) repartait pendant que des requêtes tardives arrivaient
+// encore à l'appareil et défaisaient son travail.
 export async function mapWithConcurrency(items, limit, mapper) {
   const concurrency = Math.max(1, Math.min(items.length || 1, Math.trunc(limit) || 1));
   const results = new Array(items.length);
   let next = 0;
+  let failure = null;
   async function worker() {
-    while (next < items.length) {
+    while (!failure && next < items.length) {
       const index = next++;
-      results[index] = await mapper(items[index], index);
+      try {
+        results[index] = await mapper(items[index], index);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  if (failure) throw failure.error;
   return results;
+}
+
+/**
+ * Exécute `operation` sur chaque lampe, à concurrence bornée, en tolérant l'échec de
+ * certaines : une lampe supprimée du bridge ou un refus ponctuel ne doit pas faire échouer
+ * (ni interrompre à moitié) l'effet sur toutes les autres.
+ * @returns {Promise<{ ok: string[], failed: { id: string, error: Error }[] }>}
+ */
+export async function forEachLightTolerant(ids, limit, operation) {
+  const outcomes = await mapWithConcurrency(ids, limit, async (id) => {
+    try {
+      await operation(id);
+      return { id };
+    } catch (error) {
+      return { id, error };
+    }
+  });
+  return {
+    ok: outcomes.filter((outcome) => !outcome.error).map((outcome) => outcome.id),
+    failed: outcomes.filter((outcome) => outcome.error)
+  };
 }
 
 // Plafond d'un maintien d'état (`holdMs`) : 24 h. Klixa borne déjà à 1 h côté règle, ce

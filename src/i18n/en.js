@@ -230,6 +230,7 @@ export default {
     hueTimeout: 'Hue timeout',
     hueNotConfigured: 'Hue bridge not configured (do this from the Klixa Companion app, Philips Hue section)',
     hueNoTargetLight: 'No target lamp (lightIds empty)',
+    hueNoReachableLight: 'No reachable Hue light: light state could not be read from the bridge',
     hueTooManyLights: 'Too many target lamps (%count%, maximum %max%)',
     hueInvalidColor: 'Invalid color: %color%'
   }
