@@ -42,6 +42,42 @@ export class ConfigStore {
     }
   }
 
+  /**
+   * Remet en état une configuration que `load()` refuse, sur décision explicite de
+   * l'utilisateur au démarrage (sans elle l'app ne peut rien afficher). Fichier JSON
+   * lisible : seuls les secrets indéchiffrables (profil copié sur un autre PC, clé DPAPI
+   * différente) sont vidés, le reste est gardé. Fichier illisible : mis de côté en
+   * `config.json.corrupt-<horodatage>` (jamais supprimé), et l'app repart d'une config vide.
+   * @returns {{ value: object, lostSecrets: string[], backupFile: string | null }}
+   */
+  recover({ now = Date.now } = {}) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    } catch (error) {
+      if (error?.code === 'ENOENT') return { value: {}, lostSecrets: [], backupFile: null };
+      parsed = null;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      const backupFile = `${this.file}.corrupt-${now()}`;
+      fs.renameSync(this.file, backupFile);
+      return { value: {}, lostSecrets: [], backupFile };
+    }
+    const value = { ...parsed };
+    delete value[LEGACY_MESH_STATE_KEY];
+    const lostSecrets = [];
+    for (const key of secretKeys) {
+      try {
+        value[key] = this.#decrypt(key, value[key]);
+      } catch {
+        value[key] = '';
+        lostSecrets.push(key);
+      }
+    }
+    this.save(value);
+    return { value, lostSecrets, backupFile: null };
+  }
+
   save(value) {
     const directory = path.dirname(this.file);
     fs.mkdirSync(directory, { recursive: true });

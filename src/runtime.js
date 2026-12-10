@@ -6,6 +6,7 @@ import { createLocalServer } from './local-server.js';
 import { createDeviceHub } from './device-hub.js';
 import { createDeviceTokenStore } from './device-token-store.js';
 import { createDevicesIntegration } from './integrations/devices.js';
+import { createSerialQueue } from './serial-queue.js';
 
 const log = createLogger('runtime');
 const INTEGRATION_STATUS_POLL_MS = 5000;
@@ -31,7 +32,7 @@ function createDevicesIntegrationIfEnabled(config) {
   return { integration: createDevicesIntegration(deviceHub, tokenStore), deviceHub };
 }
 
-export function startCompanion(config, { onCloudStatus, onIntegrationStatus } = {}) {
+export function startCompanion(config, { onCloudStatus, onIntegrationStatus, onLocalServerError } = {}) {
   const registry = createIntegrationRegistry();
   const cloudLink = createCloudLink(config.cloud, registry, { onCloudStatus });
   registerIntegrations(registry, config, { emitEvent: (event) => cloudLink.sendEvent(event) });
@@ -43,7 +44,7 @@ export function startCompanion(config, { onCloudStatus, onIntegrationStatus } = 
       log.error('Intégration devices non chargée', err.message);
     }
   }
-  const localServer = createLocalServer(config, registry, { deviceHub });
+  const localServer = createLocalServer(config, registry, { deviceHub, onError: onLocalServerError });
   cloudLink.start();
   localServer.start();
   log.info('Compagnon Klixa demarre', { commands: registry.listCommands() });
@@ -67,6 +68,9 @@ export function startCompanion(config, { onCloudStatus, onIntegrationStatus } = 
   }
 
   let stopping;
+  // Deux reconfigurations entrelacées d'une même intégration (désinscription, attente
+  // de l'arrêt, construction) en laisseraient une orpheline : elles passent une à une.
+  const reconfigureQueue = createSerialQueue();
   return {
     commands: registry.listCommands(),
     // Dispatch direct d'une commande enregistrée (ex. `hue.discover`), pour les
@@ -75,10 +79,13 @@ export function startCompanion(config, { onCloudStatus, onIntegrationStatus } = 
     dispatch(name, payload) {
       return registry.dispatch(name, payload);
     },
-    async reconfigureIntegration(id, nextConfig) {
-      await registry.unregister(id);
-      registerIntegration(registry, id, nextConfig, { emitEvent: (event) => cloudLink.sendEvent(event) });
-      if (onIntegrationStatus) onIntegrationStatus(await registry.healthcheck());
+    reconfigureIntegration(id, nextConfig) {
+      return reconfigureQueue.run(async () => {
+        if (stopping) throw new Error('Runtime arrêté : reconfiguration impossible');
+        await registry.unregister(id);
+        registerIntegration(registry, id, nextConfig, { emitEvent: (event) => cloudLink.sendEvent(event) });
+        if (onIntegrationStatus) onIntegrationStatus(await registry.healthcheck());
+      });
     },
     stop() {
       if (healthTimer) clearInterval(healthTimer);

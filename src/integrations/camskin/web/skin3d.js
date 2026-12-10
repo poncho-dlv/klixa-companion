@@ -295,6 +295,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
     } catch (error) {
       console.error('Corps du skin : chargement impossible', error);
       body.status = 'failed';
+      body.failedAt = performance.now();
     }
   }
 
@@ -461,6 +462,9 @@ export function createSkin3DRenderer({ canvas } = {}) {
     const body = entry.body;
     const spec = entry.manifest.body;
     if (!body || body.status !== 'ready') {
+      // Echec ponctuel du modele du corps (fichier verrouille, reexport) : retente apres le
+      // meme delai que la tete, sinon la tete resterait sans corps pour toute la session.
+      if (body?.status === 'failed' && spec && performance.now() - body.failedAt > RETRY_MS) loadBody(entry, entry.manifestUrl);
       hideBody(entry);
       return;
     }
@@ -489,12 +493,14 @@ export function createSkin3DRenderer({ canvas } = {}) {
     if (body.depthPush) body.depthPush.value = spec.torsoRecess * thick;
 
     // Ailes (facultatives) : attachees au dos, dans le repere du torse, battement autour de son axe avant.
-    if (body.parts.Wing?.[0]) {
+    // Une seule aile (modèle tiers ou en cours de création) : l'autre est simplement sautée.
+    if (body.parts.Wing?.some(Boolean)) {
       const { restDeg, flapDeg, periodSec } = spec.wings;
       const wave = Math.sin((2 * Math.PI * performance.now()) / 1000 / periodSec);
       const scale = skeleton.scale;
       [1, -1].forEach((side, i) => {
         const node = body.parts.Wing[i];
+        if (!node) return;
         basis.makeBasis(bx.fromArray(torso.x), by.fromArray(torso.y), bz.fromArray(torso.z));
         node.quaternion.setFromRotationMatrix(basis);
         node.quaternion.multiply(flapQuat.setFromAxisAngle(AXIS_Z, -(restDeg + wave * flapDeg) * DEG * side));

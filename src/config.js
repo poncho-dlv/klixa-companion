@@ -19,7 +19,6 @@ return {
   port: int(env.PORT, 8786),
   host: env.COMPANION_HOST || '127.0.0.1',
   localToken: env.COMPANION_LOCAL_TOKEN || '',
-  production: env.NODE_ENV === 'production',
   cloud: {
     url: env.CLOUD_WS_URL || '',
     token: env.COMPANION_TOKEN || '',
@@ -39,6 +38,8 @@ return {
     appKey: env.HUE_APP_KEY || '',
     maxLights: int(env.HUE_MAX_LIGHTS, 50),
     concurrency: int(env.HUE_CONCURRENCY, 5),
+    // Écritures par seconde vers le bridge (~10 conseillé par Philips), toutes commandes confondues.
+    maxCommandsPerSecond: int(env.HUE_MAX_COMMANDS_PER_SECOND, 10),
     // Lampes utilisées avec Klixa, choisies dans l'assistant du compagnon (JSON ou liste
     // séparée par virgules). `selectionConfigured` distingue « jamais choisi » (chaîne
     // vide : Klixa garde sa sélection d'avant) d'un choix explicite, même vide (`[]`).
@@ -60,6 +61,9 @@ return {
     endpoint: env.SB_ENDPOINT || '/',
     password: env.SB_PASSWORD || '',
     scheme: env.SB_SCHEME || 'ws',
+    // Ids d'actions Streamer.bot que Klixa (cloud ou API locale) peut lancer ; vide = toutes
+    // (comportement historique : les raccourcis de modération existants continuent de marcher).
+    allowedActions: normalizeLightIds(env.SB_ALLOWED_ACTIONS),
   },
   camskin: {
     // Skins camera : page locale (suivi du visage + skins) a charger en Source navigateur OBS.

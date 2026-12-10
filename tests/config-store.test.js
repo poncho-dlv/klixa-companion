@@ -62,3 +62,39 @@ test('ConfigStore resserre les permissions d’un fichier existant', {
   store.load();
   assert.equal(fs.statSync(store.file).mode & 0o777, 0o600);
 });
+
+test('ConfigStore.recover met de côté un fichier corrompu sans le supprimer, puis repart d’une config vide', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'klixa-config-store-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const store = new ConfigStore(directory, { storage: encryptedStorage() });
+  fs.writeFileSync(store.file, '{invalide', 'utf8');
+
+  const { value, lostSecrets, backupFile } = store.recover({ now: () => 1234 });
+  assert.deepEqual(value, {});
+  assert.deepEqual(lostSecrets, []);
+  assert.equal(backupFile, `${store.file}.corrupt-1234`);
+  assert.equal(fs.readFileSync(backupFile, 'utf8'), '{invalide');
+  assert.deepEqual(store.load(), {});
+});
+
+test('ConfigStore.recover ne vide que les secrets indéchiffrables (profil copié sur un autre PC)', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'klixa-config-store-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const origin = new ConfigStore(directory, { storage: encryptedStorage() });
+  origin.save({ CLOUD_WS_URL: 'wss://one', LANGUAGE: 'fr', COMPANION_TOKEN: 'token', HUE_APP_KEY: 'cle' });
+  // Autre machine : la clé de chiffrement n'est plus la même.
+  const storage = {
+    ...encryptedStorage(),
+    decryptString: () => { throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.'); }
+  };
+  const store = new ConfigStore(directory, { storage });
+  assert.throws(() => store.load(), /Impossible de déchiffrer/);
+
+  const { value, lostSecrets, backupFile } = store.recover();
+  assert.equal(backupFile, null);
+  assert.deepEqual(lostSecrets.sort(), ['COMPANION_TOKEN', 'HUE_APP_KEY']);
+  assert.equal(value.CLOUD_WS_URL, 'wss://one');
+  assert.equal(value.LANGUAGE, 'fr');
+  assert.equal(value.COMPANION_TOKEN, '');
+  assert.equal(store.load().CLOUD_WS_URL, 'wss://one');
+});

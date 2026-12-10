@@ -280,6 +280,21 @@ test('onTrackingDemand : demande quand un skin est actif, retire quand il dispar
   }
 });
 
+test('arrêter l’intégration pendant un skin actif retire la demande de suivi (webcam libérée)', async () => {
+  const calls = [];
+  const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
+  await camskin.commands['camskin.set-skin']({ skin: 'cat', durationMs: 60000 });
+  await camskin.stop();
+  assert.deepEqual(calls, [true, false]);
+});
+
+test('arrêter l’intégration sans skin actif ne prévient pas l’hôte', async () => {
+  const calls = [];
+  const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
+  await camskin.stop();
+  assert.deepEqual(calls, []);
+});
+
 test('un port deja pris fait echouer le healthcheck sans lever a la creation', async () => {
   const first = await start();
   try {
@@ -303,5 +318,24 @@ test('les commandes sont accessibles depuis le cloud via le registre', async () 
     assert.equal(skins.skins.length, 4);
   } finally {
     await registry.stop();
+  }
+});
+
+test('une cible `//`, une trame non masquée ou trop grosse ne font pas tomber le compagnon', { timeout: 10000 }, async () => {
+  const { rawGet, rawUpgrade, UNMASKED_TEXT_FRAME, oversizedFrameHeader } = await import('./raw-ws.js');
+  const camskin = await start();
+  try {
+    assert.equal(await rawGet(camskin.port, '//'), 400);
+    const badTarget = await rawUpgrade(camskin.port, '//');
+    assert.equal(badTarget.status, 403);
+    const unmasked = await rawUpgrade(camskin.port, '/ws?role=tracker', { frame: UNMASKED_TEXT_FRAME });
+    assert.equal(unmasked.status, 101);
+    assert.equal(unmasked.closedByServer, true);
+    const oversized = await rawUpgrade(camskin.port, '/ws?role=tracker', { frame: oversizedFrameHeader(64 * 1024) });
+    assert.equal(oversized.status, 101);
+    assert.equal(oversized.closedByServer, true);
+    assert.equal((await get(camskin.port, '/state')).status, 200);
+  } finally {
+    await camskin.stop();
   }
 });

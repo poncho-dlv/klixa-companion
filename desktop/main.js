@@ -10,13 +10,28 @@ import { startCompanion } from '../src/runtime.js';
 import { createHueIntegration, registerHueBridge } from '../src/integrations/hue.js';
 import { normalizeLightIds } from '../src/integrations/light-utils.js';
 import { isLoopbackHost } from '../src/local-server.js';
+import { createSerialQueue } from '../src/serial-queue.js';
 import { ConfigStore } from './config-store.js';
+import {
+  buildElevatedLauncherCommand,
+  buildFirewallRemovalScript,
+  buildFirewallRuleScript,
+  firewallAction,
+  isAllowedCloudWsUrl,
+  isTrustedRendererUrl,
+  parsePort,
+  pickFormConfig,
+  planRuntimeUpdate,
+  resolvePairingBaseUrl
+} from './main-helpers.js';
+import { createPairingPoller, PAIRING_REQUEST_TIMEOUT_MS } from './pairing-poller.js';
 import electronUpdaterPkg from 'electron-updater';
 import { createLogger, setLogFile } from '../src/logger.js';
 import { t, setLanguage, resolveLanguage } from '../src/i18n/core.js';
 
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } = electron;
 const directory = path.dirname(fileURLToPath(import.meta.url));
+const RENDERER_FILE = path.join(directory, 'renderer', 'index.html');
 const logDir = path.join(app.getPath('userData'), 'logs');
 setLogFile(path.join(logDir, 'companion.log'));
 const log = createLogger('desktop');
@@ -72,6 +87,9 @@ function showWindow() {
 // plus (la camera est alors liberee). `backgroundThrottling: false` : sans ca, Chromium
 // ralentit une fenetre cachee a ~1 image/s.
 let trackerWindow = null;
+// Port servi à la fenêtre de suivi à sa création : si le port CamSkin change, la page
+// chargée vise un serveur qui n'existe plus (et une origine qui n'a plus la caméra).
+let trackerWindowPort = null;
 let trackingDemand = false;
 let camskinPort = 4777;
 
@@ -84,9 +102,18 @@ function isCamskinOrigin(value) {
   }
 }
 
+function destroyTrackerWindow() {
+  if (trackerWindow && !trackerWindow.isDestroyed()) trackerWindow.destroy();
+  trackerWindow = null;
+}
+
 function ensureTrackerWindow() {
-  if (trackerWindow && !trackerWindow.isDestroyed()) return trackerWindow;
-  trackerWindow = new BrowserWindow({
+  if (trackerWindow && !trackerWindow.isDestroyed()) {
+    if (trackerWindowPort === camskinPort) return trackerWindow;
+    destroyTrackerWindow();
+  }
+  trackerWindowPort = camskinPort;
+  const created = new BrowserWindow({
     width: 960,
     height: 600,
     title: t('camskin.previewTitle'),
@@ -98,18 +125,21 @@ function ensureTrackerWindow() {
       backgroundThrottling: false
     }
   });
-  trackerWindow.setMenuBarVisibility(false);
-  trackerWindow.loadURL(`http://127.0.0.1:${camskinPort}/tracker.html`);
-  trackerWindow.on('close', (event) => {
+  trackerWindow = created;
+  created.setMenuBarVisibility(false);
+  created.loadURL(`http://127.0.0.1:${camskinPort}/tracker.html`);
+  created.on('close', (event) => {
     // Un skin est actif : on garde le suivi, la fenetre se cache seulement.
     if (!quitting && trackingDemand) {
       event.preventDefault();
-      trackerWindow.hide();
+      created.hide();
     }
   });
-  trackerWindow.on('closed', () => { trackerWindow = null; });
-  trackerWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  trackerWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  // `closed` d'une fenêtre remplacée (port changé) arrive après la création de la
+  // suivante : ne pas oublier celle-ci, qui tiendrait la caméra hors de tout contrôle.
+  created.on('closed', () => { if (trackerWindow === created) trackerWindow = null; });
+  created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  created.webContents.on('will-navigate', (event) => event.preventDefault());
   return trackerWindow;
 }
 
@@ -145,7 +175,12 @@ function createWindow() {
     }
   });
   window.setMenuBarVisibility(false);
-  window.loadFile(path.join(directory, 'renderer', 'index.html'));
+  window.loadFile(RENDERER_FILE);
+  // Un fichier glissé-déposé sur la fenêtre la ferait naviguer vers lui : l'IHM
+  // disparaîtrait (pas de bouton retour) et la page déposée hériterait du pont
+  // `window.klixa` (le preload est réinjecté à chaque navigation).
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.on('will-redirect', (event) => event.preventDefault());
   window.on('close', (event) => {
     if (!quitting) {
       event.preventDefault();
@@ -165,8 +200,12 @@ function updateStatus(next) {
 }
 
 function updateCloudStatus(next) {
+  const wasOutdated = cloudStatus.companionOutdated === true;
   cloudStatus = { connected: false, features: {}, ...next };
   window?.webContents.send('cloud:status', cloudStatus);
+  // Le cloud refuse cette version (fermeture 4426) : on cherche la mise à jour tout de
+  // suite plutôt qu'au prochain check horaire ; le téléchargement et le prompt suivent.
+  if (cloudStatus.companionOutdated === true && !wasOutdated) triggerUpdateCheck?.();
 }
 
 function updateIntegrationStatus(next) {
@@ -179,33 +218,19 @@ function pushUpdateState(next) {
   window?.webContents.send('update:status', updateState);
 }
 
-// Nom fixe de la regle : permet de la retrouver/remplacer (port change) sans jamais en
-// accumuler plusieurs au fil des sauvegardes de la page Reseau local.
-const FIREWALL_RULE_NAME = 'Klixa Companion (Appareils LAN)';
-
-// Ouvre le port du compagnon dans le pare-feu Windows a la place du streamer (sinon un
-// appareil LAN ne peut jamais joindre le compagnon des que son ecoute passe hors
-// loopback - Windows bloque l'entrant par defaut et ne previent meme pas sur un reseau
-// classe "Public"). Ecrit les commandes dans un .ps1 temporaire plutot que de les
-// passer en ligne pour eviter tout probleme d'echappement de guillemets a travers
-// PowerShell -> Start-Process -> PowerShell elance -> netsh. Necessite UNE elevation
-// UAC (le clic natif "Autoriser ?"), jamais une manip du streamer dans les parametres
-// Windows. Best-effort : un refus/echec ne doit jamais empecher la sauvegarde de la
-// config (cf. appelant), juste etre remonte clairement.
-async function ensureFirewallRule(port) {
+// Lance un script PowerShell en administrateur (UAC) pour gérer la règle de pare-feu
+// des appareils LAN (cf. desktop/main-helpers.js : règle limitée aux profils privé et
+// domaine et au sous-réseau local). Le script passe par un .ps1 temporaire plutôt qu'en
+// ligne (échappement à travers PowerShell -> Start-Process -> PowerShell élevé -> netsh).
+// Le code de sortie du processus élevé est propagé : un échec de netsh (service pare-feu
+// arrêté, stratégie de groupe) rejette, au lieu de marquer la règle « configurée ».
+// Best-effort côté appelant : un refus ou un échec n'empêche jamais la sauvegarde.
+async function runElevatedFirewallScript(script) {
   const scriptPath = path.join(os.tmpdir(), `klixa-firewall-${randomUUID()}.ps1`);
-  const script = [
-    `netsh advfirewall firewall delete rule name="${FIREWALL_RULE_NAME}" | Out-Null`,
-    `netsh advfirewall firewall add rule name="${FIREWALL_RULE_NAME}" dir=in action=allow protocol=TCP localport=${port}`
-  ].join('\r\n');
   await writeFile(scriptPath, script, 'utf8');
   try {
     await new Promise((resolve, reject) => {
-      execFile('powershell.exe', [
-        '-NoProfile',
-        '-Command',
-        `Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "${scriptPath}"'`
-      ], (error, stdout, stderr) => {
+      execFile('powershell.exe', ['-NoProfile', '-Command', buildElevatedLauncherCommand(scriptPath)], (error, stdout, stderr) => {
         if (error) reject(new Error(stderr?.trim() || error.message));
         else resolve();
       });
@@ -226,10 +251,20 @@ function buildRuntimeConfig(values) {
     store.save({ ...current, DEVICES_TOKENS_JSON: tokensJson });
   };
   camskinPort = runtimeConfig.camskin.port;
+  // Port changé : l'ancienne fenêtre (même ouverte en aperçu) tourne à vide sur l'ancien
+  // serveur avec la caméra ouverte. Elle sera recréée au prochain besoin.
+  if (trackerWindowPort !== null && trackerWindowPort !== camskinPort) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
   return runtimeConfig;
 }
 
+// Toutes les mutations du runtime (redémarrage, reconfiguration d'une intégration,
+// appairage, déconnexion, Hue) passent une à une : deux mutations entrelacées
+// démarraient deux runtimes, ou enregistraient une intégration dans un runtime déjà
+// arrêté, qui restait alors connectée à OBS / Streamer.bot sans jamais être arrêtée.
+const runtimeQueue = createSerialQueue();
+
+// À n'appeler que depuis une tâche de runtimeQueue.
 async function restartRuntime(values) {
   updateStatus({ running: false, message: t('status.restarting') });
   updateCloudStatus({ connected: false, features: {} });
@@ -238,12 +273,25 @@ async function restartRuntime(values) {
   // valeurs a jour, et remettre a {} entre-temps ferait clignoter chaque section en
   // « Desactive » a chaque sauvegarde de config, ce qu'on veut justement eviter.
   await runtime?.stop();
+  // Runtime arrêté : plus personne ne doit le reconfigurer si le suivant ne démarre pas.
+  runtime = null;
   // Le runtime (et donc le skin actif) repart de zero : plus de demande de suivi.
   setTrackingDemand(false);
   try {
     runtime = startCompanion(
       buildRuntimeConfig(values),
-      { onCloudStatus: updateCloudStatus, onIntegrationStatus: updateIntegrationStatus }
+      {
+        onCloudStatus: updateCloudStatus,
+        onIntegrationStatus: updateIntegrationStatus,
+        // Port local déjà pris : le compagnon reste ouvert (liaison cloud intacte), mais
+        // le streamer doit savoir que les appareils LAN ne peuvent pas se connecter.
+        onLocalServerError: (error, { port }) => {
+          const message = error?.code === 'EADDRINUSE'
+            ? t('status.localPortInUse', { port })
+            : t('status.localServerError', { message: error?.message || String(error) });
+          updateStatus({ running: true, message });
+        }
+      }
     );
     updateStatus({ running: true, message: values.CLOUD_WS_URL ? t('status.activeCloud') : t('status.activeLocal') });
   } catch (error) {
@@ -267,7 +315,7 @@ const DEFAULT_CLOUD_PAIR_URL = 'https://klixa.live';
 let pairingPoll = null;
 
 function stopPairingPoll() {
-  if (pairingPoll?.timer) clearInterval(pairingPoll.timer);
+  pairingPoll?.stop();
   pairingPoll = null;
 }
 
@@ -275,29 +323,8 @@ function sendPairingStatus(payload) {
   window?.webContents.send('pairing:status', payload);
 }
 
-async function pollPairingOnce() {
-  if (!pairingPoll) return;
-  const { deviceCode, baseUrl } = pairingPoll;
-
-  let data;
-  try {
-    const response = await fetch(`${baseUrl}/api/companion-pair/poll`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ deviceCode })
-    });
-    data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.error || `HTTP ${response.status}`);
-  } catch (error) {
-    // Erreur reseau ponctuelle : on ne coupe pas la boucle, le prochain tick reessaiera
-    // jusqu'a expiration cote serveur (le pairing lui-meme a un TTL).
-    log.warn('Echec du poll de pairing', error.message);
-    return;
-  }
-
-  if (data.status === 'pending') return;
-
-  stopPairingPoll();
+async function applyPairingResult(poller, data) {
+  if (pairingPoll === poller) pairingPoll = null;
 
   if (data.status === 'expired') {
     sendPairingStatus({ phase: 'expired' });
@@ -305,11 +332,18 @@ async function pollPairingOnce() {
   }
 
   if (data.status === 'claimed') {
-    const current = store.load();
-    const next = { ...current, CLOUD_WS_URL: data.wsUrl, COMPANION_TOKEN: data.token };
-    store.save(next);
+    if (!isAllowedCloudWsUrl(data.wsUrl)) {
+      log.error('Appairage refuse : URL de liaison cloud invalide', String(data.wsUrl));
+      sendPairingStatus({ phase: 'error', message: t('errors.cloudUrlInvalid') });
+      return;
+    }
     try {
-      await restartRuntime(next);
+      await runtimeQueue.run(async () => {
+        const current = store.load();
+        const next = { ...current, CLOUD_WS_URL: data.wsUrl, COMPANION_TOKEN: data.token };
+        store.save(next);
+        await restartRuntime(next);
+      });
       sendPairingStatus({ phase: 'claimed' });
     } catch (error) {
       sendPairingStatus({ phase: 'error', message: error.message });
@@ -352,18 +386,27 @@ function publicConfig(values) {
 }
 
 function registerIpc() {
-  ipcMain.handle('config:get', () => publicConfig(store.load()));
-  ipcMain.handle('runtime:status', () => status);
-  ipcMain.handle('cloud:status', () => cloudStatus);
-  ipcMain.handle('integration:status', () => integrationStatus);
-  ipcMain.handle('auto-launch:set', (_event, enabled) => {
+  // Seule la page packagée de l'IHM peut appeler le main : une page étrangère chargée
+  // dans la fenêtre (navigation) aurait sinon le pont complet (config, appairage…).
+  const handle = (channel, listener) => ipcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedRendererUrl(event.senderFrame?.url, RENDERER_FILE)) {
+      log.warn('Appel IPC refuse (emetteur inattendu)', channel, String(event.senderFrame?.url));
+      throw new Error('Emetteur IPC non autorise');
+    }
+    return listener(event, ...args);
+  });
+  handle('config:get', () => publicConfig(store.load()));
+  handle('runtime:status', () => status);
+  handle('cloud:status', () => cloudStatus);
+  handle('integration:status', () => integrationStatus);
+  handle('auto-launch:set', (_event, enabled) => {
     app.setLoginItemSettings({ openAtLogin: Boolean(enabled), openAsHidden: true, args: LOGIN_ITEM_ARGS });
     return app.getLoginItemSettings({ args: LOGIN_ITEM_ARGS }).openAtLogin;
   });
   // Reglage de langue independant du gros formulaire de config (comme auto-launch) :
   // ne redemarre PAS le runtime (couperait la liaison cloud pour rien), juste persiste
   // + reapplique immediatement aux surfaces cote main (tray, futurs dialogues natifs).
-  ipcMain.handle('language:set', (_event, language) => {
+  handle('language:set', (_event, language) => {
     const current = store.load();
     const next = { ...current, LANGUAGE: (language === 'fr' || language === 'en') ? language : 'system' };
     store.save(next);
@@ -371,7 +414,10 @@ function registerIpc() {
     applyTrayLanguage();
     return publicConfig(next);
   });
-  ipcMain.handle('config:save', async (_event, submitted, { integrationId } = {}) => {
+  handle('config:save', (_event, rawSubmitted, { integrationId } = {}) => runtimeQueue.run(async () => {
+    // Liste blanche : seules les clés du formulaire sont acceptées (CLOUD_WS_URL, PORT,
+    // FIREWALL_RULE_* et les autres réglages internes ne viennent jamais du renderer).
+    const submitted = pickFormConfig(rawSubmitted);
     const current = store.load();
     const obsHost = String(submitted.OBS_WS_HOST || '').trim();
     const obsPort = Number.parseInt(submitted.OBS_WS_PORT, 10);
@@ -381,6 +427,8 @@ function registerIpc() {
     const normalizedSubmitted = { ...submitted, OBS_WS_URL: obsUrl.href.replace(/\/$/, '') };
     delete normalizedSubmitted.OBS_WS_HOST;
     delete normalizedSubmitted.OBS_WS_PORT;
+    // Dérivé en COMPANION_HOST ci-dessous, jamais stocké tel quel.
+    delete normalizedSubmitted.LAN_DEVICES_ENABLED;
     const huePort = Number.parseInt(submitted.HUE_BRIDGE_PORT || '443', 10);
     if (!Number.isInteger(huePort) || huePort < 1 || huePort > 65535) throw new Error(t('errors.huePortInvalid'));
     normalizedSubmitted.HUE_BRIDGE_PORT = String(huePort);
@@ -419,71 +467,96 @@ function registerIpc() {
       next.COMPANION_LOCAL_TOKEN = randomBytes(32).toString('hex');
     }
 
-    if (next.CLOUD_WS_URL && !/^wss?:\/\//i.test(next.CLOUD_WS_URL)) throw new Error(t('errors.cloudUrlInvalid'));
-
-    // Ouvre le pare-feu Windows automatiquement tant que ce n'est pas confirmé fait
-    // (FIREWALL_RULE_CONFIGURED persisté, PAS une détection de transition loopback->LAN :
-    // un streamer qui avait déjà mis COMPANION_HOST=0.0.0.0 à la main AVANT cette
-    // fonctionnalité — cas réel de Poncho — ne "change" rien en cochant la case sur une
-    // version à jour, donc une détection par transition ne se déclenche jamais pour lui.
-    // Un flag dédié re-tente à chaque sauvegarde tant que la règle n'a jamais été créée
-    // avec succès, quel que soit l'état précédent de COMPANION_HOST). Best-effort : un
-    // échec/refus ne bloque jamais la sauvegarde, juste remonté via firewallWarning.
+    // Pare-feu Windows géré automatiquement, sur un état persisté (FIREWALL_RULE_CONFIGURED
+    // + FIREWALL_RULE_PORT), PAS sur une transition loopback->LAN : un streamer qui avait
+    // mis COMPANION_HOST=0.0.0.0 à la main avant cette fonctionnalité ne « change » rien en
+    // cochant la case. La règle est (re)créée tant qu'elle n'a pas été confirmée pour le
+    // port courant (FIREWALL_RULE_PORT absent = règle d'une version antérieure, ouverte à
+    // tous les profils réseau : elle est refaite), et supprimée quand la case est décochée.
+    // Best-effort : un échec/refus ne bloque jamais la sauvegarde, juste remonté via
+    // firewallWarning.
     let firewallWarning = null;
-    if (lanDevicesEnabled && !next.FIREWALL_RULE_CONFIGURED) {
+    const companionPort = parsePort(next.PORT, 8786);
+    const action = firewallAction({
+      lanDevicesEnabled,
+      configured: next.FIREWALL_RULE_CONFIGURED === true || next.FIREWALL_RULE_CONFIGURED === 'true',
+      rulePort: next.FIREWALL_RULE_PORT,
+      port: companionPort
+    });
+    if (action === 'create') {
       try {
-        await ensureFirewallRule(next.PORT || 8786);
+        await runElevatedFirewallScript(buildFirewallRuleScript(companionPort));
         next.FIREWALL_RULE_CONFIGURED = true;
+        next.FIREWALL_RULE_PORT = String(companionPort);
       } catch (error) {
         log.error('Configuration pare-feu echouee', error.message);
+        next.FIREWALL_RULE_CONFIGURED = false;
+        delete next.FIREWALL_RULE_PORT;
         firewallWarning = t('errors.firewallRuleFailed', { message: error.message });
+      }
+    } else if (action === 'remove') {
+      try {
+        await runElevatedFirewallScript(buildFirewallRemovalScript());
+        next.FIREWALL_RULE_CONFIGURED = false;
+        delete next.FIREWALL_RULE_PORT;
+      } catch (error) {
+        log.error('Suppression de la regle pare-feu echouee', error.message);
+        firewallWarning = t('errors.firewallRuleRemoveFailed', { message: error.message });
       }
     }
 
     store.save(next);
     // Chaque page a son propre bouton "Enregistrer" cible sur SON integration (cf.
-    // data-integration cote renderer) : un redemarrage complet du runtime n'est donc
-    // plus necessaire (il couperait la liaison cloud pour rien) des qu'on sait laquelle
-    // reconfigurer isolement. Reste sur restartRuntime seulement le pairing/disconnect
-    // (qui changent CLOUD_WS_URL/COMPANION_TOKEN eux-memes, hors de ce handler).
-    if (['obs', 'streamerbot', 'hue', 'camskin'].includes(integrationId) && runtime?.reconfigureIntegration) {
-      await runtime.reconfigureIntegration(integrationId, buildRuntimeConfig(next));
-    } else {
+    // data-integration cote renderer), mais le formulaire est unique : les champs
+    // modifiés d'autres pages sont persistés en même temps. On reconfigure donc chaque
+    // intégration dont la config a changé (plus celle du bouton), sans redémarrer tout
+    // le runtime (ce qui couperait la liaison cloud pour rien) ; redémarrage complet
+    // seulement si un réglage hors intégration a changé (réseau local) ou si le bouton
+    // ne vise pas une intégration.
+    const plan = runtime
+      ? planRuntimeUpdate(createConfig({ ...process.env, ...current, NODE_ENV: 'production' }), createConfig({ ...process.env, ...next, NODE_ENV: 'production' }), integrationId)
+      : { restart: true, integrations: [] };
+    if (plan.restart) {
       await restartRuntime(next);
+    } else {
+      const runtimeConfig = buildRuntimeConfig(next);
+      for (const id of plan.integrations) await runtime.reconfigureIntegration(id, runtimeConfig);
     }
     return { ...publicConfig(next), firewallWarning };
-  });
+  }));
   // Appairage Hue déclenché LOCALEMENT (bouton dans l'UI desktop) : appelle le bridge
   // directement (aucun aller-retour cloud), persiste bridgeIp/appKey via le ConfigStore
   // chiffré existant. Klixa ne voit jamais l'IP ni la clé, même transitoirement.
-  ipcMain.handle('hue:register', async (_event, { bridgeIp, bridgePort } = {}) => {
+  handle('hue:register', async (_event, { bridgeIp, bridgePort } = {}) => {
     const trimmedIp = String(bridgeIp || '').trim();
     if (!trimmedIp) throw new Error(t('errors.hueBridgeIpRequired'));
     const port = Number.parseInt(bridgePort || '443', 10);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(t('errors.huePortInvalid'));
     const { appKey } = await registerHueBridge(trimmedIp, port);
-    const current = store.load();
-    const next = { ...current, HUE_BRIDGE_IP: trimmedIp, HUE_BRIDGE_PORT: String(port), HUE_APP_KEY: appKey };
-    store.save(next);
-    await runtime.reconfigureIntegration('hue', createConfig({ ...process.env, ...next, NODE_ENV: 'production' }));
-    return publicConfig(next);
+    return runtimeQueue.run(async () => {
+      const current = store.load();
+      const next = { ...current, HUE_BRIDGE_IP: trimmedIp, HUE_BRIDGE_PORT: String(port), HUE_APP_KEY: appKey };
+      store.save(next);
+      await runtime?.reconfigureIntegration('hue', createConfig({ ...process.env, ...next, NODE_ENV: 'production' }));
+      return publicConfig(next);
+    });
   });
   // Recherche des lampes du bridge pour l'assistant Hue (étape « Lampes ») et son récapitulatif :
   // appel local au bridge (IP/clé jamais transmises), résultat destiné uniquement à l'IHM du
   // compagnon. Volontairement HORS runtime : une intégration Hue désactivée n'est pas
   // enregistrée, or on doit pouvoir relister les lampes pour reconfigurer ou afficher le
   // récapitulatif. Il suffit que le bridge soit appairé.
-  ipcMain.handle('hue:discover', async () => {
+  handle('hue:discover', async () => {
     const { hue } = createConfig({ ...process.env, ...store.load(), NODE_ENV: 'production' });
     return createHueIntegration(hue).commands['hue.discover']({});
   });
-  ipcMain.handle('hue:disconnect', async () => {
+  handle('hue:disconnect', () => runtimeQueue.run(async () => {
     const current = store.load();
     const next = { ...current, HUE_APP_KEY: '' };
     store.save(next);
-    await runtime.reconfigureIntegration('hue', createConfig({ ...process.env, ...next, NODE_ENV: 'production' }));
+    await runtime?.reconfigureIntegration('hue', createConfig({ ...process.env, ...next, NODE_ENV: 'production' }));
     return publicConfig(next);
-  });
+  }));
   // Dispatch direct vers le runtime (commandes du registre) ; le runtime peut ne pas etre
   // encore demarre au tout debut de la vie de l'app.
   function requireRuntime() {
@@ -494,52 +567,59 @@ function registerIpc() {
   // connectés — jamais exposé au cloud (portée 'local' côté registry, cf.
   // integrations/devices.js). requireRuntime() suffit : contrairement à Hue, il n'y a
   // pas de reconfigureIntegration à appeler, le hub vit tant que le runtime tourne.
-  ipcMain.handle('devices:list', async () => {
+  handle('devices:list', async () => {
     if (!runtime) return { devices: [] };
     return runtime.dispatch('devices.list', {});
   });
-  ipcMain.handle('devices:list-tokens', async () => {
+  handle('devices:list-tokens', async () => {
     if (!runtime) return { tokens: [] };
     return runtime.dispatch('devices.listTokens', {});
   });
-  ipcMain.handle('devices:generate-token', async (_event, { deviceId, name } = {}) => {
+  handle('devices:generate-token', async (_event, { deviceId, name } = {}) => {
     return requireRuntime().dispatch('devices.generateToken', { deviceId, name });
   });
-  ipcMain.handle('devices:revoke-token', async (_event, { deviceId } = {}) => {
+  handle('devices:revoke-token', async (_event, { deviceId } = {}) => {
     return requireRuntime().dispatch('devices.revokeToken', { deviceId });
   });
-  ipcMain.handle('pairing:start', async (_event, { baseUrl } = {}) => {
+  // L'instance vient de la config (CLOUD_PAIR_URL, édition manuelle pour le self-host
+  // ou les tests), jamais du renderer : https:// exigé, http:// seulement en local.
+  handle('pairing:start', async () => {
     stopPairingPoll();
-    const resolvedBaseUrl = String(baseUrl || store.load().CLOUD_PAIR_URL || DEFAULT_CLOUD_PAIR_URL)
-      .trim()
-      .replace(/\/+$/, '');
-    if (!/^https?:\/\//i.test(resolvedBaseUrl)) throw new Error(t('errors.pairInstanceUrlInvalid'));
+    const baseUrl = resolvePairingBaseUrl(store.load().CLOUD_PAIR_URL || DEFAULT_CLOUD_PAIR_URL);
+    if (!baseUrl) throw new Error(t('errors.pairInstanceUrlInvalid'));
 
-    const response = await fetch(`${resolvedBaseUrl}/api/companion-pair/start`, { method: 'POST' });
+    const response = await fetch(`${baseUrl}/api/companion-pair/start`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(PAIRING_REQUEST_TIMEOUT_MS)
+    });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || `HTTP ${response.status}`);
 
-    pairingPoll = {
+    stopPairingPoll();
+    const poller = createPairingPoller({
+      baseUrl,
       deviceCode: data.deviceCode,
-      baseUrl: resolvedBaseUrl,
-      timer: setInterval(pollPairingOnce, Math.max(1000, Number(data.intervalMs) || 3000))
-    };
+      intervalMs: Math.max(1000, Number(data.intervalMs) || 3000),
+      onResult: (result) => applyPairingResult(poller, result),
+      onError: (error) => log.warn('Echec du poll de pairing', error.message)
+    });
+    pairingPoll = poller;
 
     return { userCode: data.userCode, expiresInMs: data.expiresInMs };
   });
-  ipcMain.handle('pairing:cancel', () => {
+  handle('pairing:cancel', () => {
     stopPairingPoll();
   });
-  ipcMain.handle('cloud:disconnect', async () => {
+  handle('cloud:disconnect', () => runtimeQueue.run(async () => {
     const current = store.load();
     const next = { ...current, CLOUD_WS_URL: '', COMPANION_TOKEN: '' };
     store.save(next);
     await restartRuntime(next);
     return publicConfig(next);
-  });
-  ipcMain.handle('camskin:preview', () => openCameraPreview());
-  ipcMain.handle('update:status', () => updateState);
-  ipcMain.handle('update:install', () => {
+  }));
+  handle('camskin:preview', () => openCameraPreview());
+  handle('update:status', () => updateState);
+  handle('update:install', () => {
     const { autoUpdater } = electronUpdaterPkg;
     autoUpdater.quitAndInstall();
   });
@@ -559,6 +639,9 @@ const UPDATE_RETRY_DELAYS_MS = [2 * 60 * 1000, 10 * 60 * 1000];
 // (electron-updater re-emet update-downloaded pour un fichier deja en cache) ou de
 // l'empiler si l'utilisateur n'a pas encore repondu. La banniere reste disponible.
 let promptedUpdateVersion = null;
+// Check de mise à jour à la demande (posé par configureUpdates, app packagée seulement) :
+// déclenché quand le cloud ferme la liaison parce que ce compagnon est trop ancien.
+let triggerUpdateCheck = null;
 
 async function promptRestartToInstall(version) {
   if (promptedUpdateVersion === version) return;
@@ -666,7 +749,8 @@ function configureUpdates() {
   autoUpdater.on('update-not-available', () => pushUpdateState({ phase: 'idle' }));
   autoUpdater.on('update-downloaded', (info) => {
     log.info('Mise a jour telechargee', info.version);
-    updateStatus({ running: true, message: `Mise a jour ${info.version} prete pour le prochain demarrage` });
+    // Pas de updateStatus ici : le statut du runtime (erreur, liaison) doit rester
+    // visible ; la bannière `update:status` et le dialogue natif annoncent la mise à jour.
     pushUpdateState({ phase: 'ready', version: info.version });
     // Prompt natif en plus de la banniere de la fenetre (souvent fermee/masquee, l'app
     // vit en tray) : sans ca, l'install attendrait un `quit` reel qui peut se faire
@@ -692,6 +776,7 @@ function configureUpdates() {
   };
   check();
   setInterval(check, UPDATE_CHECK_INTERVAL_MS);
+  triggerUpdateCheck = check;
 }
 
 // Reconstruit le menu tray avec les libellés de la langue courante — appelé au
@@ -724,14 +809,18 @@ app.whenReady().then(async () => {
   // Langue résolue une fois au démarrage (réglage explicite en config, sinon locale
   // système via Intl, cf. src/i18n/core.js) — reappliquée par le handler IPC
   // `language:set` des qu'elle change depuis les Paramètres, sans redémarrer le runtime.
-  setLanguage(resolveLanguage(store.load().LANGUAGE));
+  const initialConfig = loadConfigAtStartup();
+  if (!initialConfig) return;
+  setLanguage(resolveLanguage(initialConfig.LANGUAGE));
   createWindow();
   tray = new Tray(trayImage());
   applyTrayLanguage();
   tray.on('double-click', showWindow);
   registerIpc();
-  await restartRuntime(store.load());
+  // Mises à jour branchées AVANT le runtime : si son démarrage échoue, une version
+  // corrigée doit encore pouvoir arriver.
   configureUpdates();
+  await runtimeQueue.run(() => restartRuntime(store.load()));
   if (!process.argv.includes('--hidden')) showWindow();
 }).catch((error) => {
   log.error('Echec du demarrage de l\'application', error.stack || error.message);
@@ -740,8 +829,42 @@ app.whenReady().then(async () => {
     t('dialogs.startupErrorTitle'),
     t('dialogs.startupErrorDetail', { message: error.message })
   );
+  // Sans fenêtre (échec avant sa création), le process resterait vivant, invisible, et
+  // garderait le verrou d'instance unique : une relance ne ferait que le réveiller.
+  if (!window) {
+    app.exit(1);
+    return;
+  }
   showWindow();
 });
+
+// Config refusée par `store.load()` (fichier tronqué, secrets chiffrés sur un autre
+// PC) : sans elle rien ne démarre. L'utilisateur choisit entre réinitialiser (cf.
+// ConfigStore.recover, le fichier n'est jamais supprimé) et quitter. Renvoie null s'il quitte.
+function loadConfigAtStartup() {
+  try {
+    return store.load();
+  } catch (error) {
+    log.error('Configuration illisible au demarrage', error.stack || error.message);
+    const choice = dialog.showMessageBoxSync({
+      type: 'error',
+      title: t('dialogs.startupErrorTitle'),
+      message: t('dialogs.configUnreadableMessage'),
+      detail: t('dialogs.configUnreadableDetail', { message: error.message }),
+      buttons: [t('dialogs.configReset'), t('dialogs.quit')],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    });
+    if (choice !== 0) {
+      app.exit(1);
+      return null;
+    }
+    const { value, lostSecrets, backupFile } = store.recover();
+    log.warn('Configuration reinitialisee', JSON.stringify({ lostSecrets, backupFile }));
+    return value;
+  }
+}
 
 app.on('second-instance', showWindow);
 app.on('window-all-closed', () => {});

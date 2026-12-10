@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
 import { isAllowedOrigin, isAllowedRequestHost } from '../local-server.js';
+import { ignoreSocketErrors, parseRequestUrl } from '../ws-safety.js';
 import { SKINS } from './camskin/web/skins.js';
 import { sanitizePoseAndBlend } from './camskin/web/skin-manifest.js';
 import { sanitizeBody, sanitizeHands } from './camskin/web/body-rig.js';
@@ -130,6 +131,9 @@ export function sanitizeFace(raw) {
   const { w, h, cx, cy, u, angle, jaw } = raw;
   if (![w, h, cx, cy, u, angle, jaw].every(finite)) return null;
   if (w < 16 || h < 16 || w > 8192 || h > 8192) return null;
+  // Échelle du visage : négative, elle sert de rayon à ctx.arc (IndexSizeError). Une trame
+  // « mains seules » envoie u: 0.
+  if (u < 0) return null;
   const nose = point(raw.nose);
   const mouth = point(raw.mouth);
   const look = point(raw.look);
@@ -168,6 +172,26 @@ export function sanitizeFace(raw) {
  * (fenetre Electron) qu'il faut lancer ou arreter le suivi.
  * Serveur DEDIE, loopback uniquement, separe du serveur de commandes (actions sensibles).
  */
+// Au-delà de ce volume en attente d'envoi (≈ 16 trames maximales), un overlay ne lit
+// plus (source OBS figée, débogueur en pause) : ses trames sont jetées au lieu de
+// s'accumuler dans la mémoire du compagnon (60 trames/s, sans fin).
+export const MAX_OVERLAY_BUFFERED_BYTES = 64 * 1024;
+
+/**
+ * Relaie une trame de visage aux overlays ouverts. Les trames sont jetables (seule la
+ * dernière compte) : un overlay dont la file d'envoi dépasse `maxBuffered` est sauté.
+ * @returns {number} nombre d'overlays servis
+ */
+export function relayFaceFrame(overlays, frame, maxBuffered = MAX_OVERLAY_BUFFERED_BYTES) {
+  let sent = 0;
+  for (const overlay of overlays) {
+    if (overlay.readyState !== 1 || overlay.bufferedAmount > maxBuffered) continue;
+    overlay.send(frame);
+    sent++;
+  }
+  return sent;
+}
+
 export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
   const webDir = path.join(directory, 'camskin', 'web');
   const mounts = [
@@ -249,9 +273,17 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     for (const [prefix, dir] of mounts) {
       if (!clean.startsWith(prefix)) continue;
       const file = path.resolve(dir, clean.slice(prefix.length));
-      if (file.startsWith(dir + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) return file;
+      if (file.startsWith(dir + path.sep) && isRegularFile(file)) return file;
     }
     return null;
+  }
+
+  function isRegularFile(file) {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
   }
 
   const server = http.createServer((req, res) => {
@@ -263,7 +295,11 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       res.writeHead(405).end('method not allowed');
       return;
     }
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const pathname = parseRequestUrl(req)?.pathname;
+    if (!pathname) {
+      res.writeHead(400).end('bad request');
+      return;
+    }
 
     if (pathname === '/state') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -282,28 +318,51 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       'Cache-Control': 'no-cache'
     };
     if (path.extname(file) === '.html') headers['Content-Security-Policy'] = PAGE_CSP;
-    res.writeHead(200, headers);
+    // Le fichier peut disparaître ou être verrouillé entre la résolution et la lecture
+    // (antivirus, réexport Blender, mise à jour) : une erreur de lecture répond 500 au
+    // lieu de lever hors de tout écouteur et de fermer le compagnon.
     if (file.startsWith(threeAddonsDir + path.sep) && path.extname(file) === '.js') {
-      res.end(rewriteThreeImports(fs.readFileSync(file, 'utf8')));
+      let source;
+      try {
+        source = fs.readFileSync(file, 'utf8');
+      } catch (err) {
+        log.warn('Fichier skins camera illisible', err.message);
+        res.writeHead(500).end('read error');
+        return;
+      }
+      res.writeHead(200, headers);
+      res.end(rewriteThreeImports(source));
       return;
     }
-    fs.createReadStream(file).pipe(res);
+    const stream = fs.createReadStream(file);
+    stream.once('open', () => {
+      res.writeHead(200, headers);
+      stream.pipe(res);
+    });
+    stream.once('error', (err) => {
+      log.warn('Fichier skins camera illisible', err.message);
+      if (!res.headersSent) res.writeHead(500).end('read error');
+      else res.destroy();
+    });
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD });
 
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'http://localhost');
+    socket.on('error', () => {});
+    const url = parseRequestUrl(req);
     // Meme garde que les routes HTTP : Origin et Host loopback uniquement (anti-CSRF et
     // anti-DNS-rebinding), puis chemin et role connus.
-    const role = url.searchParams.get('role');
-    if (!isAllowedOrigin(req.headers.origin) || !isAllowedRequestHost(req.headers.host, '127.0.0.1')
+    const role = url?.searchParams.get('role');
+    if (!url || !isAllowedOrigin(req.headers.origin) || !isAllowedRequestHost(req.headers.host, '127.0.0.1')
       || url.pathname !== WS_PATH || !['overlay', 'tracker'].includes(role)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      // Trame > MAX_WS_PAYLOAD ou invalide : sans écouteur, 'error' fermait le compagnon.
+      ignoreSocketErrors(ws);
       const group = role === 'tracker' ? trackers : overlays;
       group.add(ws);
       ws.send(JSON.stringify({ type: 'state', ...statusSnapshot() }));
@@ -320,8 +379,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
         if (message?.type !== 'face') return;
         const face = message.face === null ? null : sanitizeFace(message.face);
         if (message.face !== null && !face) return;
-        const frame = JSON.stringify({ type: 'face', face });
-        for (const overlay of overlays) if (overlay.readyState === 1) overlay.send(frame);
+        relayFaceFrame(overlays, JSON.stringify({ type: 'face', face }));
       });
       ws.on('close', () => {
         group.delete(ws);
@@ -335,6 +393,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => {
       server.removeListener('error', reject);
+      server.on('error', (err) => log.error('Serveur skins camera en erreur', err.message));
       log.info(`Skins camera : overlay OBS sur http://127.0.0.1:${server.address().port}/`);
       resolve();
     });
@@ -374,6 +433,12 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     },
     async stop() {
       clearTimer();
+      // Reconfiguration ou désactivation pendant un skin actif : sans ce retrait, l'hôte
+      // garde la fenêtre de suivi (et la webcam) ouverte, et la nouvelle instance, qui
+      // démarre sans demande, ne le préviendra jamais.
+      state.skin = null;
+      state.expiresAt = null;
+      syncDemand();
       for (const ws of [...overlays, ...trackers]) ws.terminate();
       overlays.clear();
       trackers.clear();

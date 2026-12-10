@@ -27,7 +27,12 @@ export default {
     activeCloud: 'Companion active',
     activeLocal: 'Active in local mode',
     connected: 'Companion connected',
-    error: 'Error: %message%'
+    error: 'Error: %message%',
+    localPortInUse: 'Active, but local port %port% is already in use: LAN devices unavailable (taken by another program)',
+    localServerError: 'Active, but the local server is unavailable: %message%',
+    companionOutdated: 'This companion is too old for Klixa: looking for an update, install it then restart',
+    serverOutdated: 'The Klixa server is not yet compatible with this companion version: it will retry automatically later',
+    tokenRejected: 'Companion token rejected by Klixa (regenerated or space deleted): disconnect and pair again'
   },
   nav: {
     connexion: 'Connection',
@@ -65,7 +70,9 @@ export default {
     enable: 'Enable OBS'
   },
   streamerbot: {
-    enable: 'Enable Streamer.bot'
+    enable: 'Enable Streamer.bot',
+    allowedActions: 'Actions allowed from Klixa',
+    allowedActionsHint: 'One Streamer.bot action id per line (right-click the action → Copy Action Id). Empty = every action: a moderator who can create a shortcut can then run any action on this PC.'
   },
   camskin: {
     enable: 'Enable camera skins',
@@ -145,7 +152,7 @@ export default {
     heading: 'Local network',
     hint: 'Enable this to connect LAN devices (Raspberry Pi, ESP...) to the companion — see the "LAN devices" page. Nothing else to configure: access security and the Windows firewall are handled automatically.',
     enableLabel: 'Allow LAN devices to connect',
-    firewallHint: 'Windows will ask for permission (native dialog) when you save: this opens the port in the firewall automatically.'
+    firewallHint: 'Windows will ask for permission (native dialog) when you save: this opens the port in the firewall automatically, on private networks only (never on public Wi-Fi). If devices can\'t connect, make sure your network is set to "Private" in Windows.'
   },
   update: {
     installButton: 'Restart and install',
@@ -159,6 +166,10 @@ export default {
     quit: 'Quit'
   },
   dialogs: {
+    configUnreadableMessage: "The companion's local configuration cannot be read.",
+    configUnreadableDetail: '%message%\n\nReset keeps what it can: only unreadable secrets (token, passwords) are cleared, or the damaged file is set aside. You may need to pair again.',
+    configReset: 'Reset',
+    quit: 'Quit',
     updateReadyTitle: 'Update ready',
     updateReadyMessage: 'Klixa Companion %version% is ready to install.',
     updateReadyDetail: 'Restart now to apply the update, or later from the tray menu.',
@@ -181,11 +192,12 @@ export default {
     obsHostRequired: 'OBS IP or hostname required',
     obsPortInvalid: 'Invalid OBS port',
     huePortInvalid: 'Invalid Hue port',
-    cloudUrlInvalid: 'Invalid cloud URL (ws:// or wss:// expected)',
+    cloudUrlInvalid: 'Invalid cloud URL (wss:// expected, ws:// only locally)',
     firewallRuleFailed: 'Settings saved, but the firewall could not be configured automatically (%message%). Allow the port manually in Windows Firewall if LAN devices can\'t connect.',
+    firewallRuleRemoveFailed: 'Settings saved, but the LAN devices firewall rule could not be removed (%message%). It will be retried on the next save.',
     hueBridgeIpRequired: 'Bridge IP required',
     companionStarting: 'Companion is starting, try again in a moment',
-    pairInstanceUrlInvalid: 'Invalid instance URL (http:// or https:// expected)',
+    pairInstanceUrlInvalid: 'Invalid instance URL (https:// expected, http:// only locally)',
     unknownCommand: 'Unknown command: %name%',
     camskinPortInvalid: 'Invalid camera skins port',
     camskinUnknownSkin: 'Unknown skin: %skin%',
@@ -194,6 +206,8 @@ export default {
     healthcheckTimeout: 'Healthcheck timed out after %timeoutMs% ms',
     obsConnectTimeout: 'Connection timeout (10s)',
     obsNotConnected: 'OBS not connected',
+    obsRequestTimeout: 'OBS did not answer %request% within %seconds%s',
+    obsConnectionLost: 'OBS connection lost during %request%',
     obsMissingOverlayToken: 'overlayToken missing',
     obsMissingOverlayBase: 'overlayBase missing (provided by the server)',
     obsMissingSceneName: 'sceneName missing',
@@ -201,6 +215,7 @@ export default {
     obsMissingFilterName: 'filterName missing',
     streamerbotMissingActionId: 'actionId missing',
     streamerbotNotConnected: 'Streamer.bot not connected',
+    streamerbotActionNotAllowed: 'Streamer.bot action not allowed in the companion: %id%',
     deviceProtocolVersion: 'Unsupported protocol version',
     deviceInvalidToken: 'Invalid device token',
     deviceLimitReached: 'Maximum number of connected devices reached',
@@ -223,6 +238,8 @@ export default {
     hueTimeout: 'Hue timeout',
     hueNotConfigured: 'Hue bridge not configured (do this from the Klixa Companion app, Philips Hue section)',
     hueNoTargetLight: 'No target lamp (lightIds empty)',
+    hueNoReachableLight: 'No reachable Hue light: light state could not be read from the bridge',
+    hueInvalidLightId: 'Invalid Hue light id: %id%',
     hueTooManyLights: 'Too many target lamps (%count%, maximum %max%)',
     hueInvalidColor: 'Invalid color: %color%'
   }

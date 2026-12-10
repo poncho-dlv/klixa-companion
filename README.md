@@ -88,19 +88,18 @@ Les lampes SmallRig déjà utilisées avec une version ≤ 0.5.x sont à appaire
 | `COMPANION_TOKEN` | Token d'auth dédié, généré côté Klixa (Paramètres → Compagnon). Distinct du token overlay. Le serveur en déduit le tenant. |
 | `PORT` | Port du serveur local (défaut 8786). |
 | `COMPANION_HOST` | Adresse d'écoute (défaut `127.0.0.1`). Utiliser `0.0.0.0` pour un accès LAN. |
-| `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire en production si l'écoute n'est pas limitée à loopback. |
-| `SMOKE_ENABLED` | Active l'intégration fumée (défaut true). |
-| `SMOKE_SERVICE_URL` | URL du service GPIO sur le RPi (ex. `http://192.168.1.50:8787`). |
-| `SMOKE_DEFAULT_MS` / `SMOKE_MIN_MS` / `SMOKE_MAX_MS` | Bornes de durée d'impulsion. |
+| `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire dès que l'écoute n'est pas limitée à loopback : sans lui, le compagnon refuse de démarrer. |
 | `HUE_ENABLED` | Active l'intégration Hue native (défaut true). |
 | `HUE_BRIDGE_IP` | IP du bridge Philips Hue sur le LAN (ex. `192.168.1.40`). En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
 | `HUE_APP_KEY` | Clé d'application Hue (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |
 | `HUE_LIGHT_IDS` | Lampes Hue utilisées avec Klixa (JSON ou liste séparée par virgules), choisies dans l'assistant Hue de l'app desktop (étape « Lampes »). Vide = jamais choisi : Klixa garde alors sa sélection précédente ; `[]` = choix explicite « aucune ». Klixa ne reçoit que ces lampes (commande `hue.lights`). |
 | `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50) et de requêtes Hue simultanées (5). |
+| `HUE_MAX_COMMANDS_PER_SECOND` | Écritures par seconde vers le bridge, toutes commandes confondues (10, conseil Philips). Un clignotement sur beaucoup de lampes ralentit son rythme en conséquence. |
 | `OBS_ENABLED` | Active l'intégration OBS native (défaut true). |
 | `OBS_WS_URL` | URL obs-websocket (défaut `ws://127.0.0.1:4455`). |
 | `OBS_WS_PASSWORD` | Mot de passe obs-websocket (si activé dans OBS). |
 | `SB_ENABLED` | Active le pont Streamer.bot (défaut true). |
+| `SB_ALLOWED_ACTIONS` | Ids d'actions Streamer.bot que Klixa peut lancer (liste, une par ligne ou séparées par des virgules). Vide = toutes (comportement historique) : un modérateur autorisé à créer un raccourci de modération peut alors lancer n'importe quelle action du PC. |
 | `SB_HOST` / `SB_PORT` / `SB_ENDPOINT` / `SB_PASSWORD` / `SB_SCHEME` | Connexion au WebSocket Streamer.bot sur le LAN (`SB_HOST` = IP du PC SB, pas 127.0.0.1 si le compagnon tourne sur une autre machine). |
 
 Le bridge Hue utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.

@@ -233,6 +233,14 @@ test('sanitizeFace : le corps est facultatif mais refuse s il est mal forme', ()
   assert.equal(sanitizeFace({ ...face, body: [[0, 0, 0, 1]] }), null);
 });
 
+test('sanitizeFace : une échelle de visage négative est refusée (rayon de ctx.arc), 0 accepté (mains seules)', () => {
+  const face = {
+    w: 1280, h: 720, cx: 640, cy: 240, u: -50, angle: 0, jaw: 0, nose: { x: 1, y: 1 }, mouth: { x: 1, y: 1 }, look: { x: 0, y: 0 }, oval: []
+  };
+  assert.equal(sanitizeFace(face), null);
+  assert.ok(sanitizeFace({ ...face, u: 0 }));
+});
+
 test('la grenouille declare aussi un corps (sans ailes)', () => {
   const dir = path.join(root, 'assets', 'camskin', 'skins', 'frog');
   const manifest = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')));

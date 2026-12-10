@@ -3,6 +3,7 @@ import { WebSocketServer } from 'ws';
 import { createLogger } from './logger.js';
 import { t } from './i18n/core.js';
 import { sanitizeLightFields } from './device-light.js';
+import { acceptThenClose, ignoreSocketErrors } from './ws-safety.js';
 
 const log = createLogger('device-hub');
 
@@ -57,6 +58,8 @@ function sanitizeElements(elements) {
  * que pour CE device précis, jamais de déclencher une autre commande du compagnon.
  * Voir docs/local-device-agent-plan.md (repo Klixa) pour le protocole complet.
  */
+const MAX_DEVICE_FRAME_BYTES = 256 * 1024;
+
 export function createDeviceHub({
   tokenStore,
   maxDevices = 20,
@@ -68,7 +71,10 @@ export function createDeviceHub({
 
   const connectionsByDeviceId = new Map(); // deviceId -> ws
   const pending = new Map(); // commandId -> { resolve, reject, timer, ws }
-  const wss = new WebSocketServer({ noServer: true });
+  // Borne de trame : 100 Mio par défaut dans `ws`, même pour une socket sans token. Une
+  // déclaration d'appareil fait quelques Kio ; au-delà de 2 Mio elle couperait en plus la
+  // liaison cloud quand le compagnon la relaie (maxPayload du hub Klixa).
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_DEVICE_FRAME_BYTES });
 
   function send(ws, obj) {
     if (isOpen(ws)) ws.send(JSON.stringify(obj));
@@ -91,6 +97,8 @@ export function createDeviceHub({
     } catch {
       return;
     }
+    // `null`, un nombre ou un tableau sont du JSON valide : `msg.type` levait sur `null`.
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
 
     if (msg.type === 'hello') {
       if (!SUPPORTED_PROTOCOL_VERSIONS.includes(msg.protocolVersion)) {
@@ -179,19 +187,18 @@ export function createDeviceHub({
   function handleUpgrade(req, socket, head) {
     const token = extractBearer(req);
     const deviceId = tokenStore.resolveDeviceId(token);
+    // Socket refusée : écouteur 'error' obligatoire (cf. ws-safety.js), sinon une trame
+    // invalide envoyée par un client sans token fermait tout le compagnon.
     if (!deviceId) {
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        try { ws.close(4401, 'invalid-token'); } catch { /* déjà fermée */ }
-      });
+      acceptThenClose(wss, req, socket, head, 4401, 'invalid-token');
       return;
     }
     if (connectionsByDeviceId.size >= maxDevices && !connectionsByDeviceId.has(deviceId)) {
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        try { ws.close(4409, 'limit-reached'); } catch { /* déjà fermée */ }
-      });
+      acceptThenClose(wss, req, socket, head, 4409, 'limit-reached');
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ignoreSocketErrors(ws);
       ws.deviceId = deviceId;
       wss.emit('connection', ws, req);
     });

@@ -100,6 +100,8 @@
             <label class="toggle switch-row"><input name="SB_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="streamerbot.enable">Activer Streamer.bot</span></label>
             <div class="row"><label><span data-i18n="common.host">Hôte</span><input name="SB_HOST" placeholder="127.0.0.1"></label><label><span data-i18n="common.port">Port</span><input name="SB_PORT" type="number" min="1" max="65535" placeholder="8080"></label></div>
             <label><span data-i18n="common.password">Mot de passe</span><input name="SB_PASSWORD" id="sbPassword" type="password" autocomplete="new-password"></label>
+            <label><span data-i18n="streamerbot.allowedActions">Actions autorisées depuis Klixa</span><textarea name="SB_ALLOWED_ACTIONS" rows="3" spellcheck="false"></textarea></label>
+            <p class="field-hint" data-i18n="streamerbot.allowedActionsHint">Un identifiant d’action Streamer.bot par ligne (clic droit sur l’action → Copy Action Id). Vide = toutes les actions : un modérateur qui peut créer un raccourci peut alors lancer n’importe quelle action de ce PC.</p>
             <button type="button" id="streamerbotConnectionBtn" data-i18n="common.connect">Connecter</button>
             <button type="submit" class="primary page-save-btn" data-integration="streamerbot" data-i18n="common.save">Enregistrer</button>
           </section>
@@ -223,7 +225,7 @@
             <h3 data-i18n="network.heading">Réseau local</h3>
             <p class="field-hint" data-i18n="network.hint">Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d'autre à configurer : la sécurisation de l'accès et le pare-feu Windows sont gérés automatiquement.</p>
             <label class="toggle switch-row"><input name="LAN_DEVICES_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="network.enableLabel">Autoriser les appareils LAN à se connecter</span></label>
-            <p class="field-hint" data-i18n="network.firewallHint">Windows te demandera une autorisation (fenêtre native) à l'enregistrement : c'est pour ouvrir automatiquement le port dans le pare-feu.</p>
+            <p class="field-hint" data-i18n="network.firewallHint">Windows te demandera une autorisation (fenêtre native) à l'enregistrement : c'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.</p>
             <button type="submit" class="primary page-save-btn" data-integration="network" data-i18n="common.save">Enregistrer</button>
           </section>
         </div>

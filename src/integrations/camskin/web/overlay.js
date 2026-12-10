@@ -3,6 +3,7 @@
 // navigateur OBS n'a pas de fenetre pour demander la permission. On la superpose a la
 // source camera d'OBS (dont la qualite native est donc conservee).
 import { SKINS, is3D } from './skins.js';
+import { createLazyLoader } from './lazy-loader.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('stage');
@@ -14,16 +15,11 @@ if (params.get('mirror') === '1') {
 }
 
 // Rendu 3D charge a la demande : three.js n'est telecharge que si un skin 3D est utilise.
-let renderer3d = null;
-let renderer3dLoading = false;
-function ensureRenderer3d() {
-  if (renderer3d || renderer3dLoading) return renderer3d;
-  renderer3dLoading = true;
-  import('./skin3d.js')
-    .then((module) => { renderer3d = module.createSkin3DRenderer({ canvas: canvas3d }); })
-    .catch((error) => { console.error('Rendu 3D indisponible', error); });
-  return null;
-}
+// Un echec (contexte WebGL, import) est retente apres un delai (cf. lazy-loader.js).
+const renderer3d = createLazyLoader(
+  () => import('./skin3d.js').then((module) => module.createSkin3DRenderer({ canvas: canvas3d })),
+  { onError: (error) => console.error('Rendu 3D indisponible', error) }
+);
 
 // Sans nouvelles du suivi depuis ce delai, le skin disparait plutot que de rester fige.
 const STALE_MS = 400;
@@ -47,7 +43,19 @@ function connect() {
 }
 connect();
 
+// L'image suivante est planifiée AVANT de dessiner : une exception de rendu (trame
+// inattendue, modèle tiers incomplet) ne coûte qu'une image au lieu d'arrêter l'overlay
+// jusqu'au rechargement de la source OBS.
 function frame() {
+  requestAnimationFrame(frame);
+  try {
+    drawFrame();
+  } catch (error) {
+    console.warn('Image CamSkin non rendue', error);
+  }
+}
+
+function drawFrame() {
   const face = state.face;
   if (face && (canvas.width !== face.w || canvas.height !== face.h)) {
     canvas.width = face.w;
@@ -58,12 +66,11 @@ function frame() {
   const live = Boolean(skin && face && performance.now() - state.faceAt < STALE_MS);
   let drawn3d = false;
   if (live && is3D(skin)) {
-    const renderer = ensureRenderer3d();
+    const renderer = renderer3d.get();
     drawn3d = Boolean(renderer?.render(face, state.skin, skin.model));
   } else if (live) {
     if (!face.lost) skin.draw(ctx, face);
   }
-  if (!drawn3d) renderer3d?.clear();
-  requestAnimationFrame(frame);
+  if (!drawn3d) renderer3d.current?.clear();
 }
 requestAnimationFrame(frame);

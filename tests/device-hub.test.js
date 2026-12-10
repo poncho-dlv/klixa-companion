@@ -299,3 +299,57 @@ test('protocole v2 : un élément light annonce ses capacités, plage Kelvin et 
     await stopHarness(harness);
   }
 });
+
+test('une trame invalide sur une socket refusée (token invalide, limite) ne fait pas tomber le compagnon', async () => {
+  const { rawUpgrade, UNMASKED_TEXT_FRAME } = await import('./raw-ws.js');
+  const harness = startHarness({ maxDevices: 0 });
+  const { token } = await harness.tokenStore.generate('rpi-1', 'Raspberry');
+  const port = await listen(harness.server);
+  try {
+    const invalid = await rawUpgrade(port, DEVICES_WS_PATH, { frame: UNMASKED_TEXT_FRAME });
+    assert.equal(invalid.status, 101);
+    const limited = await rawUpgrade(port, DEVICES_WS_PATH, {
+      headers: { Authorization: `Bearer ${token}` },
+      frame: UNMASKED_TEXT_FRAME
+    });
+    assert.equal(limited.status, 101);
+    // Le hub répond encore : une socket valide se connecte (code 4401 attendu, token faux).
+    const ws = connectDevice(port, 'kxd_inconnu');
+    const [code] = await once(ws, 'close');
+    assert.equal(code, 4401);
+  } finally {
+    await stopHarness(harness);
+  }
+});
+
+test('un message JSON non objet (null, nombre, tableau) est ignoré sans exception', async () => {
+  const harness = startHarness();
+  const { token } = await harness.tokenStore.generate('rpi-1', 'Raspberry');
+  const port = await listen(harness.server);
+  try {
+    const ws = connectDevice(port, token);
+    await once(ws, 'open');
+    for (const raw of ['null', '42', '"x"', '[]']) ws.send(raw);
+    ws.send(JSON.stringify({ type: 'hello', protocolVersion: 1, elements: [] }));
+    const registered = await nextMessage(ws);
+    assert.equal(registered.ok, true);
+    ws.close();
+  } finally {
+    await stopHarness(harness);
+  }
+});
+
+test('une trame au-delà de la borne de taille ferme la seule socket concernée (1009)', { timeout: 5000 }, async () => {
+  const harness = startHarness();
+  const { token } = await harness.tokenStore.generate('rpi-1', 'Raspberry');
+  const port = await listen(harness.server);
+  try {
+    const ws = connectDevice(port, token);
+    await once(ws, 'open');
+    ws.send('x'.repeat(512 * 1024));
+    const [code] = await once(ws, 'close');
+    assert.equal(code, 1009);
+  } finally {
+    await stopHarness(harness);
+  }
+});

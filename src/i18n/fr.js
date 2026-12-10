@@ -27,7 +27,12 @@ export default {
     activeCloud: 'Compagnon actif',
     activeLocal: 'Actif en mode local',
     connected: 'Compagnon connecté',
-    error: 'Erreur : %message%'
+    error: 'Erreur : %message%',
+    localPortInUse: 'Actif, mais le port local %port% est déjà utilisé : appareils LAN indisponibles (pris par un autre logiciel)',
+    localServerError: 'Actif, mais serveur local indisponible : %message%',
+    companionOutdated: "Ce compagnon est trop ancien pour Klixa : mise à jour en cours de recherche, installez-la puis redémarrez",
+    serverOutdated: "Le serveur Klixa n'est pas encore compatible avec cette version du compagnon : réessai automatique plus tard",
+    tokenRejected: "Token compagnon refusé par Klixa (régénéré ou espace supprimé) : déconnectez puis refaites l'appairage"
   },
   nav: {
     connexion: 'Connexion',
@@ -65,7 +70,9 @@ export default {
     enable: 'Activer OBS'
   },
   streamerbot: {
-    enable: 'Activer Streamer.bot'
+    enable: 'Activer Streamer.bot',
+    allowedActions: 'Actions autorisées depuis Klixa',
+    allowedActionsHint: 'Un identifiant d’action Streamer.bot par ligne (clic droit sur l’action → Copy Action Id). Vide = toutes les actions : un modérateur qui peut créer un raccourci peut alors lancer n’importe quelle action de ce PC.'
   },
   camskin: {
     enable: 'Activer les skins caméra',
@@ -145,7 +152,7 @@ export default {
     heading: 'Réseau local',
     hint: 'Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d\'autre à configurer : la sécurisation de l\'accès et le pare-feu Windows sont gérés automatiquement.',
     enableLabel: 'Autoriser les appareils LAN à se connecter',
-    firewallHint: 'Windows te demandera une autorisation (fenêtre native) à l\'enregistrement : c\'est pour ouvrir automatiquement le port dans le pare-feu.'
+    firewallHint: 'Windows te demandera une autorisation (fenêtre native) à l\'enregistrement : c\'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n\'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.'
   },
   update: {
     installButton: 'Redémarrer et installer',
@@ -159,6 +166,10 @@ export default {
     quit: 'Quitter'
   },
   dialogs: {
+    configUnreadableMessage: 'La configuration locale du compagnon est illisible.',
+    configUnreadableDetail: "%message%\n\nRéinitialiser garde ce qui peut l'être : seuls les secrets illisibles (token, mots de passe) sont effacés, ou le fichier abîmé est mis de côté. Il faudra peut-être refaire l'appairage.",
+    configReset: 'Réinitialiser',
+    quit: 'Quitter',
     updateReadyTitle: 'Mise à jour prête',
     updateReadyMessage: 'Klixa Companion %version% est prêt à être installé.',
     updateReadyDetail: 'Redémarrer maintenant pour appliquer la mise à jour, ou plus tard depuis le menu de la zone de notification.',
@@ -181,11 +192,12 @@ export default {
     obsHostRequired: 'IP ou hôte OBS requis',
     obsPortInvalid: 'Port OBS invalide',
     huePortInvalid: 'Port Hue invalide',
-    cloudUrlInvalid: 'URL cloud invalide (ws:// ou wss:// attendu)',
+    cloudUrlInvalid: 'URL cloud invalide (wss:// attendu, ws:// seulement en local)',
     firewallRuleFailed: 'Config enregistrée, mais le pare-feu n’a pas pu être configuré automatiquement (%message%). Autorise le port manuellement dans le pare-feu Windows si les appareils LAN n’arrivent pas à se connecter.',
+    firewallRuleRemoveFailed: 'Config enregistrée, mais la règle de pare-feu des appareils LAN n’a pas pu être supprimée (%message%). Nouvelle tentative au prochain enregistrement.',
     hueBridgeIpRequired: 'IP du bridge requise',
     companionStarting: 'Compagnon en cours de démarrage, réessaie dans un instant',
-    pairInstanceUrlInvalid: 'URL d’instance invalide (http:// ou https:// attendu)',
+    pairInstanceUrlInvalid: 'URL d’instance invalide (https:// attendu, http:// seulement en local)',
     unknownCommand: 'Commande inconnue : %name%',
     camskinPortInvalid: 'Port des skins caméra invalide',
     camskinUnknownSkin: 'Skin inconnu : %skin%',
@@ -194,6 +206,8 @@ export default {
     healthcheckTimeout: 'Healthcheck expiré après %timeoutMs% ms',
     obsConnectTimeout: 'Timeout de connexion (10 s)',
     obsNotConnected: 'OBS non connecté',
+    obsRequestTimeout: 'OBS n’a pas répondu à %request% en %seconds% s',
+    obsConnectionLost: 'Connexion OBS perdue pendant %request%',
     obsMissingOverlayToken: 'overlayToken manquant',
     obsMissingOverlayBase: 'overlayBase manquant (fourni par le serveur)',
     obsMissingSceneName: 'sceneName manquant',
@@ -201,6 +215,7 @@ export default {
     obsMissingFilterName: 'filterName manquant',
     streamerbotMissingActionId: 'actionId manquant',
     streamerbotNotConnected: 'Streamer.bot non connecté',
+    streamerbotActionNotAllowed: 'Action Streamer.bot non autorisée dans le compagnon : %id%',
     deviceProtocolVersion: 'Version de protocole non supportée',
     deviceInvalidToken: 'Token appareil invalide',
     deviceLimitReached: 'Nombre maximal d’appareils connectés atteint',
@@ -223,6 +238,8 @@ export default {
     hueTimeout: 'Hue timeout',
     hueNotConfigured: 'Bridge Hue non configuré (à faire depuis l’app Klixa Companion, section Philips Hue)',
     hueNoTargetLight: 'Aucune lampe cible (lightIds vide)',
+    hueNoReachableLight: 'Aucune lampe Hue joignable : état des lampes illisible sur le bridge',
+    hueInvalidLightId: 'Identifiant de lampe Hue invalide : %id%',
     hueTooManyLights: 'Trop de lampes ciblées (%count%, maximum %max%)',
     hueInvalidColor: 'Couleur invalide: %color%'
   }

@@ -103,8 +103,17 @@ const dragon = {
 export const SKINS = { frog, cat, flower, dragon };
 
 /** Vrai si le skin a un corps : le suivi doit calculer la pose du corps en plus du visage. */
-export function hasBody(skin) {
+function hasBody(skin) {
   return skin?.body === true;
+}
+
+/**
+ * Vrai si le suivi doit calculer le corps et les mains. Le skin posé par Klixa
+ * (`serverSkin`) décide de ce qui part vers OBS : un autre skin choisi pour l'aperçu
+ * (`override`) ne doit pas priver l'overlay du corps, d'où le « ou ».
+ */
+export function needsBodyTracking({ body, serverSkin, override }) {
+  return Boolean(body) && (hasBody(SKINS[serverSkin]) || hasBody(SKINS[override]));
 }
 
 /** Vrai si le skin est rendu en 3D (manifeste + modele glTF) plutot qu'en dessin 2D. */

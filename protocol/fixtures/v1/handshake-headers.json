@@ -1,0 +1,5 @@
+{
+  "authorization": "Bearer <COMPANION_TOKEN>",
+  "x-klixa-companion-protocol": "1",
+  "x-klixa-companion-version": "0.9.13"
+}
