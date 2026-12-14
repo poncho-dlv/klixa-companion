@@ -73,6 +73,17 @@ export default [
     rules: { ...bugRiskRules, ...noUnsanitizedRules },
   },
   {
+    // theme.js : script classique du <head> (thème posé avant le premier rendu).
+    files: ['desktop/renderer/theme.js'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'script',
+      globals: { ...globals.browser },
+    },
+    plugins: { sonarjs },
+    rules: bugRiskRules,
+  },
+  {
     // Page des skins camera : servie par l'integration camskin et chargee dans une Source
     // navigateur OBS (contexte navigateur, modules ES charges directement, pas de bundler).
     files: ['src/integrations/camskin/web/**/*.js'],

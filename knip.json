@@ -3,6 +3,7 @@
   "entry": [
     "tests/**/*.test.js",
     "desktop/renderer/renderer.js",
+    "desktop/renderer/theme.js",
     "desktop/preload.cjs",
     "src/integrations/camskin/web/overlay.js",
     "src/integrations/camskin/web/tracker.js",

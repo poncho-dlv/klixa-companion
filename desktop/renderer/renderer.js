@@ -3,15 +3,17 @@ import { t, getLanguage, setLanguage, resolveLanguage } from '../../src/i18n/cor
 const form = document.querySelector('#config');
 const message = document.querySelector('#message');
 const statusLine = document.querySelector('#status');
-const statusIcon = document.querySelector('#statusIcon');
 const statusMessage = document.querySelector('#statusMessage');
 const autoLaunch = document.querySelector('#autoLaunch');
 const languageSelect = document.querySelector('#languageSelect');
+const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+const appLayout = document.querySelector('.app-layout');
 const pairBtn = document.querySelector('#pairBtn');
 const pairCode = document.querySelector('#pairCode');
 const pairCodeValue = document.querySelector('#pairCodeValue');
 const pairCodeTimer = document.querySelector('#pairCodeTimer');
 const pairMessage = document.querySelector('#pairMessage');
+const pairSettingsBtn = document.querySelector('#pairSettingsBtn');
 const disconnectBtn = document.querySelector('#disconnectBtn');
 const updateBanner = document.querySelector('#updateBanner');
 const updateBannerMessage = document.querySelector('#updateBannerMessage');
@@ -96,11 +98,6 @@ const secretFields = [
   // par main.js (cf. Réseau local, un seul toggle) — rien à masquer/déverrouiller ici.
 ];
 
-// Chemins FontAwesome (circle-check / triangle-exclamation) inlines en SVG : la CSP
-// interdit de charger une police/feuille de style externe, donc pas de webfont FA.
-const ICON_CHECK = 'M256 512a256 256 0 1 1 0-512 256 256 0 1 1 0 512zM374 145.7c-10.7-7.8-25.7-5.4-33.5 5.3L221.1 315.2 169 263.1c-9.4-9.4-24.6-9.4-33.9 0s-9.4 24.6 0 33.9l72 72c5 5 11.8 7.5 18.8 7s13.4-4.1 17.5-9.8L379.3 179.2c7.8-10.7 5.4-25.7-5.3-33.5z';
-const ICON_WARNING = 'M256 0c14.7 0 28.2 8.1 35.2 21l216 400c6.7 12.4 6.4 27.4-.8 39.5S486.1 480 472 480L40 480c-14.1 0-27.2-7.4-34.4-19.5s-7.5-27.1-.8-39.5l216-400c7-12.9 20.5-21 35.2-21zm0 352a32 32 0 1 0 0 64 32 32 0 1 0 0-64zm0-192c-18.2 0-32.7 15.5-31.4 33.7l7.4 104c.9 12.5 11.4 22.3 23.9 22.3 12.6 0 23-9.7 23.9-22.3l7.4-104c1.3-18.2-13.1-33.7-31.4-33.7z';
-
 // Navigation en pages dediees (une section = une page), a la place de l'ancien
 // empilement vertical unique. Le formulaire #config reste UNIQUE et englobe toutes
 // les pages (un bouton "Enregistrer" par page ne fait que declencher le meme submit
@@ -126,6 +123,8 @@ function setActivePage(id) {
   activePage = id;
   for (const [pid, section] of pageSections) section.hidden = pid !== id;
   for (const [pid, btn] of navButtons) btn.classList.toggle('active', pid === id);
+  // Appairage : écran plein cadre, sans bandeau ni menu.
+  appLayout.classList.toggle('is-pairing', id === 'connexion');
   pageTitle.textContent = t(`pages.${id}.title`);
   pageDescription.textContent = t(`pages.${id}.description`);
 }
@@ -145,6 +144,8 @@ for (const [pid, btn] of navButtons) {
   btn.addEventListener('click', () => { setActivePage(pid); applyPageLocks(); });
 }
 
+pairSettingsBtn.addEventListener('click', () => setActivePage('settings'));
+
 setActivePage('connexion');
 
 let lastStatus = { running: false, message: t('status.starting') };
@@ -163,8 +164,7 @@ function renderHeaderStatus() {
     : lastCloudStatus.companionOutdated ? t('status.companionOutdated')
       : lastCloudStatus.serverOutdated ? t('status.serverOutdated')
         : lastCloudStatus.authError ? t('status.tokenRejected') : lastStatus.message;
-  statusLine.className = `status-line ${ok ? 'ok' : 'error'}`;
-  statusIcon.querySelector('path').setAttribute('d', ok ? ICON_CHECK : ICON_WARNING);
+  statusLine.className = `status-line app-status ${ok ? 'ok' : 'error'}`;
 }
 
 function renderStatus(status) {
@@ -218,6 +218,37 @@ function applyPageLocks() {
   lockBannerMessage.textContent = messageKey ? t(messageKey) : '';
 }
 
+// Ligne de statut d'une carte : pastille (CSS, selon `state` : 'ok', 'error' ou '') + texte.
+function renderStatusLine(element, state, text) {
+  element.className = `integration-status status-line${state ? ` ${state}` : ''}`;
+  element.querySelector('span').textContent = text;
+}
+
+// Pastilles du menu : mêmes états que les cartes, visibles depuis toutes les pages.
+function renderNavStates() {
+  for (const id of ['obs', 'streamerbot', 'hue', 'camskin']) {
+    const entry = lastIntegrationStatus?.[id];
+    const activeState = entry?.ok ? 'ok' : 'error';
+    navButtons.get(id).dataset.state = entry ? activeState : 'off';
+  }
+  navButtons.get('devices').dataset.state = lastConnectedDevices.length > 0 ? 'ok' : 'off';
+}
+
+// Vignette d'une ligne de liste : icône du sprite (index.html) sur un aplat de famille.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function createTile(icon, family) {
+  const tile = document.createElement('span');
+  tile.className = `tile tile--${family}`;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#i-${icon}`);
+  svg.appendChild(use);
+  tile.appendChild(svg);
+  return tile;
+}
+
 function isHueEnabled() {
   return lastConfig.HUE_ENABLED !== false && lastConfig.HUE_ENABLED !== 'false';
 }
@@ -231,17 +262,9 @@ function renderHueUi() {
   hueBridgeIp.readOnly = connected;
   hueBridgePort.readOnly = connected;
 
-  const icon = hueStatus.querySelector('path');
-  const span = hueStatus.querySelector('span');
-  if (!enabled) {
-    hueStatus.className = 'integration-status status-line';
-    icon.setAttribute('d', '');
-    span.textContent = t('common.disabled');
-  } else {
-    hueStatus.className = `integration-status status-line ${connected ? 'ok' : 'error'}`;
-    icon.setAttribute('d', connected ? ICON_CHECK : ICON_WARNING);
-    span.textContent = connected ? t('common.connected') : t('common.notConnected');
-  }
+  if (!enabled) renderStatusLine(hueStatus, '', t('common.disabled'));
+  else if (connected) renderStatusLine(hueStatus, 'ok', t('common.connected'));
+  else renderStatusLine(hueStatus, 'error', t('common.notConnected'));
   renderHueWizard();
 }
 
@@ -335,7 +358,7 @@ function renderHueLampList() {
     const kind = document.createElement('span');
     kind.className = 'lamp-meta';
     kind.textContent = t(`hue.kind.${lamp.kind}`);
-    line.append(checkbox, name, kind);
+    line.append(checkbox, createTile('lamp', 'yellow'), name, kind);
     li.appendChild(line);
     hueLampList.appendChild(li);
   }
@@ -402,7 +425,7 @@ function appendRecapLampRow(text, meta) {
   const name = document.createElement('span');
   name.className = 'lamp-label';
   name.textContent = text;
-  line.appendChild(name);
+  line.append(createTile('lamp', 'yellow'), name);
   if (meta) {
     const kind = document.createElement('span');
     kind.className = 'lamp-meta';
@@ -557,9 +580,8 @@ hueDiscoverBtn.addEventListener('click', discoverHueLamps);
 hueReconfigureBtn.addEventListener('click', startHueWizard);
 hueCancelBtn.addEventListener('click', cancelHueWizard);
 
-// Ligne compacte du pattern « strip list » (miroir de .el-line côté Klixa) :
-// libellé en ellipse + méta discrète + actions à droite, sur UNE seule ligne.
-function lampRow({ title, meta, buttonLabel, onClick, extraNode }) {
+// Ligne de liste avec action : vignette, nom et précision l'un sous l'autre, bouton à droite.
+function lampRow({ title, meta, buttonLabel, onClick }) {
   const li = document.createElement('li');
   li.className = 'lamp-row';
   const line = document.createElement('div');
@@ -567,14 +589,13 @@ function lampRow({ title, meta, buttonLabel, onClick, extraNode }) {
   const titleEl = document.createElement('span');
   titleEl.className = 'lamp-label';
   titleEl.textContent = title;
-  line.appendChild(titleEl);
-  if (extraNode) line.appendChild(extraNode);
-  if (meta) {
-    const metaEl = document.createElement('span');
-    metaEl.className = 'lamp-meta';
-    metaEl.textContent = meta;
-    line.appendChild(metaEl);
-  }
+  const metaEl = document.createElement('span');
+  metaEl.className = 'lamp-meta';
+  metaEl.textContent = meta;
+  const text = document.createElement('div');
+  text.className = 'lamp-text';
+  text.append(titleEl, metaEl);
+  line.append(createTile('plug', 'blue'), text);
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = buttonLabel;
@@ -658,7 +679,7 @@ function renderConnectedDevices() {
     metaEl.className = 'lamp-meta';
     const elementLabels = (device.elements || []).map((el) => el.name || el.id).join(', ');
     metaEl.textContent = elementLabels || t('devices.noElements');
-    line.append(titleEl, metaEl);
+    line.append(createTile('plug', 'blue'), titleEl, metaEl);
     li.appendChild(line);
     devicesConnectedList.appendChild(li);
   }
@@ -684,6 +705,7 @@ async function refreshConnectedDevices() {
     // simple rafraîchissement de la liste des connexions live.
   }
   renderConnectedDevices();
+  renderNavStates();
 }
 
 deviceGenerateBtn.addEventListener('click', async () => {
@@ -735,22 +757,18 @@ refreshConnectedDevices();
 function renderIntegrationStatus() {
   for (const [id, el] of integrationStatusEls) {
     const entry = lastIntegrationStatus?.[id];
-    const span = el.querySelector('span');
-    const icon = el.querySelector('path');
     if (!entry) {
-      el.className = 'integration-status status-line';
-      icon.setAttribute('d', '');
       const enabledKey = INTEGRATION_ENABLED_KEYS[id];
       const explicitlyDisabled = lastConfig[enabledKey] === false || lastConfig[enabledKey] === 'false';
-      span.textContent = lastIntegrationStatus === null
-        ? t('common.checking')
-        : t(explicitlyDisabled ? 'common.disabled' : 'common.notConnected');
+      const inactiveText = t(explicitlyDisabled ? 'common.disabled' : 'common.notConnected');
+      renderStatusLine(el, '', lastIntegrationStatus === null ? t('common.checking') : inactiveText);
+    } else if (entry.ok) {
+      renderStatusLine(el, 'ok', t('common.connected'));
     } else {
-      el.className = `integration-status status-line ${entry.ok ? 'ok' : 'error'}`;
-      icon.setAttribute('d', entry.ok ? ICON_CHECK : ICON_WARNING);
-      span.textContent = entry.ok ? t('common.connected') : (entry.error || t('common.notConnected'));
+      renderStatusLine(el, 'error', entry.error || t('common.notConnected'));
     }
   }
+  renderNavStates();
 
   // Pas de pairing pour OBS/Streamer.bot/la fumee (juste des champs que le streamer
   // tape lui-meme) : tant qu'une integration repond, TOUS ses champs (URL/hote/port +
@@ -780,7 +798,6 @@ function renderConnectionButton(id, button) {
     ? t(connected ? 'common.disconnecting' : 'common.connecting')
     : t(connected ? 'common.disconnect' : 'common.connect');
   button.disabled = pending;
-  button.classList.toggle('disconnect-btn', connected);
 }
 
 function lockSecretField(field) {
@@ -910,6 +927,19 @@ function applyLanguage(lang) {
   if (!pairingActive) pairBtn.textContent = t('connexion.pairButton');
 }
 
+// Thème : appliqué et enregistré tout de suite par theme.js (préférence de ce PC, hors config).
+function renderThemeChoice() {
+  const choice = window.KlixaTheme.getChoice();
+  for (const button of themeButtons) button.setAttribute('aria-pressed', String(button.dataset.themeChoice === choice));
+}
+for (const button of themeButtons) {
+  button.addEventListener('click', () => {
+    window.KlixaTheme.setChoice(button.dataset.themeChoice);
+    renderThemeChoice();
+  });
+}
+renderThemeChoice();
+
 languageSelect.addEventListener('change', async () => {
   const config = await window.klixa.setLanguage(languageSelect.value);
   lastConfig = { ...lastConfig, LANGUAGE: config.LANGUAGE };
@@ -927,6 +957,10 @@ Promise.all([
   renderStatus(status);
   renderCloudStatus(cloudStatus);
   renderIntegrationStatusUpdate(integrationStatus);
+}).finally(() => {
+  // Affichée une fois l'état connu : sinon l'écran d'appairage passerait un instant à chaque
+  // ouverture d'un compagnon déjà lié.
+  appLayout.hidden = false;
 });
 window.klixa.onStatus(renderStatus);
 window.klixa.onCloudStatus(renderCloudStatus);
@@ -978,6 +1012,17 @@ function startPairCountdown(expiresAt) {
   pairCountdownTimer = setInterval(tick, 1000);
 }
 
+// Un chiffre par case ; le code entier reste lisible d'un bloc par un lecteur d'écran.
+function renderPairCode(code) {
+  pairCodeValue.setAttribute('role', 'img');
+  pairCodeValue.setAttribute('aria-label', code);
+  pairCodeValue.replaceChildren(...[...code].map((digit) => {
+    const box = document.createElement('span');
+    box.textContent = digit;
+    return box;
+  }));
+}
+
 function resetPairingUi() {
   pairingActive = false;
   pairCode.hidden = true;
@@ -986,6 +1031,7 @@ function resetPairingUi() {
   stopPairCountdown();
   pairBtn.disabled = false;
   pairBtn.textContent = t('connexion.pairButton');
+  pairBtn.classList.add('primary');
 }
 
 pairBtn.addEventListener('click', async () => {
@@ -1003,11 +1049,12 @@ pairBtn.addEventListener('click', async () => {
   try {
     const { userCode, expiresInMs } = await window.klixa.pairingStart();
     pairingActive = true;
-    pairCodeValue.textContent = userCode;
+    renderPairCode(userCode);
     pairCode.hidden = false;
     pairMessage.textContent = '';
     startPairCountdown(Date.now() + expiresInMs);
     pairBtn.textContent = t('connexion.cancelButton');
+    pairBtn.classList.remove('primary');
   } catch (error) {
     pairMessage.className = 'error';
     pairMessage.textContent = error.message;

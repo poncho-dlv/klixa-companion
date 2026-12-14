@@ -161,12 +161,13 @@ function openCameraPreview() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 720,
-    height: 780,
-    minWidth: 620,
-    minHeight: 650,
+    width: 1040,
+    height: 740,
+    minWidth: 760,
+    minHeight: 600,
     title: 'Klixa Companion',
     show: false,
+    backgroundColor: '#11151F', // --bg-base (styles.css) : pas d'éclair blanc à l'ouverture
     webPreferences: {
       preload: path.join(directory, 'preload.cjs'),
       contextIsolation: true,
