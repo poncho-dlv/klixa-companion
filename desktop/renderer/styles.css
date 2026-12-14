@@ -1,241 +1,251 @@
-/* Design tokens repris de Klixa (D:\Dev\Klixa\admin\css\base.css) pour une charte
-   cohérente entre la console web et le compagnon. Pas de web font/CDN ici : la CSP
-   du compagnon est restreinte à 'self', donc repli sur la pile système. */
+/* Jetons repris de la console Klixa (admin/css/tokens.css, direction « Régie + Facettes ») :
+   aucune couleur en dur plus bas. L'aplat avec coin coupé (--cut-*) ne signale que ce qui est
+   ACTIF, le reste est neutre. Thème sombre par défaut, clair via data-theme (theme.js). */
+@font-face{
+  font-family:'Rubik';font-weight:300 900;font-style:normal;font-display:block;
+  src:url('assets/fonts/rubik-latin-wght-normal.woff2') format('woff2');
+}
+
 :root{
-  --bg-base:#1A1A1A;
-  --bg-surface:#202020;
-  --bg-elevated:#262626;
-  --bg-muted:#2F2F2F;
-  --bg-muted-hover:#363636;
+  color-scheme:dark;
 
-  --border:#353535;
-  --border-focus:#474747;
+  --bg-base:#11151F;
+  --bg-surface:#1A202D;
+  --bg-muted:#283042;
+  --bg-muted-hover:#333D53;
+  --border:#2D364A;
+  --border-focus:#48546F;
+  --border-strong:#56627B;
 
-  --text:#F0EFEC;
-  --text-muted:color-mix(in srgb,var(--text) 72%,var(--bg-base));
+  --text:#F1F4FA;
+  --text-muted:#A9B3C7;
 
-  --accent:#3A7CA5;
-  --accent-light:#7FB3D5;
-  --accent-dark:#2F6A8E;
-  --accent-subtle:color-mix(in srgb,var(--accent) 16%,transparent);
-  --accent-glow:color-mix(in srgb,var(--accent) 26%,transparent);
+  --accent:#6CB0FF;
+  --accent-light:#8BC1FF;
+  --accent-hover:#8BC1FF;
+  --accent-subtle:color-mix(in srgb,var(--accent) 18%,transparent);
+  --on-accent:#0E1526;
 
-  --success:#4F8A5B;
-  --danger:#FF6B6B;
+  --fam-blue:#6CB0FF;
+  --fam-yellow:#FFD05A;
+  --fam-ink:#141B2E;
+
+  --danger-text:#FF9484;
+  --success-text:#6FE3B6;
+  --live:#DC2F2A;
+  --knob:#FFFFFF;
 
   --r-sm:8px;
-  --r-md:12px;
-  --r-lg:16px;
-
-  font-family:'Nunito',system-ui,Segoe UI,sans-serif;
-  color:var(--text);
-  background:var(--bg-base);
-  color-scheme:dark;
+  --r-md:10px;
+  --r-lg:12px;
+  --cut-md:polygon(0 0,calc(100% - 13px) 0,100% 13px,100% 100%,0 100%);
+  --cut-tile:polygon(0 0,70% 0,100% 30%,100% 100%,0 100%);
 }
+:root[data-theme="light"]{
+  color-scheme:light;
+
+  --bg-base:#E8ECF4;
+  --bg-surface:#FFFFFF;
+  --bg-muted:#DEE4F0;
+  --bg-muted-hover:#CFD7E7;
+  --border:#D0D7E5;
+  --border-focus:#A3AFC7;
+  --border-strong:#7F8BA5;
+
+  --text:#141B2E;
+  --text-muted:#505C75;
+
+  --accent:#2355D3;
+  --accent-light:#2050C6;
+  --accent-hover:#1B44AC;
+  --accent-subtle:#DCE7FF;
+  --on-accent:#FFFFFF;
+
+  --danger-text:#B5301F;
+  --success-text:#17694A;
+  --live:#C9211C;
+}
+
 *{box-sizing:border-box}
+/* Les display: flex/grid ci-dessous l'emporteraient sinon sur l'attribut hidden. */
+[hidden]{display:none!important}
 html,body{height:100%;margin:0}
-body{background:var(--bg-base)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-sm)}
+body{background:var(--bg-base);color:var(--text);font:400 15px/1.4 'Rubik',system-ui,'Segoe UI',sans-serif}
+h1,h2,h3,p{margin:0}
+/* Vers l'intérieur : clip-path rogne aussi l'outline des éléments à coin coupé. */
+:focus-visible{outline:2px solid var(--accent-light);outline-offset:-2px}
 
-/* ── Layout plein viewport ──────────────────────── */
-.app-layout{display:flex;height:100vh;overflow:hidden}
+.icon-sprite{position:absolute;width:0;height:0;overflow:hidden}
+.icon{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 
-.sidebar{
-  width:210px;flex-shrink:0;padding:18px 14px;
-  background:var(--bg-surface);border-right:1px solid var(--border);
-  display:flex;flex-direction:column;gap:18px;overflow-y:auto;
+/* ── Fenêtre : bandeau, menu, contenu ───────────── */
+.app-layout{
+  display:grid;height:100vh;overflow:hidden;
+  grid-template:64px minmax(0,1fr) / 252px minmax(0,1fr);
+  grid-template-areas:"top top" "side main";
 }
-.sidebar-header{display:flex;flex-direction:column;gap:10px}
-.app-title{margin:0;font-size:16px;font-weight:800;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
-.logo{width:34px;height:34px;object-fit:contain;filter:drop-shadow(0 6px 18px var(--accent-glow));flex-shrink:0}
-.app-subtitle{margin:0;color:var(--text-muted);font-size:12px}
-.status-line{display:flex;align-items:center;gap:6px}
-.status-icon{width:13px;height:13px;flex-shrink:0;fill:currentColor}
+.topbar{grid-area:top;display:flex;align-items:center;gap:12px;padding:0 20px;background:var(--bg-surface);border-bottom:1px solid var(--border)}
+.logo{width:26px;height:32px;flex:none}
+.logo-main{fill:var(--accent-light)}
+.logo-play{fill:var(--live)}
+.logo-arm{fill:var(--text)}
+.app-title{font-size:17px;font-weight:700;white-space:nowrap}
+.app-status{flex:1;justify-content:flex-end;text-align:right}
 
-.config-list{display:flex;flex-direction:column;gap:0;flex:1}
-.nav-group{display:flex;flex-direction:column;gap:2px;margin-top:16px}
-.nav-group:first-child{margin-top:0}
-.nav-group-label{display:block;padding:0 4px 6px;font-size:.65rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);opacity:.55;user-select:none}
+.sidebar{grid-area:side;display:flex;flex-direction:column;gap:8px;padding:14px 10px;overflow-y:auto;border-right:1px solid var(--border)}
+.config-list{display:flex;flex-direction:column;gap:4px;flex:1}
+.nav-group-label{padding:0 12px 6px;font-size:14px;color:var(--text-muted)}
+.nav-spacer{flex:1}
 
-.config-button{
-  width:100%;border:none;border-radius:var(--r-sm);padding:9px 10px;cursor:pointer;
-  text-align:left;background:transparent;color:var(--text-muted);
-  font:inherit;font-size:.85rem;font-weight:600;
-  transition:background .15s,color .15s;
-}
-.config-button:hover:not(:disabled){background:var(--bg-elevated);color:var(--text)}
-.config-button.active{background:var(--accent-subtle);color:var(--accent-light);box-shadow:inset 3px 0 0 var(--accent)}
-.config-button:disabled{opacity:.4;cursor:not-allowed}
-.config-button[data-badge]::after{content:attr(data-badge);margin-left:8px;padding:1px 6px;border:1px solid var(--accent);border-radius:999px;font-size:10px;color:var(--accent-light)}
-.page.page-locked{opacity:.45}
-.config-button[hidden]{display:none}
-
-.main-content{flex:1;min-width:0;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.main-content{grid-area:main;min-width:0;min-height:0;display:flex;flex-direction:column}
 .app-form{flex:1;min-height:0;display:flex;flex-direction:column}
-.header-bar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:26px 34px 0}
-#pageTitle{margin:0;font-size:1.5rem;font-weight:800;letter-spacing:-.02em}
-#pageDescription{margin:6px 0 0;color:var(--text-muted);font-size:.85rem}
+.header-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 20px 14px}
+#pageTitle{font-size:22px;font-weight:700}
+#pageDescription{color:var(--text-muted);font-size:14px}
+#message{font-size:14px;color:var(--text-muted);text-align:right}
+.page-scroll{flex:1;min-height:0;overflow-y:auto;padding:0 20px 20px}
 
-.page-scroll{flex:1;min-height:0;overflow-y:auto;padding:20px 34px 8px}
-.page{background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:20px;margin-bottom:0}
-.page[hidden]{display:none}
-
-h2{font-size:16px;margin:0 0 16px}
-.section-head{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin:0 0 16px}
-label{display:grid;gap:7px;color:var(--text-muted);font-size:13px;margin:12px 0}
-label:first-child{margin-top:0}
-.toggle{display:flex;align-items:center;gap:9px;color:var(--text);font-size:14px}
-.row{display:grid;grid-template-columns:1fr 130px;gap:12px}
-
-input,textarea{
-  width:100%;border:1px solid var(--border);border-radius:var(--r-md);padding:10px 12px;
-  background:var(--bg-elevated);color:var(--text);font:inherit;font-size:.9rem;outline:none;
-  transition:border-color .15s,box-shadow .15s;
-}
-input:hover,textarea:hover{border-color:var(--border-focus)}
-input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow)}
-textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:.82rem}
-input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
-
-/* ── Select (repris de Klixa admin/css/selects.css) : chevron custom en SVG
-   inline (CSP script-src 'self', mais les data-URI sur background-image
-   restent autorisees) plutot que le rendu par defaut du navigateur. ──── */
-select{
-  width:100%;box-sizing:border-box;padding:10px 42px 10px 12px;
-  font:inherit;font-size:.9rem;color:var(--text);
-  background-color:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r-md);
-  outline:none;cursor:pointer;transition:border-color .15s,box-shadow .15s,background-color .15s;
-  appearance:none;-webkit-appearance:none;-moz-appearance:none;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M5 7.5L10 12.5L15 7.5' stroke='%23ADADB8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat:no-repeat;background-position:right 14px center;background-size:16px 16px;
-}
-select:hover{border-color:var(--border-focus);background-color:var(--bg-muted)}
-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow)}
-select:disabled{opacity:.6;cursor:not-allowed}
-select option{background:var(--bg-elevated);color:var(--text)}
-
-/* ── Color picker (repris de Klixa admin/css/tools.css .color-picker-swatch) :
-   meme gabarit de swatch, sur l'input natif plutot qu'une modale iro.js (pas
-   de dependance JS supplementaire a vendre sous la CSP script-src 'self'). */
-input[type="color"]{
-  width:44px;height:44px;padding:0;flex-shrink:0;
-  border:2px solid rgba(255,255,255,.12);border-radius:14px;
-  box-shadow:0 8px 20px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.25);
-  cursor:pointer;
-}
-input[type="color"]::-webkit-color-swatch-wrapper{padding:0;border-radius:12px}
-input[type="color"]::-webkit-color-swatch{border:none;border-radius:12px}
-
+/* ── Boutons ────────────────────────────────────── */
 button{
-  width:100%;border:0;border-radius:var(--r-md);padding:11px 13px;
-  background:var(--bg-muted);color:var(--text);font:inherit;font-weight:700;font-size:.875rem;cursor:pointer;
-  transition:background .15s,color .15s;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;
+  border:0;border-radius:var(--r-md);background:var(--bg-muted);color:var(--text);
+  font:inherit;font-weight:600;cursor:pointer;transition:background .15s,color .15s;
 }
 button:hover:not(:disabled){background:var(--bg-muted-hover)}
-button:disabled{opacity:.6;cursor:not-allowed}
-button.primary{background:var(--accent);color:#fff}
-button.primary:hover:not(:disabled){background:var(--accent-dark)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.primary{background:var(--accent);color:var(--on-accent)}
+button.primary:hover:not(:disabled){background:var(--accent-hover)}
+button.text-button{align-self:flex-start;padding:0;background:none;color:var(--accent-light)}
+button.text-button:hover:not(:disabled){background:none;text-decoration:underline}
 
-#message{flex-shrink:0;min-height:22px;font-size:13px;color:var(--text-muted);text-align:right;white-space:nowrap}
-.ok{color:var(--success)!important}
-.error{color:var(--danger)!important}
+button.config-button{width:100%;min-height:46px;flex:none;justify-content:flex-start;gap:11px;padding:0 12px;background:none;text-align:left}
+button.config-button:hover:not(:disabled){background:var(--bg-muted)}
+button.config-button.active{background:var(--accent);color:var(--on-accent);clip-path:var(--cut-md)}
+.config-button>span{flex:1;min-width:0;white-space:nowrap}
+.config-button[data-state]::after{content:"";width:9px;height:9px;flex:none;border-radius:50%;background:var(--border-strong)}
+.config-button[data-state="ok"]::after{background:var(--success-text)}
+.config-button[data-state="error"]::after{background:var(--danger-text)}
+.config-button.active:not([data-badge])::after{display:none}
+.config-button[data-badge]::after{content:attr(data-badge);display:block;width:auto;height:auto;padding:2px 7px;border-radius:6px;background:var(--fam-yellow);color:var(--fam-ink);font-size:12px;font-weight:700}
 
-/* ── Bouton "Enregistrer" par page : en bas de sa section, au style primary
-   de l'app (cf. .account-btn--primary cote console Klixa) mais a la largeur
-   de son contenu, pas une barre pleine largeur qui domine toute la fenêtre. */
-.page-save-btn{width:auto;flex-shrink:0;padding:9px 16px;margin:16px 0 0}
+.disconnect-btn{justify-content:flex-start;gap:11px;padding:0 12px;background:none;color:var(--text-muted)}
+.disconnect-btn:hover:not(:disabled){background:var(--bg-muted);color:var(--text)}
 
-.secondary-button,
-.disconnect-btn{
-  width:auto;flex-shrink:0;display:flex;align-items:center;gap:8px;
-  background:transparent!important;border:1px solid var(--border)!important;
-  color:var(--text-muted)!important;padding:9px 14px!important;font-size:13px!important;font-weight:700!important;
-  transition:border-color .15s,color .15s,background .15s;
+/* ── Cartes ─────────────────────────────────────── */
+.page,.card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.page--stack{display:block}
+.page.page-locked{opacity:.45}
+.card-column{display:flex;flex-direction:column;gap:14px;min-width:0}
+.card{min-width:0;display:flex;flex-direction:column;gap:12px;padding:14px 18px 18px;background:var(--bg-surface);border-radius:var(--r-lg)}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}
+.card-head h3{font-size:17px;font-weight:700}
+.actions{display:flex;gap:10px;margin-top:2px}
+.actions button{flex:1}
+
+.status-line{display:flex;align-items:center;gap:8px;min-width:0;font-size:14px;font-weight:600;color:var(--text-muted)}
+.status-line::before{content:"";width:9px;height:9px;flex:none;border-radius:50%;background:var(--border-strong)}
+.status-line.ok{color:var(--text)}
+.status-line.ok::before{background:var(--success-text)}
+.status-line.error{color:var(--danger-text)}
+.status-line.error::before{background:var(--danger-text)}
+.status-line span{min-width:0;overflow-wrap:anywhere}
+.ok{color:var(--success-text)}
+.error{color:var(--danger-text)}
+
+.field-hint{color:var(--text-muted);font-size:14px}
+.field-hint.error{color:var(--danger-text)}
+.field-hint:empty,[role="status"]:empty{display:none}
+
+.banner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 20px 14px;padding:12px 16px;background:var(--accent-subtle);border-radius:var(--r-md);font-weight:500}
+#updateBanner{margin:16px 20px 0}
+
+/* ── Champs ─────────────────────────────────────── */
+label{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--text-muted);font-size:14px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:10px}
+input,textarea,select{
+  width:100%;min-height:46px;padding:0 14px;border:0;border-radius:var(--r-md);
+  background:var(--bg-muted);color:var(--text);font:inherit;font-size:16px;
 }
-.secondary-button:hover:not(:disabled),
-.disconnect-btn:hover:not(:disabled){border-color:var(--accent)!important;color:var(--text)!important;background:var(--accent-subtle)!important}
-.disconnect-btn[hidden]{display:none}
-.disconnect-btn svg{width:13px;height:13px;fill:currentColor}
+textarea{padding:12px 14px;resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:14px}
+input::placeholder{color:var(--text-muted);opacity:1}
+input[readonly]{color:var(--text-muted);cursor:default}
+input.masked-secret{letter-spacing:2px}
+input[type=checkbox]{width:20px;height:20px;min-height:0;flex:none;margin:0;padding:0;accent-color:var(--accent)}
+select{cursor:pointer;border-right:12px solid transparent} /* écarte la flèche native du bord */
+select option{background:var(--bg-surface);color:var(--text)}
 
-.integration-status{margin:0;font-size:13px;color:var(--text-muted);flex-shrink:0}
-input[readonly]{opacity:.6;cursor:default}
-input.masked-secret[readonly]{cursor:pointer;letter-spacing:2px}
-
-.pair-code{margin-top:14px;text-align:center;padding:14px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r-md)}
-.pair-code-value{font-size:32px;font-weight:800;letter-spacing:6px;margin:0 0 8px;color:#fff}
-.pair-code p{margin:4px 0;color:var(--text-muted);font-size:13px}
-#pairCodeTimer{color:var(--accent-light);font-weight:600}
-#pairMessage{min-height:20px;font-size:13px;margin:8px 0 0}
-
-/* Token device (kxd_...) : trop long pour le style .pair-code-value (pensé pour un
-   code à 6 chiffres) — monospace, cassable, sélectionnable en un clic. */
-.token-value{font-family:monospace;font-size:13px;word-break:break-all;user-select:all;
-  background:var(--bg-base);border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:8px 10px;margin:0 0 8px}
-
-.update-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 34px 0;padding:12px 16px;background:var(--accent-subtle);border:1px solid var(--accent);border-radius:var(--r-md);font-size:13px;color:var(--accent-light)}
-.update-banner[hidden]{display:none}
-.update-banner button{width:auto;flex-shrink:0;padding:8px 14px;font-size:13px}
-
-.field-hint{color:var(--text-muted);font-size:12px;margin:6px 0 14px;line-height:1.4}
-h3{font-size:13px;color:var(--text-muted);margin:18px 0 8px;text-transform:uppercase;letter-spacing:.04em}
-/* ── Listes de lampes en « strip list », miroir du pattern editor-list de Klixa
-   (admin/css/editor-list.css) : UN conteneur bordé, lignes compactes séparées par
-   un filet, ligne cliquable qui déplie le panneau de pilotage en dessous. ───── */
-.lamp-list{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden}
-.lamp-row{border-bottom:1px solid var(--border)}
-.lamp-row:last-child{border-bottom:none}
-.lamp-line{display:flex;align-items:center;gap:10px;padding:10px 14px;transition:background .1s}
-.lamp-row--togglable>.lamp-line{cursor:pointer;user-select:none}
-.lamp-row--togglable>.lamp-line:hover{background:rgba(255,255,255,.025)}
-.lamp-row--open>.lamp-line{background:var(--accent-subtle);border-bottom:1px solid var(--border)}
-.lamp-label{flex:1;font-size:.9rem;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lamp-line input[type=text]{width:180px;flex-shrink:0;margin:0;padding:7px 10px;font-size:.85rem}
-.lamp-meta{color:var(--text-muted);font-size:12px;flex-shrink:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lamp-list button{width:auto;flex-shrink:0;padding:7px 12px;font-size:12px}
-.lamp-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-shrink:0;margin-left:4px}
-.lamp-empty{padding:18px 14px;text-align:center;color:var(--text-muted);font-size:13px}
-
-/* ── Switch (repris de Klixa admin/css/forms.css) ──────────── */
-.switch-row{display:flex;align-items:center;gap:12px;cursor:pointer}
-.switch-label-text{min-width:0;flex:1;color:var(--text);font-size:14px}
-.switch-row input[type="checkbox"]{
-  appearance:none;-webkit-appearance:none;position:relative;
-  width:44px;height:24px;flex:0 0 44px;margin:0;
-  border:1px solid var(--border);border-radius:999px;background:#475569;cursor:pointer;
-  transition:background .18s,border-color .18s,box-shadow .18s;
+.switch-row{flex-direction:row;align-items:center;gap:14px;min-height:44px;color:var(--text);font-size:15px;font-weight:500;cursor:pointer}
+.switch-label-text{flex:1;min-width:0}
+.switch-row input[type=checkbox]{
+  order:1;appearance:none;width:44px;height:26px;padding:3px;border-radius:13px;
+  background:var(--border-strong);cursor:pointer;transition:background .15s;
 }
-.switch-row input[type="checkbox"]::before{
-  content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
-  background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.28);transition:transform .18s;
+.switch-row input[type=checkbox]::before{content:"";display:block;width:20px;height:20px;border-radius:50%;background:var(--knob);transition:transform .15s}
+.switch-row input[type=checkbox]:checked{background:var(--accent)}
+.switch-row input[type=checkbox]:checked::before{transform:translateX(18px)}
+.switch-row input[type=checkbox]:focus-visible{outline-offset:2px}
+
+.segmented{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px}
+.segmented button{padding:0 8px}
+.segmented button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);clip-path:var(--cut-md)}
+
+/* ── Listes (lampes, appareils) ─────────────────── */
+.lamp-list{list-style:none;margin:0;padding:0}
+.lamp-row+.lamp-row{border-top:1px solid var(--border)}
+.lamp-line{display:flex;flex-direction:row;align-items:center;gap:12px;min-height:54px;color:var(--text);font-size:15px}
+.lamp-label{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lamp-meta{min-width:0;font-size:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lamp-text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
+.lamp-meta.ok{color:var(--success-text)}
+.lamp-meta.error{color:var(--danger-text)}
+.lamp-actions button{min-height:36px;padding:0 12px;border-radius:var(--r-sm);font-size:14px}
+.lamp-empty{color:var(--text-muted)}
+.lamp-row--check .lamp-line{cursor:pointer}
+.tile{display:flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;border-radius:var(--r-sm);color:var(--fam-ink);clip-path:var(--cut-tile)}
+.tile--yellow{background:var(--fam-yellow)}
+.tile--blue{background:var(--fam-blue)}
+
+.token-value{padding:12px 14px;border-radius:var(--r-md);background:var(--bg-muted);font-family:ui-monospace,Consolas,monospace;font-size:14px;word-break:break-all;user-select:all}
+#deviceNewToken{display:flex;flex-direction:column;gap:8px}
+.camskin-figure{display:flex;align-items:center;justify-content:center;height:176px;border-radius:var(--r-md);background:var(--bg-muted);color:var(--text-muted)}
+.camskin-figure .icon{width:72px;height:72px;stroke-width:1.4}
+
+/* ── Assistant Hue ──────────────────────────────── */
+.wizard{max-width:620px}
+.wizard .card-head{flex-wrap:wrap}
+.wizard-steps{display:flex;gap:8px;margin:0;padding:0;list-style:none}
+.wizard-steps button{min-height:40px;padding:0 14px 0 10px;color:var(--text-muted)}
+.wizard-steps button.active{background:var(--accent);color:var(--on-accent);clip-path:var(--cut-md)}
+.wizard-step-number{display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--bg-surface);color:var(--text);font-size:13px}
+.wizard-panel{display:flex;flex-direction:column;gap:12px}
+.wizard-nav{display:flex;justify-content:flex-end;gap:10px}
+
+/* ── Première ouverture : plein cadre, sans menu ── */
+.app-layout.is-pairing{grid-template:minmax(0,1fr) / minmax(0,1fr);grid-template-areas:"main"}
+.is-pairing .topbar,.is-pairing .sidebar,.is-pairing .header-bar{display:none}
+.is-pairing .page-scroll{padding:0}
+.pairing{grid-template-columns:38% minmax(0,1fr);gap:0;min-height:100%;align-items:stretch}
+.pairing-side{display:flex;flex-direction:column;justify-content:space-between;gap:32px;padding:40px;background:var(--fam-blue);color:var(--fam-ink);font-size:16px;clip-path:polygon(0 0,calc(100% - 64px) 0,100% 64px,100% 100%,0 100%)}
+.pairing-brand{font-size:19px;font-weight:700}
+.pairing-tagline{margin-bottom:16px;font-size:32px;line-height:1.12;font-weight:700}
+.pairing-main{display:flex;flex-direction:column;justify-content:center;gap:20px;padding:40px 56px}
+.pairing-main h2{font-size:26px;font-weight:700}
+.pairing-main .actions button{flex:none}
+.pairing-main:has(#pairCode:not([hidden])) .pairing-hint{display:none}
+.pairing-hint,#pairCode p:first-child,#pairCodeTimer{color:var(--text-muted)}
+#pairCode{display:flex;flex-direction:column;gap:16px}
+.pair-code-value{display:flex;gap:8px}
+.pair-code-value span{display:flex;align-items:center;justify-content:center;flex:0 1 60px;height:76px;border-radius:var(--r-md);background:var(--bg-muted);font-size:38px;font-weight:700}
+
+/* ── Barre de défilement ────────────────────────── */
+::-webkit-scrollbar{width:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{border:3px solid var(--bg-base);border-radius:999px;background:var(--border-strong)}
+
+@media (max-width:900px){
+  .page:not(.pairing),.card-grid{grid-template-columns:minmax(0,1fr)}
+  .page--stack{display:block}
 }
-.switch-row input[type="checkbox"]:checked{border-color:var(--success);background:var(--success)}
-.switch-row input[type="checkbox"]:checked::before{transform:translateX(20px)}
-.switch-row input[type="checkbox"]:focus-visible{outline:none;box-shadow:0 0 0 3px var(--accent-glow)}
-
-/* ── Scrollbar (repris de Klixa admin/css/base.css) ─────────── */
-.sidebar::-webkit-scrollbar,.page-scroll::-webkit-scrollbar{width:10px}
-.sidebar::-webkit-scrollbar-track,.page-scroll::-webkit-scrollbar-track{background:transparent}
-.sidebar::-webkit-scrollbar-thumb,.page-scroll::-webkit-scrollbar-thumb{background:rgba(173,173,184,.22);border:3px solid var(--bg-base);border-radius:999px}
-.sidebar::-webkit-scrollbar-thumb:hover,.page-scroll::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--accent-light) 58%,transparent)}
-
-/* ── Assistant Hue (3 étapes : Bridge, Lampes, Activation) ─────────────────── */
-.wizard-steps{list-style:none;display:flex;gap:8px;margin:0 0 18px;padding:0}
-.wizard-steps li{flex:1}
-.wizard-steps button{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:8px 10px;font-size:13px;background:var(--bg-elevated);color:var(--text-muted);border:1px solid var(--border)}
-.wizard-steps button.active{color:var(--text);border-color:var(--accent);background:var(--accent-subtle)}
-.wizard-steps button:disabled{opacity:.5;cursor:not-allowed}
-.wizard-step-number{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--bg-muted);font-size:11px;font-weight:700}
-.wizard-steps button.active .wizard-step-number{background:var(--accent);color:#fff}
-.wizard-steps button.done .wizard-step-number{background:var(--success);color:var(--bg-base)}
-.wizard-panel[hidden]{display:none}
-.wizard-nav{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
-.wizard-nav button{width:auto;flex-shrink:0;padding:9px 16px;margin:0}
-.wizard-cancel{justify-content:flex-start;margin-top:8px}
-.lamp-row--check>.lamp-line{cursor:pointer;user-select:none;margin:0;color:var(--text)}
-.lamp-row--check>.lamp-line:hover{background:rgba(255,255,255,.025)}
-.lamp-row--check input[type=checkbox]{width:auto;margin:0;flex-shrink:0}
-
-.input-with-btn{position:relative;display:block}
-.input-with-btn input{padding-right:120px}
-.input-with-btn .inline-btn{position:absolute;top:50%;right:6px;transform:translateY(-50%);width:auto;margin:0;padding:5px 10px;font-size:.8rem;border-radius:var(--r-sm)}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important}
+}

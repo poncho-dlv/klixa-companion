@@ -56,6 +56,9 @@ export default {
     settings: { title: 'Paramètres', description: 'Réglages généraux du compagnon.' }
   },
   connexion: {
+    tagline: 'Ton matériel, relié à ton live.',
+    taglineDetail: 'OBS, Streamer.bot, tes lumières et tes appareils, pilotés depuis Klixa.',
+    pairHint: 'Un code va s\'afficher ici : tu l\'entreras dans ta console Klixa.',
     pairButton: 'Lier ce compagnon',
     cancelButton: 'Annuler',
     pairInstructions: 'Va sur ta console Klixa, Paramètres puis Compagnon, et entre ce code.',
@@ -67,9 +70,11 @@ export default {
     pairingError: 'Erreur de pairing.'
   },
   obs: {
+    heading: 'Connexion à OBS',
     enable: 'Activer OBS'
   },
   streamerbot: {
+    heading: 'Connexion à Streamer.bot',
     enable: 'Activer Streamer.bot',
     allowedActions: 'Actions autorisées depuis Klixa',
     allowedActionsHint: 'Un identifiant d’action Streamer.bot par ligne (clic droit sur l’action → Copy Action Id). Vide = toutes les actions : un modérateur qui peut créer un raccourci peut alors lancer n’importe quelle action de ce PC.'
@@ -79,6 +84,7 @@ export default {
     obsUrl: 'URL de la Source navigateur OBS',
     copyUrl: 'Copier l’URL',
     copied: 'Copié',
+    previewHeading: 'Aperçu',
     preview: 'Ouvrir l’aperçu caméra',
     previewTitle: 'Klixa — Aperçu caméra'
   },
@@ -119,7 +125,7 @@ export default {
     }
   },
   devices: {
-    hint: 'Connecte tes propres scripts ou appareils (Raspberry Pi, ESP...) au compagnon : génère un token, colle-le dans ton script, et il apparaîtra ci-dessous une fois connecté.',
+    hint: 'Connecte tes propres scripts ou appareils (Raspberry Pi, ESP...) au compagnon : génère un token, colle-le dans ton script, et il apparaîtra dans la liste une fois connecté.',
     createHeading: 'Générer un token',
     deviceIdLabel: 'Identifiant',
     deviceNameLabel: 'Nom',
@@ -141,7 +147,11 @@ export default {
   },
   settings: {
     autoLaunch: 'Lancer automatiquement avec Windows',
-    heading: 'Localisation',
+    startupHeading: 'Au démarrage',
+    appearanceHeading: 'Apparence',
+    themeAuto: 'Automatique',
+    themeDark: 'Sombre',
+    themeLight: 'Clair',
     languageHint: 'Langue de l\'interface du compagnon (fenêtre et menu de la barre système).',
     language: 'Langue',
     languageSystem: 'Système',
@@ -150,9 +160,9 @@ export default {
   },
   network: {
     heading: 'Réseau local',
-    hint: 'Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d\'autre à configurer : la sécurisation de l\'accès et le pare-feu Windows sont gérés automatiquement.',
+    hint: 'Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d\'autre à configurer : la sécurisation de l\'accès et le pare-feu Windows sont gérés automatiquement.',
     enableLabel: 'Autoriser les appareils LAN à se connecter',
-    firewallHint: 'Windows te demandera une autorisation (fenêtre native) à l\'enregistrement : c\'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n\'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.'
+    firewallHint: 'Windows te demandera une autorisation (fenêtre native) à l\'enregistrement : c\'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n\'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.'
   },
   update: {
     installButton: 'Redémarrer et installer',

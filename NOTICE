@@ -4,3 +4,6 @@ Copyright 2026 Klixa
 Klixa and the Klixa logo are trademarks of their respective owner. The Apache
 License 2.0 does not grant permission to use these trademarks except to describe
 the origin of the software.
+
+The desktop window embeds the Rubik font (desktop/renderer/assets/fonts), licensed
+under the SIL Open Font License 1.1 (see OFL.txt in the same folder).

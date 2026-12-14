@@ -5,49 +5,52 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
   <title>Klixa Companion</title>
+  <!-- Thème : posé avant le premier rendu -->
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-layout">
+  <!-- Icônes au trait de la console Klixa, réutilisées par <use href="#i-..."> (HTML et renderer.js) -->
+  <svg class="icon-sprite" aria-hidden="true">
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3z"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-lamp" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-4 10.500c1 1 1 2 1 3h6c0-1 0-2 1-3A6 6 0 0012 3z"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M8 4v5M16 4v5M6 9h12v3a6 6 0 01-12 0zM12 18v3"/></symbol>
+    <symbol id="i-face" viewBox="0 0 24 24"><path d="M12 3a8 9 0 100 18 8 9 0 000-18zM9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/></symbol>
+  </svg>
+
+  <div class="app-layout" hidden>
+    <header class="topbar">
+      <svg class="logo" viewBox="90 0 845 1024" aria-hidden="true"><path class="logo-main" d="M100 235 330 5V398L258 468V862L100 1018zM382 748 510 633H544L925 1010H640z"/><path class="logo-play" d="M320 508 445 628 320 745z"/><path class="logo-arm" d="M383 505 605 283H890L544 627H510z"/></svg>
+      <h1 class="app-title">Klixa Companion</h1>
+      <p id="status" class="status-line app-status" role="status"><span id="statusMessage">Démarrage...</span></p>
+    </header>
+
     <aside class="sidebar">
-      <div class="sidebar-header">
-        <h1 class="app-title">
-          <img class="logo" src="assets/logo.png" alt="Klixa">
-          <span>Klixa Companion</span>
-        </h1>
-        <p id="status" class="status-line app-subtitle">
-          <svg id="statusIcon" class="status-icon" viewBox="0 0 512 512" aria-hidden="true"><path d=""/></svg>
-          <span id="statusMessage">Démarrage...</span>
-        </p>
-      </div>
-
       <nav id="navList" class="config-list">
-        <div class="nav-group">
-          <button type="button" class="config-button" data-page="connexion" data-i18n="nav.connexion">Connexion</button>
-        </div>
-        <div class="nav-group">
-          <span class="nav-group-label" data-i18n="nav.integrationsGroup">Intégrations</span>
-          <button type="button" class="config-button" data-page="obs">OBS</button>
-          <button type="button" class="config-button" data-page="streamerbot">Streamer.bot</button>
-          <button type="button" class="config-button" data-page="hue">Philips Hue</button>
-          <button type="button" class="config-button" data-page="devices" data-i18n="nav.devices">Appareils LAN</button>
-          <button type="button" class="config-button" data-page="camskin" data-i18n="nav.camskin">Skins caméra</button>
-        </div>
-        <div class="nav-group">
-          <button type="button" class="config-button" data-page="settings" data-i18n="nav.settings">Paramètres</button>
-        </div>
+        <button type="button" class="config-button" data-page="connexion"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-i18n="nav.connexion">Connexion</span></button>
+        <span class="nav-group-label" data-i18n="nav.integrationsGroup">Intégrations</span>
+        <button type="button" class="config-button" data-page="obs"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>OBS</span></button>
+        <button type="button" class="config-button" data-page="streamerbot"><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg><span>Streamer.bot</span></button>
+        <button type="button" class="config-button" data-page="hue"><svg class="icon" aria-hidden="true"><use href="#i-lamp"/></svg><span>Philips Hue</span></button>
+        <button type="button" class="config-button" data-page="devices"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span data-i18n="nav.devices">Appareils LAN</span></button>
+        <button type="button" class="config-button" data-page="camskin"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg><span data-i18n="nav.camskin">Skins caméra</span></button>
+        <span class="nav-spacer"></span>
+        <button type="button" class="config-button" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span data-i18n="nav.settings">Paramètres</span></button>
       </nav>
-
-      <button type="button" id="disconnectBtn" class="secondary-button disconnect-btn" hidden>
-        <svg viewBox="0 0 512 512" aria-hidden="true"><path d="M505 273c9.4-9.4 9.4-24.6 0-33.9L361 95c-6.9-6.9-17.2-8.9-26.2-5.2S320 102.3 320 112l0 80-112 0c-26.5 0-48 21.5-48 48l0 32c0 26.5 21.5 48 48 48l112 0 0 80c0 9.7 5.8 18.5 14.8 22.2s19.3 1.7 26.2-5.2L505 273zM160 96c17.7 0 32-14.3 32-32s-14.3-32-32-32L96 32C43 32 0 75 0 128L0 384c0 53 43 96 96 96l64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0c-17.7 0-32-14.3-32-32l0-256c0-17.7 14.3-32 32-32l64 0z"/></svg>
+      <button type="button" id="disconnectBtn" class="disconnect-btn" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg>
         <span data-i18n="common.disconnect">Déconnecter</span>
       </button>
     </aside>
 
     <main class="main-content">
-      <div id="updateBanner" class="update-banner" role="status" hidden>
+      <div id="updateBanner" class="banner" role="status" hidden>
         <span id="updateBannerMessage"></span>
-        <button type="button" id="updateInstallBtn" hidden data-i18n="update.installButton">Redémarrer et installer</button>
+        <button type="button" id="updateInstallBtn" class="primary" hidden data-i18n="update.installButton">Redémarrer et installer</button>
       </div>
 
       <form id="config" class="app-form">
@@ -59,103 +62,132 @@
           <div id="message" role="status"></div>
         </div>
 
-        <div id="lockBanner" class="update-banner" role="status" hidden>
+        <div id="lockBanner" class="banner" role="status" hidden>
           <span id="lockBannerMessage"></span>
         </div>
 
         <div class="page-scroll">
-          <section class="page" data-page="connexion">
-            <div class="pairing">
-              <button type="button" id="pairBtn" class="primary" data-i18n="connexion.pairButton">Lier ce compagnon</button>
-              <div id="pairCode" class="pair-code" hidden>
-                <p class="pair-code-value" id="pairCodeValue"></p>
+          <section class="page pairing" data-page="connexion">
+            <div class="pairing-side">
+              <span class="pairing-brand">Klixa Companion</span>
+              <div>
+                <p class="pairing-tagline" data-i18n="connexion.tagline">Ton matériel, relié à ton live.</p>
+                <p data-i18n="connexion.taglineDetail">OBS, Streamer.bot, tes lumières et tes appareils, pilotés depuis Klixa.</p>
+              </div>
+            </div>
+            <div class="pairing-main">
+              <h2 data-i18n="pages.connexion.title">Connexion Klixa</h2>
+              <p class="pairing-hint" data-i18n="connexion.pairHint">Un code va s'afficher ici : tu l'entreras dans ta console Klixa.</p>
+              <div id="pairCode" hidden>
                 <p data-i18n="connexion.pairInstructions">Va sur ta console Klixa, Paramètres puis Compagnon, et entre ce code.</p>
+                <p class="pair-code-value" id="pairCodeValue"></p>
                 <p id="pairCodeTimer"></p>
               </div>
               <p id="pairMessage" role="status"></p>
+              <div class="actions">
+                <button type="button" id="pairBtn" class="primary" data-i18n="connexion.pairButton">Lier ce compagnon</button>
+                <button type="button" id="pairSettingsBtn" data-i18n="nav.settings">Paramètres</button>
+              </div>
             </div>
           </section>
 
           <section class="page" data-page="obs">
-            <div class="section-head">
-              <p class="integration-status status-line" data-integration="obs">
-                <svg class="status-icon" viewBox="0 0 512 512" aria-hidden="true"><path d=""/></svg>
-                <span></span>
-              </p>
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="obs.heading">Connexion à OBS</h3>
+                <p class="integration-status status-line" data-integration="obs"><span></span></p>
+              </div>
+              <label class="switch-row"><input name="OBS_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="obs.enable">Activer OBS</span></label>
+              <div class="row"><label><span data-i18n="common.ipOrHost">IP ou hôte</span><input name="OBS_WS_HOST" placeholder="127.0.0.1"></label><label><span data-i18n="common.port">Port</span><input name="OBS_WS_PORT" type="number" min="1" max="65535" placeholder="4455"></label></div>
+              <label><span data-i18n="common.password">Mot de passe</span><input name="OBS_WS_PASSWORD" id="obsWsPassword" type="password" autocomplete="new-password"></label>
+              <div class="actions">
+                <button type="button" id="obsConnectionBtn" data-i18n="common.connect">Connecter</button>
+                <button type="submit" class="primary" data-integration="obs" data-i18n="common.save">Enregistrer</button>
+              </div>
             </div>
-            <label class="toggle switch-row"><input name="OBS_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="obs.enable">Activer OBS</span></label>
-            <div class="row"><label><span data-i18n="common.ipOrHost">IP ou hôte</span><input name="OBS_WS_HOST" placeholder="127.0.0.1"></label><label><span data-i18n="common.port">Port</span><input name="OBS_WS_PORT" type="number" min="1" max="65535" placeholder="4455"></label></div>
-            <label><span data-i18n="common.password">Mot de passe</span><input name="OBS_WS_PASSWORD" id="obsWsPassword" type="password" autocomplete="new-password"></label>
-            <button type="button" id="obsConnectionBtn" data-i18n="common.connect">Connecter</button>
-            <button type="submit" class="primary page-save-btn" data-integration="obs" data-i18n="common.save">Enregistrer</button>
           </section>
 
           <section class="page" data-page="streamerbot">
-            <div class="section-head">
-              <p class="integration-status status-line" data-integration="streamerbot">
-                <svg class="status-icon" viewBox="0 0 512 512" aria-hidden="true"><path d=""/></svg>
-                <span></span>
-              </p>
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="streamerbot.heading">Connexion à Streamer.bot</h3>
+                <p class="integration-status status-line" data-integration="streamerbot"><span></span></p>
+              </div>
+              <label class="switch-row"><input name="SB_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="streamerbot.enable">Activer Streamer.bot</span></label>
+              <div class="row"><label><span data-i18n="common.host">Hôte</span><input name="SB_HOST" placeholder="127.0.0.1"></label><label><span data-i18n="common.port">Port</span><input name="SB_PORT" type="number" min="1" max="65535" placeholder="8080"></label></div>
+              <label><span data-i18n="common.password">Mot de passe</span><input name="SB_PASSWORD" id="sbPassword" type="password" autocomplete="new-password"></label>
+              <div class="actions">
+                <button type="button" id="streamerbotConnectionBtn" data-i18n="common.connect">Connecter</button>
+                <button type="submit" class="primary" data-integration="streamerbot" data-i18n="common.save">Enregistrer</button>
+              </div>
             </div>
-            <label class="toggle switch-row"><input name="SB_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="streamerbot.enable">Activer Streamer.bot</span></label>
-            <div class="row"><label><span data-i18n="common.host">Hôte</span><input name="SB_HOST" placeholder="127.0.0.1"></label><label><span data-i18n="common.port">Port</span><input name="SB_PORT" type="number" min="1" max="65535" placeholder="8080"></label></div>
-            <label><span data-i18n="common.password">Mot de passe</span><input name="SB_PASSWORD" id="sbPassword" type="password" autocomplete="new-password"></label>
-            <label><span data-i18n="streamerbot.allowedActions">Actions autorisées depuis Klixa</span><textarea name="SB_ALLOWED_ACTIONS" rows="3" spellcheck="false"></textarea></label>
-            <p class="field-hint" data-i18n="streamerbot.allowedActionsHint">Un identifiant d’action Streamer.bot par ligne (clic droit sur l’action → Copy Action Id). Vide = toutes les actions : un modérateur qui peut créer un raccourci peut alors lancer n’importe quelle action de ce PC.</p>
-            <button type="button" id="streamerbotConnectionBtn" data-i18n="common.connect">Connecter</button>
-            <button type="submit" class="primary page-save-btn" data-integration="streamerbot" data-i18n="common.save">Enregistrer</button>
+            <div class="card">
+              <div class="card-head"><h3 id="sbActionsHeading" data-i18n="streamerbot.allowedActions">Actions autorisées depuis Klixa</h3></div>
+              <textarea name="SB_ALLOWED_ACTIONS" rows="5" spellcheck="false" aria-labelledby="sbActionsHeading"></textarea>
+              <p class="field-hint" data-i18n="streamerbot.allowedActionsHint">Un identifiant d’action Streamer.bot par ligne (clic droit sur l’action → Copy Action Id). Vide = toutes les actions : un modérateur qui peut créer un raccourci peut alors lancer n’importe quelle action de ce PC.</p>
+              <div class="actions">
+                <button type="submit" class="primary" data-integration="streamerbot" data-i18n="common.save">Enregistrer</button>
+              </div>
+            </div>
           </section>
 
           <section class="page" data-page="camskin">
-            <div class="section-head">
-              <p class="integration-status status-line" data-integration="camskin">
-                <svg class="status-icon" viewBox="0 0 512 512" aria-hidden="true"><path d=""/></svg>
-                <span></span>
-              </p>
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="nav.camskin">Skins caméra</h3>
+                <p class="integration-status status-line" data-integration="camskin"><span></span></p>
+              </div>
+              <label class="switch-row"><input name="CAMSKIN_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="camskin.enable">Activer les skins caméra</span></label>
+              <label><span data-i18n="common.port">Port</span><input name="CAMSKIN_PORT" id="camskinPort" type="number" min="1" max="65535" placeholder="4777"></label>
+              <label><span data-i18n="camskin.obsUrl">URL de la Source navigateur OBS</span><input id="camskinUrl" readonly></label>
+              <div class="actions">
+                <button type="button" id="camskinCopyBtn" data-i18n="camskin.copyUrl">Copier l’URL</button>
+                <button type="submit" class="primary" data-integration="camskin" data-i18n="common.save">Enregistrer</button>
+              </div>
             </div>
-            <label class="toggle switch-row"><input name="CAMSKIN_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="camskin.enable">Activer les skins caméra</span></label>
-            <label><span data-i18n="common.port">Port</span><input name="CAMSKIN_PORT" id="camskinPort" type="number" min="1" max="65535" placeholder="4777"></label>
-            <label><span data-i18n="camskin.obsUrl">URL de la Source navigateur OBS</span>
-              <span class="input-with-btn"><input id="camskinUrl" readonly><button type="button" id="camskinCopyBtn" class="inline-btn" data-i18n="camskin.copyUrl">Copier l’URL</button></span>
-            </label>
-            <button type="button" id="camskinPreviewBtn" data-i18n="camskin.preview">Ouvrir l’aperçu caméra</button>
-            <button type="submit" class="primary page-save-btn" data-integration="camskin" data-i18n="common.save">Enregistrer</button>
+            <div class="card">
+              <div class="card-head"><h3 data-i18n="camskin.previewHeading">Aperçu</h3></div>
+              <div class="camskin-figure"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg></div>
+              <div class="actions">
+                <button type="button" id="camskinPreviewBtn" data-i18n="camskin.preview">Ouvrir l’aperçu caméra</button>
+              </div>
+            </div>
           </section>
 
-          <section class="page" data-page="hue">
-            <div class="section-head">
-              <p id="hueStatus" class="integration-status status-line">
-                <svg class="status-icon" viewBox="0 0 512 512" aria-hidden="true"><path d=""/></svg>
-                <span></span>
-              </p>
-            </div>
-
-            <div id="hueRecap" hidden>
-              <h3 data-i18n="hue.recapBridgeTitle">Bridge</h3>
-              <ul class="lamp-list">
-                <li class="lamp-row"><div class="lamp-line"><span class="lamp-label" data-i18n="hue.recapBridge">Bridge</span><span class="lamp-meta" id="hueRecapBridge"></span></div></li>
-                <li class="lamp-row"><div class="lamp-line"><span class="lamp-label" data-i18n="hue.recapPairing">Appairage</span><span class="lamp-meta" id="hueRecapPairing"></span></div></li>
-                <li class="lamp-row"><div class="lamp-line"><span class="lamp-label" data-i18n="hue.recapIntegration">Intégration</span><span class="lamp-meta" id="hueRecapIntegration"></span></div></li>
-              </ul>
-              <h3 data-i18n="hue.recapLampsTitle">Lampes utilisées avec Klixa</h3>
-              <ul id="hueRecapLamps" class="lamp-list"></ul>
-              <p id="hueRecapMessage" class="field-hint" role="status"></p>
-              <div class="wizard-nav">
-                <button type="button" id="hueReconfigureBtn" class="primary" data-i18n="hue.reconfigure">Reconfigurer</button>
+          <section class="page page--stack" data-page="hue">
+            <div id="hueRecap" class="card-grid" hidden>
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="hue.recapBridgeTitle">Connexion</h3></div>
+                <ul class="lamp-list">
+                  <li class="lamp-row"><div class="lamp-line"><span class="lamp-label" data-i18n="hue.recapBridge">Bridge</span><span class="lamp-meta" id="hueRecapBridge"></span></div></li>
+                  <li class="lamp-row"><div class="lamp-line"><span class="lamp-label" data-i18n="hue.recapPairing">Appairage</span><span class="lamp-meta" id="hueRecapPairing"></span></div></li>
+                  <li class="lamp-row"><div class="lamp-line"><span class="lamp-label" data-i18n="hue.recapIntegration">Intégration</span><span class="lamp-meta" id="hueRecapIntegration"></span></div></li>
+                </ul>
+                <div class="actions">
+                  <button type="button" id="hueReconfigureBtn" data-i18n="hue.reconfigure">Reconfigurer</button>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="hue.recapLampsTitle">Lampes utilisées avec Klixa</h3></div>
+                <ul id="hueRecapLamps" class="lamp-list"></ul>
+                <p id="hueRecapMessage" class="field-hint" role="status"></p>
               </div>
             </div>
 
-            <div id="hueWizard">
-              <ol id="hueSteps" class="wizard-steps">
-                <li><button type="button" data-hue-step="1"><span class="wizard-step-number">1</span><span data-i18n="hue.stepBridge">Bridge</span></button></li>
-                <li><button type="button" data-hue-step="2"><span class="wizard-step-number">2</span><span data-i18n="hue.stepLamps">Lampes</span></button></li>
-                <li><button type="button" data-hue-step="3"><span class="wizard-step-number">3</span><span data-i18n="hue.stepActivation">Activation</span></button></li>
-              </ol>
+            <div id="hueWizard" class="card wizard">
+              <div class="card-head">
+                <ol id="hueSteps" class="wizard-steps">
+                  <li><button type="button" data-hue-step="1"><span class="wizard-step-number">1</span><span data-i18n="hue.stepBridge">Bridge</span></button></li>
+                  <li><button type="button" data-hue-step="2"><span class="wizard-step-number">2</span><span data-i18n="hue.stepLamps">Lampes</span></button></li>
+                  <li><button type="button" data-hue-step="3"><span class="wizard-step-number">3</span><span data-i18n="hue.stepActivation">Activation</span></button></li>
+                </ol>
+                <p id="hueStatus" class="integration-status status-line"><span></span></p>
+              </div>
 
               <div class="wizard-panel" data-hue-panel="1">
                 <div class="row"><label><span data-i18n="hue.bridgeIp">IP du bridge</span><input name="HUE_BRIDGE_IP" id="hueBridgeIp" placeholder="192.168.1.40"></label><label><span data-i18n="common.port">Port</span><input name="HUE_BRIDGE_PORT" id="hueBridgePort" type="number" min="1" max="65535" placeholder="443"></label></div>
                 <button type="button" id="huePairBtn" data-i18n="hue.pairButton">Appairer (presser le bouton du bridge avant)</button>
-                <button type="button" id="hueUnpairBtn" class="secondary-button disconnect-btn" hidden data-i18n="common.disconnect">Déconnecter</button>
+                <button type="button" id="hueUnpairBtn" hidden data-i18n="common.disconnect">Déconnecter</button>
                 <p id="hueMessage" role="status"></p>
                 <div class="wizard-nav">
                   <button type="button" id="hueNext1" class="primary" data-i18n="common.next">Suivant</button>
@@ -168,65 +200,82 @@
                 <p id="hueLampMessage" role="status"></p>
                 <input type="hidden" name="HUE_LIGHT_IDS" id="hueLightIds">
                 <div class="wizard-nav">
-                  <button type="button" id="huePrev2" class="secondary-button" data-i18n="common.previous">Précédent</button>
+                  <button type="button" id="huePrev2" data-i18n="common.previous">Précédent</button>
                   <button type="button" id="hueNext2" class="primary" data-i18n="common.next">Suivant</button>
                 </div>
               </div>
 
               <div class="wizard-panel" data-hue-panel="3" hidden>
-                <label class="toggle switch-row"><input name="HUE_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="hue.enable">Activer Hue</span></label>
+                <label class="switch-row"><input name="HUE_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="hue.enable">Activer Hue</span></label>
                 <p id="hueSummary" class="field-hint"></p>
                 <div class="wizard-nav">
-                  <button type="button" id="huePrev3" class="secondary-button" data-i18n="common.previous">Précédent</button>
-                  <button type="submit" class="primary page-save-btn" data-integration="hue" data-i18n="common.save">Enregistrer</button>
+                  <button type="button" id="huePrev3" data-i18n="common.previous">Précédent</button>
+                  <button type="submit" class="primary" data-integration="hue" data-i18n="common.save">Enregistrer</button>
                 </div>
               </div>
-              <div class="wizard-nav wizard-cancel">
-                <button type="button" id="hueCancelBtn" class="secondary-button" hidden data-i18n="common.cancel">Annuler</button>
-              </div>
+              <button type="button" id="hueCancelBtn" class="text-button" hidden data-i18n="common.cancel">Annuler</button>
             </div>
           </section>
 
           <section class="page" data-page="devices">
-            <p class="field-hint" data-i18n="devices.hint">Connecte tes propres scripts ou appareils (Raspberry Pi, ESP...) au compagnon : génère un token, colle-le dans ton script, et il apparaîtra ci-dessous une fois connecté.</p>
-
-            <h3 data-i18n="devices.createHeading">Générer un token</h3>
-            <div class="row">
+            <div class="card-column">
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="devices.connectedHeading">Appareils actuellement connectés</h3></div>
+                <ul id="devicesConnectedList" class="lamp-list"></ul>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="devices.registeredHeading">Appareils enregistrés</h3></div>
+                <ul id="devicesTokenList" class="lamp-list"></ul>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3 data-i18n="devices.createHeading">Générer un token</h3></div>
+              <p class="field-hint" data-i18n="devices.hint">Connecte tes propres scripts ou appareils (Raspberry Pi, ESP...) au compagnon : génère un token, colle-le dans ton script, et il apparaîtra dans la liste une fois connecté.</p>
               <label><span data-i18n="devices.deviceIdLabel">Identifiant</span><input id="deviceNewId" placeholder="smoke-machine"></label>
               <label><span data-i18n="devices.deviceNameLabel">Nom</span><input id="deviceNewName" placeholder="Machine à fumée"></label>
+              <div class="actions">
+                <button type="button" id="deviceGenerateBtn" class="primary" data-i18n="devices.generateButton">Générer un token</button>
+              </div>
+              <p id="devicesMessage" role="status"></p>
+              <div id="deviceNewToken" hidden>
+                <p class="field-hint" data-i18n="devices.tokenOneTimeWarning">Copie ce token maintenant : il ne sera plus jamais affiché.</p>
+                <p class="token-value" id="deviceNewTokenValue"></p>
+              </div>
             </div>
-            <button type="button" id="deviceGenerateBtn" data-i18n="devices.generateButton">Générer un token</button>
-            <p id="devicesMessage" role="status"></p>
-            <div id="deviceNewToken" class="pair-code" hidden>
-              <p data-i18n="devices.tokenOneTimeWarning">Copie ce token maintenant : il ne sera plus jamais affiché.</p>
-              <p class="token-value" id="deviceNewTokenValue"></p>
-            </div>
-
-            <h3 data-i18n="devices.registeredHeading">Appareils enregistrés</h3>
-            <ul id="devicesTokenList" class="lamp-list"></ul>
-
-            <h3 data-i18n="devices.connectedHeading">Appareils actuellement connectés</h3>
-            <ul id="devicesConnectedList" class="lamp-list"></ul>
           </section>
 
           <section class="page" data-page="settings">
-            <label class="toggle switch-row"><input id="autoLaunch" type="checkbox"><span class="switch-label-text" data-i18n="settings.autoLaunch">Lancer automatiquement avec Windows</span></label>
-
-            <h3 data-i18n="settings.heading">Localisation</h3>
-            <p class="field-hint" data-i18n="settings.languageHint">Langue de l'interface du compagnon (fenêtre et menu de la barre système).</p>
-            <label><span data-i18n="settings.language">Langue</span>
-              <select id="languageSelect">
-                <option value="system" data-i18n="settings.languageSystem">Système</option>
-                <option value="fr" data-i18n="settings.languageFr">Français</option>
-                <option value="en" data-i18n="settings.languageEn">English</option>
-              </select>
-            </label>
-
-            <h3 data-i18n="network.heading">Réseau local</h3>
-            <p class="field-hint" data-i18n="network.hint">Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d'autre à configurer : la sécurisation de l'accès et le pare-feu Windows sont gérés automatiquement.</p>
-            <label class="toggle switch-row"><input name="LAN_DEVICES_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="network.enableLabel">Autoriser les appareils LAN à se connecter</span></label>
-            <p class="field-hint" data-i18n="network.firewallHint">Windows te demandera une autorisation (fenêtre native) à l'enregistrement : c'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.</p>
-            <button type="submit" class="primary page-save-btn" data-integration="network" data-i18n="common.save">Enregistrer</button>
+            <div class="card-column">
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="settings.startupHeading">Au démarrage</h3></div>
+                <label class="switch-row"><input id="autoLaunch" type="checkbox"><span class="switch-label-text" data-i18n="settings.autoLaunch">Lancer automatiquement avec Windows</span></label>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3 id="themeHeading" data-i18n="settings.appearanceHeading">Apparence</h3></div>
+                <div class="segmented" role="group" aria-labelledby="themeHeading">
+                  <button type="button" data-theme-choice="auto" data-i18n="settings.themeAuto">Automatique</button>
+                  <button type="button" data-theme-choice="dark" data-i18n="settings.themeDark">Sombre</button>
+                  <button type="button" data-theme-choice="light" data-i18n="settings.themeLight">Clair</button>
+                </div>
+                <label><span data-i18n="settings.language">Langue</span>
+                  <select id="languageSelect">
+                    <option value="system" data-i18n="settings.languageSystem">Système</option>
+                    <option value="fr" data-i18n="settings.languageFr">Français</option>
+                    <option value="en" data-i18n="settings.languageEn">English</option>
+                  </select>
+                </label>
+                <p class="field-hint" data-i18n="settings.languageHint">Langue de l'interface du compagnon (fenêtre et menu de la barre système).</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3 data-i18n="network.heading">Réseau local</h3></div>
+              <label class="switch-row"><input name="LAN_DEVICES_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="network.enableLabel">Autoriser les appareils LAN à se connecter</span></label>
+              <p class="field-hint" data-i18n="network.hint">Active ceci pour connecter des appareils LAN (Raspberry Pi, ESP...) au compagnon — page « Appareils LAN ». Rien d'autre à configurer : la sécurisation de l'accès et le pare-feu Windows sont gérés automatiquement.</p>
+              <p class="field-hint" data-i18n="network.firewallHint">Windows te demandera une autorisation (fenêtre native) à l'enregistrement : c'est pour ouvrir automatiquement le port dans le pare-feu, sur les réseaux privés seulement (jamais sur un Wi-Fi public). Si les appareils n'arrivent pas à se connecter, vérifie que ton réseau est classé « Privé » dans Windows.</p>
+              <div class="actions">
+                <button type="submit" class="primary" data-integration="network" data-i18n="common.save">Enregistrer</button>
+              </div>
+            </div>
           </section>
         </div>
       </form>

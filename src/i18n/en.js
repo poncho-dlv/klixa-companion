@@ -56,6 +56,9 @@ export default {
     settings: { title: 'Settings', description: 'General companion settings.' }
   },
   connexion: {
+    tagline: 'Your gear, linked to your stream.',
+    taglineDetail: 'OBS, Streamer.bot, your lights and your devices, controlled from Klixa.',
+    pairHint: 'A code will show up here: you will enter it in your Klixa console.',
     pairButton: 'Link this companion',
     cancelButton: 'Cancel',
     pairInstructions: 'Go to your Klixa console, Settings then Companion, and enter this code.',
@@ -67,9 +70,11 @@ export default {
     pairingError: 'Pairing error.'
   },
   obs: {
+    heading: 'OBS connection',
     enable: 'Enable OBS'
   },
   streamerbot: {
+    heading: 'Streamer.bot connection',
     enable: 'Enable Streamer.bot',
     allowedActions: 'Actions allowed from Klixa',
     allowedActionsHint: 'One Streamer.bot action id per line (right-click the action → Copy Action Id). Empty = every action: a moderator who can create a shortcut can then run any action on this PC.'
@@ -79,6 +84,7 @@ export default {
     obsUrl: 'OBS Browser Source URL',
     copyUrl: 'Copy URL',
     copied: 'Copied',
+    previewHeading: 'Preview',
     preview: 'Open camera preview',
     previewTitle: 'Klixa — Camera preview'
   },
@@ -119,7 +125,7 @@ export default {
     }
   },
   devices: {
-    hint: 'Connect your own scripts or devices (Raspberry Pi, ESP...) to the companion: generate a token, paste it into your script, and it will show up below once connected.',
+    hint: 'Connect your own scripts or devices (Raspberry Pi, ESP...) to the companion: generate a token, paste it into your script, and it will show up in the list once connected.',
     createHeading: 'Generate a token',
     deviceIdLabel: 'Id',
     deviceNameLabel: 'Name',
@@ -141,7 +147,11 @@ export default {
   },
   settings: {
     autoLaunch: 'Launch automatically with Windows',
-    heading: 'Localization',
+    startupHeading: 'Startup',
+    appearanceHeading: 'Appearance',
+    themeAuto: 'Automatic',
+    themeDark: 'Dark',
+    themeLight: 'Light',
     languageHint: 'Language of the companion interface (window and tray menu).',
     language: 'Language',
     languageSystem: 'System',
