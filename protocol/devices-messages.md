@@ -1,4 +1,4 @@
-# Protocole — Compagnon et appareils LAN génériques (RPi, ESP...)
+# Protocole — Compagnon et appareils LAN génériques (nano-ordinateur, microcontrôleur Wi-Fi...)
 
 Connexion **WebSocket sortante**, initiée par le script/firmware du device vers le
 compagnon. Le compagnon ne se connecte jamais au device (même logique que
@@ -35,7 +35,7 @@ device concerné (code `4403`), pas seulement sa prochaine tentative de reconnex
 ## Éléments de type `light` (protocole v2)
 
 Une lampe est un élément `type: "light"` qui sait exécuter l'action `set`. Klixa la propose
-alors dans l'action « Lumière » des automatisations, à côté de Philips Hue, avec exactement les
+alors dans l'action « Lumière » des automatisations, à côté des lampes Zigbee, avec exactement les
 réglages que la lampe déclare supporter.
 
 ```json
@@ -94,7 +94,7 @@ le compagnon redémarre.
 
 `elements` = tout ce que ce device sait piloter, déclaré par le script lui-même — le
 compagnon ne connaît AUCUNE commande métier en dur pour cette intégration (contrairement
-à Hue/OBS). `name` est facultatif (défaut : le `deviceId` du token). Bornes appliquées
+à Zigbee/OBS). `name` est facultatif (défaut : le `deviceId` du token). Bornes appliquées
 côté compagnon : 20 éléments max, 20 actions max par élément, et 256 Kio par trame
 WebSocket (au-delà, la connexion du device est fermée avec le code `1009`). `params`, s'il est fourni, sert uniquement à construire un input typé côté
 admin Klixa (min/max/default) — le compagnon ne le valide pas plus loin, c'est indicatif.
@@ -196,6 +196,6 @@ WebSocket sortante peut y participer.
 
 - **Référence Python** : [`sdk/python/klixa_device_agent.py`](https://github.com/poncho-dlv/klixa-lan-devices/blob/main/sdk/python/klixa_device_agent.py)
   du dépôt klixa-lan-devices ; **référence Node.js** : `devices/smallrig/src/device-agent.js` du même dépôt.
-- **Alternative** : firmware ESP32/ESP8266 (Arduino `WebSocketsClient` + `ArduinoJson`,
+- **Alternative** : firmware de microcontrôleur Wi-Fi (bibliothèques `WebSocketsClient` + `ArduinoJson`,
   ou MicroPython) — même `hello`/`registered`/`command`/`ack`, sans changement côté
   compagnon.

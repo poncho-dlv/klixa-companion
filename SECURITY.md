@@ -13,6 +13,6 @@ Les details pourront rester confidentiels jusqu'a la publication d'un correctif.
 
 ## Perimetre
 
-Cette politique couvre le code de Klixa Companion et son service Raspberry Pi.
+Cette politique couvre le code de Klixa Companion et son service pour nano-ordinateur Linux.
 Le service cloud Klixa n'est pas distribue dans ce depot et dispose de son propre
 processus de securite.

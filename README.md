@@ -8,18 +8,18 @@ n'est pas inclus dans ce dépôt. La licence du compagnon n'accorde aucun droit
 sur les marques, services cloud ou autres produits Klixa.
 
 Agent local (hub) du projet [Klixa Live](../Overlays). Il fait le pont entre les
-intégrations **locales** (Hue, OBS, Streamer.bot, appareils LAN
+intégrations **locales** (Zigbee, OBS, Streamer.bot, appareils LAN
 génériques comme la machine à fumée…) et le serveur Klixa, **sans jamais ouvrir de
 port accessible depuis Internet** : c'est le compagnon qui initie une connexion
 WebSocket **sortante** vers le cloud, qui pousse ses commandes dans ce tuyau. Sur le
-LAN du streamer, c'est l'inverse pour les appareils génériques (RPi, ESP...) : c'est
+LAN du streamer, c'est l'inverse pour les appareils génériques (nano-ordinateur, microcontrôleur Wi-Fi...) : c'est
 le script/firmware qui se connecte AU compagnon, pas le contraire — même logique
 « le nœud le moins stable initie vers le nœud stable », un niveau plus bas.
 
 ```
-[Klixa cloud]  ◄── WS sortante ───  [Klixa Compagnon]  ◄── WS sortante ───  [RPi, ESP, script perso...]
+[Klixa cloud]  ◄── WS sortante ───  [Klixa Compagnon]  ◄── WS sortante ───  [nano-ordinateur, microcontrôleur, script perso...]
                                            │
-                                           └── [Hue, OBS, Streamer.bot] (natif, sur le LAN)
+                                           └── [Zigbee, OBS, Streamer.bot] (natif, sur le LAN)
 ```
 
 ## Composants
@@ -29,13 +29,13 @@ le script/firmware qui se connecte AU compagnon, pas le contraire — même logi
   (`device-hub.js`, path `/devices/ws`). Se déploie en app Windows (Electron).
 - **Application desktop** (`desktop/`) — enrobage Electron du compagnon, avec
   écran de configuration et pairing. Voir [desktop/README.md](desktop/README.md).
-- **Appareils LAN** — scripts et SDK pour connecter du matériel (Raspberry Pi, ESP, lampes…) au
+- **Appareils LAN** — scripts et SDK pour connecter du matériel (nano-ordinateur, microcontrôleur Wi-Fi, lampes…) au
   compagnon : dépôt séparé [klixa-lan-devices](https://github.com/poncho-dlv/klixa-lan-devices) (SDK Python de référence, machine à fumée
-  commandée par un relais, lampes SmallRig).
+  commandée par un relais, lampes LED Bluetooth Mesh).
 - **Protocole compagnon ↔ cloud** (`protocol/messages.md`) — contrat des messages
   entre le compagnon et le cloud.
 - **Protocole compagnon ↔ appareils LAN** (`protocol/devices-messages.md`) — contrat
-  générique pour tout script/firmware tiers (RPi, ESP...) qui se connecte au
+  générique pour tout script/firmware tiers (nano-ordinateur, microcontrôleur Wi-Fi...) qui se connecte au
   compagnon et s'annonce avec ses éléments pilotables.
 
 ## Développement
@@ -66,14 +66,14 @@ une diffusion publique sans avertissement SmartScreen, signer l'exécutable et
 l'installateur avec un certificat de signature de code avant publication. Voir
 [desktop/README.md](desktop/README.md) pour le parcours complet et la publication.
 
-## Lampes SmallRig : parties vers un appareil LAN
+## Lampes Bluetooth Mesh : parties vers un appareil LAN
 
-Le support des lampes SmallRig RM75 (Bluetooth Mesh, reverse engineering) **n'est plus dans le compagnon
+Le support des lampes LED Bluetooth Mesh (protocole propriétaire, reverse engineering) **n'est plus dans le compagnon
 ni dans Klixa** : il vit dans le dépôt [klixa-lan-devices](https://github.com/poncho-dlv/klixa-lan-devices)
 (`devices/smallrig`), qui expose chaque lampe comme un appareil LAN de type `light` (voir
 [protocol/devices-messages.md](protocol/devices-messages.md)).
 
-Les lampes SmallRig déjà utilisées avec une version ≤ 0.5.x sont à appairer à neuf avec ce script.
+Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à appairer à neuf avec ce script.
 
 ## Variables d'environnement
 
@@ -89,12 +89,12 @@ Les lampes SmallRig déjà utilisées avec une version ≤ 0.5.x sont à appaire
 | `PORT` | Port du serveur local (défaut 8786). |
 | `COMPANION_HOST` | Adresse d'écoute (défaut `127.0.0.1`). Utiliser `0.0.0.0` pour un accès LAN. |
 | `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire dès que l'écoute n'est pas limitée à loopback : sans lui, le compagnon refuse de démarrer. |
-| `HUE_ENABLED` | Active l'intégration Hue native (défaut true). |
-| `HUE_BRIDGE_IP` | IP du bridge Philips Hue sur le LAN (ex. `192.168.1.40`). En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
-| `HUE_APP_KEY` | Clé d'application Hue (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |
-| `HUE_LIGHT_IDS` | Lampes Hue utilisées avec Klixa (JSON ou liste séparée par virgules), choisies dans l'assistant Hue de l'app desktop (étape « Lampes »). Vide = jamais choisi : Klixa garde alors sa sélection précédente ; `[]` = choix explicite « aucune ». Klixa ne reçoit que ces lampes (commande `hue.lights`). |
-| `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50) et de requêtes Hue simultanées (5). |
-| `HUE_MAX_COMMANDS_PER_SECOND` | Écritures par seconde vers le bridge, toutes commandes confondues (10, conseil Philips). Un clignotement sur beaucoup de lampes ralentit son rythme en conséquence. |
+| `HUE_ENABLED` | Active l'intégration Zigbee native (défaut true). |
+| `HUE_BRIDGE_IP` | IP du pont Zigbee sur le LAN (ex. `192.168.1.40`). En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
+| `HUE_APP_KEY` | Clé d'application Zigbee (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |
+| `HUE_LIGHT_IDS` | Lampes Zigbee utilisées avec Klixa (JSON ou liste séparée par virgules), choisies dans l'assistant Zigbee de l'app desktop (étape « Lampes »). Vide = jamais choisi : Klixa garde alors sa sélection précédente ; `[]` = choix explicite « aucune ». Klixa ne reçoit que ces lampes (commande `hue.lights`). |
+| `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50) et de requêtes Zigbee simultanées (5). |
+| `HUE_MAX_COMMANDS_PER_SECOND` | Écritures par seconde vers le bridge, toutes commandes confondues (10, conseil du fabricant). Un clignotement sur beaucoup de lampes ralentit son rythme en conséquence. |
 | `OBS_ENABLED` | Active l'intégration OBS native (défaut true). |
 | `OBS_WS_URL` | URL obs-websocket (défaut `ws://127.0.0.1:4455`). |
 | `OBS_WS_PASSWORD` | Mot de passe obs-websocket (si activé dans OBS). |
@@ -102,7 +102,7 @@ Les lampes SmallRig déjà utilisées avec une version ≤ 0.5.x sont à appaire
 | `SB_ALLOWED_ACTIONS` | Ids d'actions Streamer.bot que Klixa peut lancer (liste, une par ligne ou séparées par des virgules). Vide = toutes (comportement historique) : un modérateur autorisé à créer un raccourci de modération peut alors lancer n'importe quelle action du PC. |
 | `SB_HOST` / `SB_PORT` / `SB_ENDPOINT` / `SB_PASSWORD` / `SB_SCHEME` | Connexion au WebSocket Streamer.bot sur le LAN (`SB_HOST` = IP du PC SB, pas 127.0.0.1 si le compagnon tourne sur une autre machine). |
 
-Le bridge Hue utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.
+Le pont Zigbee utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.
 
 ## Ajouter une intégration
 
