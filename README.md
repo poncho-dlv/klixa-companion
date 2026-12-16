@@ -70,7 +70,7 @@ l'installateur avec un certificat de signature de code avant publication. Voir
 
 Le support des lampes LED Bluetooth Mesh (protocole propriétaire, reverse engineering) **n'est plus dans le compagnon
 ni dans Klixa** : il vit dans le dépôt [klixa-lan-devices](https://github.com/poncho-dlv/klixa-lan-devices)
-(`devices/smallrig`), qui expose chaque lampe comme un appareil LAN de type `light` (voir
+(`devices/mesh-light`), qui expose chaque lampe comme un appareil LAN de type `light` (voir
 [protocol/devices-messages.md](protocol/devices-messages.md)).
 
 Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à appairer à neuf avec ce script.

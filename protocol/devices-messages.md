@@ -195,7 +195,7 @@ Le protocole n'est que WS + JSON : n'importe quel runtime capable d'ouvrir une c
 WebSocket sortante peut y participer.
 
 - **Référence Python** : [`sdk/python/klixa_device_agent.py`](https://github.com/poncho-dlv/klixa-lan-devices/blob/main/sdk/python/klixa_device_agent.py)
-  du dépôt klixa-lan-devices ; **référence Node.js** : `devices/smallrig/src/device-agent.js` du même dépôt.
+  du dépôt klixa-lan-devices ; **référence Node.js** : `devices/mesh-light/src/device-agent.js` du même dépôt.
 - **Alternative** : firmware de microcontrôleur Wi-Fi (bibliothèques `WebSocketsClient` + `ArduinoJson`,
   ou MicroPython) — même `hello`/`registered`/`command`/`ack`, sans changement côté
   compagnon.
