@@ -98,26 +98,26 @@ Fichiers principaux : `src/local-server.js`, `src/config.js`, `docker-compose.ym
 
 Critère de validation : aucune commande locale ne peut être déclenchée anonymement sur une installation de production.
 
-### 8. Encadrer les cibles Zigbee — priorité moyenne
+### 8. Encadrer les cibles du bridge Hue — priorité moyenne
 
 - [x] Désactiver par défaut la surcharge de `bridgeIp` et `appKey` par le cloud.
 - [x] Ajouter l’option explicite `HUE_ALLOW_PAYLOAD_CREDENTIALS` et limiter toute cible à une IP privée.
 - [x] Refuser les noms d’hôte, IP publiques et formats inattendus.
-- [x] Documenter explicitement la désactivation de la validation TLS du pont Zigbee.
+- [x] Documenter explicitement la désactivation de la validation TLS du bridge Hue.
 - [x] Ajouter des tests de validation IPv4, IPv6, publique et nom d’hôte.
 
 Fichier principal : `src/integrations/hue.js`
 
 Critère de validation : une commande cloud ne peut pas transformer le compagnon en relais vers une cible interne arbitraire.
 
-### 9. Borner le parallélisme Zigbee — priorité faible
+### 9. Borner le parallélisme vers le bridge Hue — priorité faible
 
 - [x] Limiter le nombre de lampes accepté par commande (50 par défaut, 200 maximum configurable).
 - [x] Dédupliquer et normaliser les identifiants de lampes.
 - [x] Limiter le nombre de requêtes simultanées (5 par défaut, 20 maximum configurable).
 - [x] Toujours tenter la restauration de chaque lampe après une erreur de clignotement.
 - [x] Tester la normalisation et le plafond de concurrence.
-- [ ] Ajouter un test HTTP Zigbee simulant des erreurs partielles de restauration.
+- [ ] Ajouter un test HTTP du bridge Hue simulant des erreurs partielles de restauration.
 
 Fichier principal : `src/integrations/hue.js`
 

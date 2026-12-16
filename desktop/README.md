@@ -13,7 +13,7 @@
    `desktop/main.js`). Aucun champ de l'IHM ne la change : seule la cle
    `CLOUD_PAIR_URL` du `config.json` du compagnon, editee a la main (self-host, tests),
    la surcharge ; `https://` est exige (`http://` seulement vers la boucle locale).
-3. Une fois connecte, les sections d'integration (OBS, Streamer.bot, Zigbee)
+3. Une fois connecte, les sections d'integration (OBS, Streamer.bot, Philips Hue)
    apparaissent ; verifier les reglages puis enregistrer. La section « Machine a
    fumee » ne s'affiche que si la feature tenant correspondante est activee cote
    Klixa (Instance Admin, desactivee par defaut — materiel physique, opt-in

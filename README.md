@@ -8,7 +8,7 @@ n'est pas inclus dans ce dépôt. La licence du compagnon n'accorde aucun droit
 sur les marques, services cloud ou autres produits Klixa.
 
 Agent local (hub) du projet [Klixa Live](../Overlays). Il fait le pont entre les
-intégrations **locales** (Zigbee, OBS, Streamer.bot, appareils LAN
+intégrations **locales** (lampes Zigbee via un bridge Hue, OBS, Streamer.bot, appareils LAN
 génériques comme la machine à fumée…) et le serveur Klixa, **sans jamais ouvrir de
 port accessible depuis Internet** : c'est le compagnon qui initie une connexion
 WebSocket **sortante** vers le cloud, qui pousse ses commandes dans ce tuyau. Sur le
@@ -19,7 +19,7 @@ le script/firmware qui se connecte AU compagnon, pas le contraire — même logi
 ```
 [Klixa cloud]  ◄── WS sortante ───  [Klixa Compagnon]  ◄── WS sortante ───  [nano-ordinateur, microcontrôleur, script perso...]
                                            │
-                                           └── [Zigbee, OBS, Streamer.bot] (natif, sur le LAN)
+                                           └── [bridge Hue, OBS, Streamer.bot] (natif, sur le LAN)
 ```
 
 ## Composants
@@ -89,11 +89,11 @@ Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à a
 | `PORT` | Port du serveur local (défaut 8786). |
 | `COMPANION_HOST` | Adresse d'écoute (défaut `127.0.0.1`). Utiliser `0.0.0.0` pour un accès LAN. |
 | `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire dès que l'écoute n'est pas limitée à loopback : sans lui, le compagnon refuse de démarrer. |
-| `HUE_ENABLED` | Active l'intégration Zigbee native (défaut true). |
-| `HUE_BRIDGE_IP` | IP du pont Zigbee sur le LAN (ex. `192.168.1.40`). En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
-| `HUE_APP_KEY` | Clé d'application Zigbee (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |
-| `HUE_LIGHT_IDS` | Lampes Zigbee utilisées avec Klixa (JSON ou liste séparée par virgules), choisies dans l'assistant Zigbee de l'app desktop (étape « Lampes »). Vide = jamais choisi : Klixa garde alors sa sélection précédente ; `[]` = choix explicite « aucune ». Klixa ne reçoit que ces lampes (commande `hue.lights`). |
-| `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50) et de requêtes Zigbee simultanées (5). |
+| `HUE_ENABLED` | Active l'intégration native du bridge Hue (défaut true). |
+| `HUE_BRIDGE_IP` | IP du bridge Hue sur le LAN (ex. `192.168.1.40`) : le pont Zigbee qui pilote les lampes, Philips Hue ou d'autres marques (IKEA, Innr…) appairées à ce bridge. Les autres ponts ou coordinateurs Zigbee ne sont pas pris en charge. En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
+| `HUE_APP_KEY` | Clé d'application du bridge Hue (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |
+| `HUE_LIGHT_IDS` | Lampes Zigbee utilisées avec Klixa (JSON ou liste séparée par virgules), choisies dans l'assistant Philips Hue de l'app desktop (étape « Lampes »). Vide = jamais choisi : Klixa garde alors sa sélection précédente ; `[]` = choix explicite « aucune ». Klixa ne reçoit que ces lampes (commande `hue.lights`). |
+| `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50) et de requêtes simultanées vers le bridge (5). |
 | `HUE_MAX_COMMANDS_PER_SECOND` | Écritures par seconde vers le bridge, toutes commandes confondues (10, conseil du fabricant). Un clignotement sur beaucoup de lampes ralentit son rythme en conséquence. |
 | `OBS_ENABLED` | Active l'intégration OBS native (défaut true). |
 | `OBS_WS_URL` | URL obs-websocket (défaut `ws://127.0.0.1:4455`). |
@@ -102,7 +102,7 @@ Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à a
 | `SB_ALLOWED_ACTIONS` | Ids d'actions Streamer.bot que Klixa peut lancer (liste, une par ligne ou séparées par des virgules). Vide = toutes (comportement historique) : un modérateur autorisé à créer un raccourci de modération peut alors lancer n'importe quelle action du PC. |
 | `SB_HOST` / `SB_PORT` / `SB_ENDPOINT` / `SB_PASSWORD` / `SB_SCHEME` | Connexion au WebSocket Streamer.bot sur le LAN (`SB_HOST` = IP du PC SB, pas 127.0.0.1 si le compagnon tourne sur une autre machine). |
 
-Le pont Zigbee utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.
+Le bridge Hue utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.
 
 ## Ajouter une intégration
 
