@@ -7,9 +7,9 @@ Le service cloud Klixa auquel il peut se connecter est un produit distinct et
 n'est pas inclus dans ce dépôt. La licence du compagnon n'accorde aucun droit
 sur les marques, services cloud ou autres produits Klixa.
 
-Agent local (hub) du projet [Klixa Live](../Overlays). Il fait le pont entre les
-intégrations **locales** (lampes Zigbee via un bridge Hue, OBS, Streamer.bot, appareils LAN
-génériques comme la machine à fumée…) et le serveur Klixa, **sans jamais ouvrir de
+Agent local (hub) du projet [Klixa Live](https://klixa.live). Il fait le pont entre les
+intégrations **locales** (lampes Zigbee via un bridge Hue, OBS, Streamer.bot, skins caméra,
+appareils LAN génériques comme la machine à fumée…) et le serveur Klixa, **sans jamais ouvrir de
 port accessible depuis Internet** : c'est le compagnon qui initie une connexion
 WebSocket **sortante** vers le cloud, qui pousse ses commandes dans ce tuyau. Sur le
 LAN du streamer, c'est l'inverse pour les appareils génériques (nano-ordinateur, microcontrôleur Wi-Fi...) : c'est
@@ -37,6 +37,10 @@ le script/firmware qui se connecte AU compagnon, pas le contraire — même logi
 - **Protocole compagnon ↔ appareils LAN** (`protocol/devices-messages.md`) — contrat
   générique pour tout script/firmware tiers (nano-ordinateur, microcontrôleur Wi-Fi...) qui se connecte au
   compagnon et s'annonce avec ses éléments pilotables.
+- **Skins caméra** (`src/integrations/camskin*`) — page locale (suivi du visage et
+  du corps, skins comme Grenouille, Chat, Dragon…) servie sur
+  `http://127.0.0.1:4777/`, à ajouter comme Source navigateur dans OBS. Klixa
+  choisit le skin via les commandes `camskin.*`.
 
 ## Développement
 
@@ -66,6 +70,24 @@ une diffusion publique sans avertissement SmartScreen, signer l'exécutable et
 l'installateur avec un certificat de signature de code avant publication. Voir
 [desktop/README.md](desktop/README.md) pour le parcours complet et la publication.
 
+### Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
+
+- Committers and reviewers: [poncho-dlv](https://github.com/poncho-dlv)
+- Approvers: [poncho-dlv](https://github.com/poncho-dlv)
+
+Only the Windows installer built by the public `Build` GitHub Actions workflow from a
+tagged commit of this repository is signed. Every release is approved manually before
+signing.
+
+Privacy policy: this program will not transfer any information to other networked
+systems unless specifically requested by the user or the person installing or
+operating it. The companion only connects to the Klixa cloud once the user pairs it
+with their account; see the [Klixa privacy policy](https://klixa.live/privacy).
+Update checks contact GitHub Releases.
+
 ## Lampes Bluetooth Mesh : parties vers un appareil LAN
 
 Le support des lampes LED Bluetooth Mesh (protocole propriétaire, reverse engineering) **n'est plus dans le compagnon
@@ -91,6 +113,7 @@ Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à a
 | `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire dès que l'écoute n'est pas limitée à loopback : sans lui, le compagnon refuse de démarrer. |
 | `HUE_ENABLED` | Active l'intégration native du bridge Hue (défaut true). |
 | `HUE_BRIDGE_IP` | IP du bridge Hue sur le LAN (ex. `192.168.1.40`) : le pont Zigbee qui pilote les lampes, Philips Hue ou d'autres marques (IKEA, Innr…) appairées à ce bridge. Les autres ponts ou coordinateurs Zigbee ne sont pas pris en charge. En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
+| `HUE_BRIDGE_PORT` | Port HTTPS du bridge Hue (défaut 443). |
 | `HUE_APP_KEY` | Clé d'application du bridge Hue (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |
 | `HUE_LIGHT_IDS` | Lampes Zigbee utilisées avec Klixa (JSON ou liste séparée par virgules), choisies dans l'assistant Philips Hue de l'app desktop (étape « Lampes »). Vide = jamais choisi : Klixa garde alors sa sélection précédente ; `[]` = choix explicite « aucune ». Klixa ne reçoit que ces lampes (commande `hue.lights`). |
 | `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50) et de requêtes simultanées vers le bridge (5). |
@@ -101,6 +124,8 @@ Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à a
 | `SB_ENABLED` | Active le pont Streamer.bot (défaut true). |
 | `SB_ALLOWED_ACTIONS` | Ids d'actions Streamer.bot que Klixa peut lancer (liste, une par ligne ou séparées par des virgules). Vide = toutes (comportement historique) : un modérateur autorisé à créer un raccourci de modération peut alors lancer n'importe quelle action du PC. |
 | `SB_HOST` / `SB_PORT` / `SB_ENDPOINT` / `SB_PASSWORD` / `SB_SCHEME` | Connexion au WebSocket Streamer.bot sur le LAN (`SB_HOST` = IP du PC SB, pas 127.0.0.1 si le compagnon tourne sur une autre machine). |
+| `CAMSKIN_ENABLED` | Active la page locale des skins caméra (défaut true). |
+| `CAMSKIN_PORT` | Port de cette page, écoute sur loopback uniquement (défaut 4777) : c'est le port de l'URL à coller dans OBS. |
 
 Le bridge Hue utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.
 
