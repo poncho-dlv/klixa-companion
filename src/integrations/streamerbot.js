@@ -2,6 +2,7 @@ import { StreamerbotClient } from '@streamerbot/client';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
 import { userError } from '../public-error.js';
+import { requiredString } from '../payload.js';
 
 const log = createLogger('streamerbot');
 
@@ -130,11 +131,9 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
     });
   }
 
-  connect();
 
   async function action(payload = {}) {
-    const actionId = String(payload.actionId || payload.id || '').trim();
-    if (!actionId) throw userError(t('errors.streamerbotMissingActionId'));
+    const actionId = requiredString(payload, ['actionId', 'id'], t('errors.streamerbotMissingActionId'));
     // Liste locale d'actions autorisées : Klixa (ou un modérateur, via un raccourci à
     // l'actionId libre) ne lance alors que celles-là, même si le serveur l'accepte.
     if (allowedActions.size > 0 && !allowedActions.has(actionId)) {
@@ -153,6 +152,10 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
     healthcheck: async () => {
       if (!connected) throw userError(t('errors.streamerbotNotConnected'));
       return { connected };
+    },
+    // Appelé par le registre une fois l'intégration acceptée (jamais à la construction).
+    start() {
+      if (!client) connect();
     },
     stop() {
       stopped = true;

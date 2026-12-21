@@ -126,3 +126,29 @@ test('deux reconfigurations sérialisées ne laissent aucune instance orpheline'
   assert.equal(created, 3);
   assert.deepEqual([...live].map((instance) => instance.n), [3]);
 });
+
+test('register démarre une intégration acceptée, jamais une intégration refusée', async () => {
+  const registry = createIntegrationRegistry();
+  const started = [];
+  registry.register({ id: 'obs', commands: { 'obs.a': async () => ({}) }, start: () => { started.push('obs-1'); } });
+  assert.deepEqual(started, ['obs-1']);
+  // Id déjà pris, puis commande en double : refusées avant tout démarrage.
+  assert.throws(() => registry.register({ id: 'obs', start: () => { started.push('obs-2'); } }), /déjà enregistrée/);
+  assert.throws(
+    () => registry.register({ id: 'autre', commands: { 'autre.b': async () => ({}), 'obs.a': async () => ({}) }, start: () => { started.push('autre'); } }),
+    /Commande en double/
+  );
+  assert.deepEqual(started, ['obs-1']);
+  // Le refus n'a rien laissé à moitié enregistré : ni l'intégration, ni sa première commande.
+  assert.deepEqual(registry.listCommands(), ['obs.a']);
+  assert.doesNotThrow(() => registry.register({ id: 'autre', commands: { 'autre.b': async () => ({}) } }));
+});
+
+test('un démarrage en échec (exception ou promesse rejetée) laisse l’intégration enregistrée', async () => {
+  const registry = createIntegrationRegistry();
+  assert.doesNotThrow(() => registry.register({ id: 'a', commands: { 'a.x': async () => 1 }, start: () => { throw new Error('port pris'); } }));
+  assert.doesNotThrow(() => registry.register({ id: 'b', commands: { 'b.x': async () => 2 }, start: async () => { throw new Error('OBS absent'); } }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await registry.dispatch('a.x', {}), 1);
+  assert.equal(await registry.dispatch('b.x', {}), 2);
+});

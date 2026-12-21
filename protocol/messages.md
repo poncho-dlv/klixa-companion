@@ -69,6 +69,11 @@ ou un chemin : l'`ack` porte alors un message générique et le code `INTERNAL_E
 détail reste dans les logs du compagnon. Même règle pour `POST /commands/*` et `/health`
 sur le serveur local.
 
+Un `payload` qui n'est pas un objet JSON (absent = `{}`), ou un champ texte attendu qui
+n'est pas du texte (un nombre est accepté et converti), est refusé avant la commande avec
+le code `INVALID_PAYLOAD` ; ce code sert aussi aux autres paramètres invalides (lampes,
+couleur).
+
 ### `event` (remontée d'un event local)
 ```json
 { "type": "event", "payload": { "event": { "source": "Obs", "type": "SceneChanged" }, "data": { "scene": { "sceneName": "Ingame" } } } }
