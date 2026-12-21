@@ -62,8 +62,11 @@ garde-fous sont donc AVANT la publication, dans `Publish release`
    lint, tests + couverture, knip, jscpd, `npm audit`), puis l'installeur Windows, construit
    avec un token en LECTURE seule et `persist-credentials: false` (le `GITHUB_TOKEN` ne
    reste pas sur le disque pendant `npm ci`) ;
-3. `publish` : seul job avec `contents: write` ; il n'installe aucune dependance npm et ne
-   fait que publier l'artefact construit en 2 (`gh release create`, ou upload + publication
+3. `sign-update` : signe l'installeur avec la cle ed25519 (environnement GitHub `release`,
+   seul job a voir le secret) et ecrit `klixaSignature` dans `latest.yml`, apres avoir
+   verifie la signature avec la cle publique embarquee (voir plus bas) ;
+4. `publish` : seul job avec `contents: write` ; il n'installe aucune dependance npm et ne
+   fait que publier l'artefact signe en 3 (`gh release create`, ou upload + publication
    si la release existe deja, brouillon prepare a la main compris).
 
 Les actions des workflows sont epinglees par SHA (tag en commentaire) ; Dependabot
