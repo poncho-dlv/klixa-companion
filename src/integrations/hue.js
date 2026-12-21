@@ -2,6 +2,8 @@ import https from 'node:https';
 import net from 'node:net';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
+import { userError } from '../public-error.js';
+import { invalidPayload } from '../payload.js';
 import { clamp, createRateLimiter, forEachLightTolerant, isHexColor, mapWithConcurrency, MAX_HOLD_MS, normalizeLightIds } from './light-utils.js';
 import { createLightEffectCoordinator } from './light-effects.js';
 
@@ -126,7 +128,7 @@ export function isPrivateBridgeIp(value) {
 
 function assertPrivateBridgeIp(bridgeIp) {
   if (!isPrivateBridgeIp(bridgeIp)) {
-    throw new Error(t('errors.hueBridgeIpMustBePrivate'));
+    throw userError(t('errors.hueBridgeIpMustBePrivate'));
   }
 }
 
@@ -160,12 +162,12 @@ function hueRequest(bridgeIp, bridgePort, appKey, method, path, body) {
           if (res.statusCode >= 200 && res.statusCode < 300) {
             try { resolve(content ? JSON.parse(content) : {}); } catch { resolve(content); }
           } else {
-            reject(new Error(t('errors.hueHttpError', { status: res.statusCode, text: content })));
+            reject(userError(t('errors.hueHttpError', { status: res.statusCode, text: content })));
           }
         });
       }
     );
-    req.on('timeout', () => req.destroy(new Error(t('errors.hueTimeout'))));
+    req.on('timeout', () => req.destroy(userError(t('errors.hueTimeout'))));
     req.on('error', reject);
     if (data) req.write(data);
     req.end();
@@ -180,7 +182,7 @@ function hueRequest(bridgeIp, bridgePort, appKey, method, path, body) {
 // au cloud, uniquement persistée localement par l'appelant).
 export async function registerHueBridge(bridgeIp, bridgePort = 443, devicetype = 'Klixa#companion') {
   const ip = String(bridgeIp || '').trim();
-  if (!ip) throw new Error(t('errors.hueBridgeIpMissing'));
+  if (!ip) throw userError(t('errors.hueBridgeIpMissing'));
   assertPrivateBridgeIp(ip);
 
   const res = await hueRequest(ip, bridgePort, '', 'POST', '/api', { devicetype: String(devicetype || 'Klixa#companion').trim() });
@@ -194,9 +196,9 @@ export async function registerHueBridge(bridgeIp, bridgePort = 443, devicetype =
 
   const failure = entries.find((e) => e?.error);
   if (failure?.error?.type === 101) {
-    throw new Error(t('errors.huePressButton'));
+    throw userError(t('errors.huePressButton'));
   }
-  throw new Error(t('errors.hueUnexpectedResponse'));
+  throw userError(t('errors.hueUnexpectedResponse'));
 }
 
 /**
@@ -249,7 +251,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
     const bridgePort = Number.parseInt(hueConfig.bridgePort, 10) || 443;
     const appKey = String(hueConfig.appKey || '').trim();
     if (!bridgeIp || !appKey) {
-      throw new Error(t('errors.hueNotConfigured'));
+      throw userError(t('errors.hueNotConfigured'));
     }
     assertPrivateBridgeIp(bridgeIp);
     return { bridgeIp, bridgePort, appKey };
@@ -344,7 +346,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
       const targets = lightIds.filter((id) => blink.origins.get(id));
       const skipped = lightIds.filter((id) => !blink.origins.get(id));
       for (const id of skipped) log.warn(`Clignotement ignoré pour ${id} : état d'origine illisible`);
-      if (targets.length === 0) throw new Error(t('errors.hueNoReachableLight'));
+      if (targets.length === 0) throw userError(t('errors.hueNoReachableLight'));
       // Une phase écrit chaque lampe une fois : elle dure au moins le temps que le limiteur
       // laisse passer ces N écritures, sinon les phases s'empileraient dans sa file (lampes
       // en retard sur le rythme, et clignotement qui déborde de son créneau).
@@ -404,12 +406,12 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
     const creds = resolveCredentials();
 
     const lightIds = normalizeLightIds(payload.lightIds ?? payload.hueLightIds);
-    if (lightIds.length === 0) throw new Error(t('errors.hueNoTargetLight'));
-    if (lightIds.length > maxLights) throw new Error(t('errors.hueTooManyLights', { count: lightIds.length, max: maxLights }));
+    if (lightIds.length === 0) throw invalidPayload(t('errors.hueNoTargetLight'));
+    if (lightIds.length > maxLights) throw invalidPayload(t('errors.hueTooManyLights', { count: lightIds.length, max: maxLights }));
     // Les ids CLIP v2 sont des UUID : rien d'autre ne part dans le chemin (`..` viserait une
     // autre ressource du bridge, `encodeURIComponent` le laisse passer).
     const invalidId = lightIds.find((id) => !HUE_LIGHT_ID_PATTERN.test(id));
-    if (invalidId) throw new Error(t('errors.hueInvalidLightId', { id: invalidId }));
+    if (invalidId) throw invalidPayload(t('errors.hueInvalidLightId', { id: invalidId }));
 
     const transitionMs = clamp(payload.transitionMs ?? payload.hueTransitionMs, 0, 10000, DEFAULTS.transitionMs);
 
@@ -451,7 +453,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
       return { lights: lightIds.length, on: true, ...failedIds(outcome) };
     }
 
-    if (!isHexColor(hex)) throw new Error(t('errors.hueInvalidColor', { color: hex }));
+    if (!isHexColor(hex)) throw invalidPayload(t('errors.hueInvalidColor', { color: hex }));
 
     const xy = hexToXy(hex);
     const brightness = clamp(payload.brightness ?? payload.hueBrightness, 1, 100, DEFAULTS.brightness);

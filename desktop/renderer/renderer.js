@@ -580,8 +580,9 @@ hueDiscoverBtn.addEventListener('click', discoverHueLamps);
 hueReconfigureBtn.addEventListener('click', startHueWizard);
 hueCancelBtn.addEventListener('click', cancelHueWizard);
 
-// Ligne de liste avec action : vignette, nom et précision l'un sous l'autre, bouton à droite.
-function lampRow({ title, meta, buttonLabel, onClick }) {
+// Ligne de liste : vignette, nom et précision. `stacked` les place l'un sous l'autre
+// (lignes avec action), sinon côte à côte.
+function lampLine({ title, meta, stacked }) {
   const li = document.createElement('li');
   li.className = 'lamp-row';
   const line = document.createElement('div');
@@ -592,10 +593,21 @@ function lampRow({ title, meta, buttonLabel, onClick }) {
   const metaEl = document.createElement('span');
   metaEl.className = 'lamp-meta';
   metaEl.textContent = meta;
-  const text = document.createElement('div');
-  text.className = 'lamp-text';
-  text.append(titleEl, metaEl);
-  line.append(createTile('plug', 'blue'), text);
+  if (stacked) {
+    const text = document.createElement('div');
+    text.className = 'lamp-text';
+    text.append(titleEl, metaEl);
+    line.append(createTile('plug', 'blue'), text);
+  } else {
+    line.append(createTile('plug', 'blue'), titleEl, metaEl);
+  }
+  li.appendChild(line);
+  return { li, line };
+}
+
+// Ligne de liste avec action : vignette, nom et précision l'un sous l'autre, bouton à droite.
+function lampRow({ title, meta, buttonLabel, onClick }) {
+  const { li, line } = lampLine({ title, meta, stacked: true });
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = buttonLabel;
@@ -604,7 +616,6 @@ function lampRow({ title, meta, buttonLabel, onClick }) {
   actions.className = 'lamp-actions';
   actions.appendChild(button);
   line.appendChild(actions);
-  li.appendChild(line);
   return li;
 }
 
@@ -665,22 +676,11 @@ function renderConnectedDevices() {
     devicesConnectedList.appendChild(li);
     return;
   }
-  // Pas de lampRow() ici : cette liste n'a aucune action par ligne (contrairement aux
-  // tokens ci-dessus), lampRow impose un bouton qu'il faudrait sinon masquer après coup.
+  // lampLine() et pas lampRow() : cette liste n'a aucune action par ligne (contrairement
+  // aux tokens ci-dessus).
   for (const device of lastConnectedDevices) {
-    const li = document.createElement('li');
-    li.className = 'lamp-row';
-    const line = document.createElement('div');
-    line.className = 'lamp-line';
-    const titleEl = document.createElement('span');
-    titleEl.className = 'lamp-label';
-    titleEl.textContent = device.name || device.deviceId;
-    const metaEl = document.createElement('span');
-    metaEl.className = 'lamp-meta';
     const elementLabels = (device.elements || []).map((el) => el.name || el.id).join(', ');
-    metaEl.textContent = elementLabels || t('devices.noElements');
-    line.append(createTile('plug', 'blue'), titleEl, metaEl);
-    li.appendChild(line);
+    const { li } = lampLine({ title: device.name || device.deviceId, meta: elementLabels || t('devices.noElements'), stacked: false });
     devicesConnectedList.appendChild(li);
   }
 }

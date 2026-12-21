@@ -8,12 +8,12 @@ import { readFileSync } from 'node:fs';
 /** Version la plus récente que ce compagnon sait parler (envoyée à l'upgrade). */
 export const COMPANION_PROTOCOL_VERSION = 1;
 /** Version la plus ancienne qu'il accepte encore côté serveur (serveur trop vieux sinon). */
-export const MIN_SERVER_PROTOCOL_VERSION = 1;
+const MIN_SERVER_PROTOCOL_VERSION = 1;
 /** Fermeture du cloud : compagnon trop ancien pour ce serveur (calqué sur HTTP 426). */
 export const OUTDATED_CLOSE_CODE = 4426;
 
-export const PROTOCOL_HEADER = 'x-klixa-companion-protocol';
-export const APP_VERSION_HEADER = 'x-klixa-companion-version';
+const PROTOCOL_HEADER = 'x-klixa-companion-protocol';
+const APP_VERSION_HEADER = 'x-klixa-companion-version';
 
 function readPackageVersion() {
   try {

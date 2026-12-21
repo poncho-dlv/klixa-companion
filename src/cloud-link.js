@@ -1,5 +1,7 @@
 import { WebSocket } from 'ws';
 import { createLogger } from './logger.js';
+import { toPublicError } from './public-error.js';
+import { positiveOr } from './bounds.js';
 import {
   APP_VERSION,
   COMPANION_PROTOCOL_VERSION,
@@ -92,6 +94,14 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
   // qui suit est alors signalée comme incompatibilité, pas comme une coupure.
   let serverTooOld = false;
   const appVersion = config.appVersion || APP_VERSION;
+  // Dernière garde (config.js borne déjà la saisie) : un délai nul ou négatif ferait
+  // reconnecter en boucle, un maximum sous le minimum casserait le backoff.
+  const minDelayMs = positiveOr(config.reconnect?.minDelayMs, 1000);
+  const reconnectConfig = {
+    ...config.reconnect,
+    minDelayMs,
+    maxDelayMs: Math.max(minDelayMs, positiveOr(config.reconnect?.maxDelayMs, 30000)),
+  };
   const commandDeduplicator = createCommandDeduplicator();
 
   // Une coupure suivie d'une reconnexion réussie avant ce délai reste invisible pour
@@ -110,7 +120,7 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
     disconnectTimer = setTimeout(() => {
       disconnectTimer = null;
       onCloudStatus({ connected: false, features: {} });
-    }, config.reconnect.minDelayMs);
+    }, reconnectConfig.minDelayMs);
     disconnectTimer.unref?.();
   }
 
@@ -122,7 +132,7 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
       maxDelayMs,
       authRetryMs = AUTH_RETRY_DELAY_MS,
       versionRetryMs = VERSION_RETRY_DELAY_MS,
-    } = config.reconnect;
+    } = reconnectConfig;
     // Token refusé : on réessaie quand même, mais rarement (le cloud a pu être
     // restauré), plutôt que d'ouvrir une connexion TLS par seconde indéfiniment.
     const delay = versionMismatch
@@ -193,8 +203,8 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
         const result = await registry.dispatch(name, payload, { source: 'cloud' });
         return { type: 'ack', id, ok: true, result };
       } catch (err) {
-        log.error(`Échec commande ${name}`, err.message);
-        return { type: 'ack', id, ok: false, error: err.message, code: err.code };
+        log.error(`Échec commande ${name}`, err?.message || String(err));
+        return { type: 'ack', id, ok: false, ...toPublicError(err) };
       }
     });
     send(ack);
@@ -223,7 +233,7 @@ export function createCloudLink(config, registry, { onCloudStatus = () => {} } =
       log.info('Liaison cloud établie');
       stopHeartbeat?.();
       stopHeartbeat = createWebSocketHeartbeat(ws, {
-        intervalMs: config.heartbeatMs || 30000,
+        intervalMs: positiveOr(config.heartbeatMs, 30000),
         onTimeout: () => {
           log.warn('Heartbeat cloud expiré — reconnexion');
           ws.terminate();

@@ -2,6 +2,8 @@
 // et les actions qui vont avec. Branché sur l'intégration OBS (obs.js) qui fournit l'appel
 // obs-websocket borné (`call`), l'état de connexion et la révision.
 import { t } from '../i18n/core.js';
+import { userError } from '../public-error.js';
+import { invalidPayload, optionalString, requiredString } from '../payload.js';
 
 // Plafonds : une scène très chargée ne doit pas produire une réponse énorme.
 const MAX_ITEMS = 150;
@@ -137,15 +139,9 @@ export function buildStreamHealth(stream, stats, bitrateKbps) {
 /** Volume en dB borné à la plage d'OBS (pur) ; NaN → erreur. */
 export function clampVolumeDb(value) {
   const db = Number(value);
-  if (!Number.isFinite(db)) throw new Error(t('errors.obsInvalidVolume'));
+  if (value === null || value === '' || typeof value === 'boolean' || !Number.isFinite(db)) throw invalidPayload(t('errors.obsInvalidVolume'));
   return Math.min(MAX_DB, Math.max(MIN_DB, db));
 }
-
-const requireText = (value, errorKey) => {
-  const text = String(value ?? '').trim();
-  if (!text) throw new Error(t(errorKey));
-  return text;
-};
 
 /**
  * Commandes de la Régie.
@@ -162,9 +158,7 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
 
   const ensureConnected = () => {
     if (isConnected()) return;
-    const error = new Error(t('errors.obsNotConnected'));
-    error.code = 'OBS_NOT_CONNECTED';
-    throw error;
+    throw userError(t('errors.obsNotConnected'), 'OBS_NOT_CONNECTED');
   };
 
   async function readTree(sceneName) {
@@ -234,7 +228,7 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
   // obs.get-regie-state — tout ce que montre la Régie pour la scène à l'antenne.
   async function getRegieState(payload = {}) {
     ensureConnected();
-    const overlayBase = String(payload.overlayBase || '').trim();
+    const overlayBase = optionalString(payload, 'overlayBase');
     const revision = getRevision();
     const [{ sceneName }, special, { inputs }] = await Promise.all([
       call('GetCurrentProgramScene'),
@@ -289,8 +283,8 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
   // Le serveur a validé la scène et la source ; ici on retrouve les éléments qui la portent.
   async function setSceneItemEnabled(payload = {}) {
     ensureConnected();
-    const sceneName = requireText(payload.sceneName, 'errors.obsMissingSceneName');
-    const sourceName = requireText(payload.sourceName, 'errors.obsMissingSourceName');
+    const sceneName = requiredString(payload, 'sceneName', t('errors.obsMissingSceneName'));
+    const sourceName = requiredString(payload, 'sourceName', t('errors.obsMissingSourceName'));
     const enabled = payload.enabled !== false;
     const { sceneItems, groupChildren } = await readTree(sceneName);
     const targets = [
@@ -299,7 +293,7 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
         .filter((item) => item?.sourceName === sourceName)
         .map((item) => ({ sceneName: group, id: item.sceneItemId })))
     ];
-    if (!targets.length) throw new Error(t('errors.obsSourceNotInScene', { source: sourceName, scene: sceneName }));
+    if (!targets.length) throw userError(t('errors.obsSourceNotInScene', { source: sourceName, scene: sceneName }));
     for (const target of targets) {
       await call('SetSceneItemEnabled', { sceneName: target.sceneName, sceneItemId: num(target.id), sceneItemEnabled: enabled });
     }
@@ -309,7 +303,7 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
   // obs.set-input-mute — coupe ou rétablit le son d'une entrée.
   async function setInputMute(payload = {}) {
     ensureConnected();
-    const inputName = requireText(payload.inputName, 'errors.obsMissingInputName');
+    const inputName = requiredString(payload, 'inputName', t('errors.obsMissingInputName'));
     const muted = payload.muted === true;
     await call('SetInputMute', { inputName, inputMuted: muted });
     return { inputName, muted };
@@ -318,7 +312,7 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
   // obs.set-input-volume — règle le volume d'une entrée, en dB.
   async function setInputVolume(payload = {}) {
     ensureConnected();
-    const inputName = requireText(payload.inputName, 'errors.obsMissingInputName');
+    const inputName = requiredString(payload, 'inputName', t('errors.obsMissingInputName'));
     const volumeDb = clampVolumeDb(payload.volumeDb);
     await call('SetInputVolume', { inputName, inputVolumeDb: volumeDb });
     return { inputName, volumeDb };

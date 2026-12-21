@@ -7,7 +7,7 @@ import { createIntegrationRegistry } from '../src/integration-registry.js';
 
 async function start(options, cfg = {}) {
   const integration = createCamskinIntegration({ port: 0, ...cfg }, options);
-  await integration.ready;
+  await integration.start();
   return integration;
 }
 
@@ -299,6 +299,7 @@ test('un port deja pris fait echouer le healthcheck sans lever a la creation', a
   const first = await start();
   try {
     const second = createCamskinIntegration({ port: first.port });
+    await assert.rejects(second.start(), { code: 'EADDRINUSE' });
     await assert.rejects(second.healthcheck());
     await second.stop();
   } finally {

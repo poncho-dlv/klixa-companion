@@ -65,5 +65,7 @@ test('clampVolumeDb : bornes d’OBS, valeur invalide refusée', () => {
   assert.equal(clampVolumeDb(-8.2), -8.2);
   assert.equal(clampVolumeDb(-500), -100);
   assert.equal(clampVolumeDb(40), 26);
-  assert.throws(() => clampVolumeDb('abc'));
+  assert.throws(() => clampVolumeDb('abc'), (err) => err.code === 'INVALID_PAYLOAD' && err.expose === true);
+  // Absent ou vide ne vaut pas 0 dB (plein volume) : refusé.
+  for (const value of [undefined, null, '', true]) assert.throws(() => clampVolumeDb(value));
 });

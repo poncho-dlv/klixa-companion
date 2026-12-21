@@ -341,24 +341,8 @@ lib.export_glb(os.path.join(lib.ROOT, "assets", "camskin", "skins", "dragon"), "
 
 # --- Apercu : pose de repos (bras le long du corps), de face, de trois-quarts et de dos --------------
 if lib.RENDER_DIR:
-    scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x = 900
-    scene.render.resolution_y = 900
-    scene.world = bpy.data.worlds.new("w")
-    scene.world.use_nodes = True
-    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.33, 0.38, 0.45, 1)
-    for name, loc, energy in (("key", (60, -120, 80), 60000), ("fill", (-110, -60, 20), 22000), ("back", (0, 130, 60), 30000)):
-        light = bpy.data.objects.new(name, bpy.data.lights.new(name, "POINT"))
-        light.data.energy = energy
-        light.location = loc
-        scene.collection.objects.link(light)
-    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-    cam.data.type = "ORTHO"
-    cam.data.ortho_scale = 150
-    scene.collection.objects.link(cam)
-    scene.camera = cam
-    os.makedirs(lib.RENDER_DIR, exist_ok=True)
+    lights = (("key", (60, -120, 80), 60000), ("fill", (-110, -60, 20), 22000), ("back", (0, 130, 60), 30000))
+    scene, cam = lib.setup_render((900, 900), lights, ortho_scale=150)
     centre = Vector((0, 0, -18))
     for label, yaw in (("face", 0), ("trois-quarts", 35), ("dos", 180)):
         yr = math.radians(yaw)

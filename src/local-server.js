@@ -4,6 +4,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createLogger } from './logger.js';
 import { DEVICES_WS_PATH } from './device-hub.js';
 import { parseRequestUrl } from './ws-safety.js';
+import { toPublicError, toPublicHealth, userError } from './public-error.js';
 
 const log = createLogger('local-server');
 const MAX_BODY_BYTES = 64 * 1024;
@@ -16,24 +17,18 @@ export function readBody(req, maxBytes = MAX_BODY_BYTES) {
     if (declaredLength !== undefined) {
       const length = Number(declaredLength);
       if (!Number.isSafeInteger(length) || length < 0) {
-        const error = new Error('Content-Length invalide');
-        error.code = 'INVALID_CONTENT_LENGTH';
-        reject(error);
+        reject(userError('Content-Length invalide', 'INVALID_CONTENT_LENGTH'));
         return;
       }
       if (length > maxBytes) {
-        const error = new Error('Corps de requête trop volumineux');
-        error.code = 'PAYLOAD_TOO_LARGE';
-        reject(error);
+        reject(userError('Corps de requête trop volumineux', 'PAYLOAD_TOO_LARGE'));
         return;
       }
     }
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > maxBytes) {
-        const error = new Error('Corps de requête trop volumineux');
-        error.code = 'PAYLOAD_TOO_LARGE';
-        reject(error);
+        reject(userError('Corps de requête trop volumineux', 'PAYLOAD_TOO_LARGE'));
         req.removeAllListeners('data');
         req.resume();
         return;
@@ -43,9 +38,7 @@ export function readBody(req, maxBytes = MAX_BODY_BYTES) {
     req.on('end', () => resolve(Buffer.concat(chunks).toString() || '{}'));
     req.on('error', reject);
     req.on('aborted', () => {
-      const error = new Error('Requête interrompue');
-      error.code = 'REQUEST_ABORTED';
-      reject(error);
+      reject(userError('Requête interrompue', 'REQUEST_ABORTED'));
     });
   });
 }
@@ -159,7 +152,7 @@ export function createLocalServer(config, registry, { deviceHub, onError } = {})
       if (req.method === 'GET' && url.pathname === '/health') {
         const integrations = await registry.healthcheck();
         const ok = integrationsAreHealthy(integrations);
-        json(res, ok ? 200 : 503, { ok, commands: registry.listCommands(), integrations });
+        json(res, ok ? 200 : 503, { ok, commands: registry.listCommands(), integrations: toPublicHealth(integrations) });
         return;
       }
 
@@ -177,22 +170,23 @@ export function createLocalServer(config, registry, { deviceHub, onError } = {})
           const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413
             : err.code === 'REQUEST_ABORTED' ? 408
               : 400;
-          json(res, status, { ok: false, error: err.code ? err.message : 'JSON invalide' });
+          json(res, status, { ok: false, error: err.expose ? err.message : 'JSON invalide' });
           return;
         }
         try {
           const result = await registry.dispatch(match[1], payload);
           json(res, 200, { ok: true, result });
         } catch (err) {
-          json(res, err.code === 'UNKNOWN_COMMAND' ? 404 : 500, { ok: false, error: err.message });
+          if (!err?.expose) log.error(`Échec commande locale ${match[1]}`, err?.message || String(err));
+          json(res, err?.code === 'UNKNOWN_COMMAND' ? 404 : 500, { ok: false, ...toPublicError(err) });
         }
         return;
       }
 
       json(res, 404, { ok: false, error: 'Route inconnue' });
     } catch (err) {
-      log.error('Erreur serveur local', err.message);
-      json(res, 500, { ok: false, error: err.message });
+      log.error('Erreur serveur local', err?.message || String(err));
+      json(res, 500, { ok: false, ...toPublicError(err) });
     }
   });
   server.requestTimeout = 10000;

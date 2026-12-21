@@ -1,4 +1,5 @@
 import { t } from '../i18n/core.js';
+import { requiredString } from '../payload.js';
 import { createDeviceLightController } from '../device-light.js';
 
 // Portée locale pour la gestion des tokens (génération/révocation/liste) : seul le
@@ -29,14 +30,19 @@ export function createDevicesIntegration(hub, tokenStore) {
     id: 'devices',
     commands: {
       'devices.list': async () => ({ devices: hub.list() }),
-      'devices.trigger': async ({ deviceId, elementId, action, payload, data } = {}) => {
-        if (!deviceId || !elementId || !action) throw new Error(t('errors.deviceTriggerMissingFields'));
-        return hub.trigger(deviceId, elementId, action, { payload, data });
+      'devices.trigger': async (params) => {
+        const missing = t('errors.deviceTriggerMissingFields');
+        const deviceId = requiredString(params, 'deviceId', missing);
+        const elementId = requiredString(params, 'elementId', missing);
+        const action = requiredString(params, 'action', missing);
+        return hub.trigger(deviceId, elementId, action, { payload: params.payload, data: params.data });
       },
       // Lampe d'appareil (élément `light`, protocole v2) : état + maintien/restauration gérés ici.
-      'devices.setLight': async ({ deviceId, elementId, state, holdMs } = {}) => {
-        if (!deviceId || !elementId) throw new Error(t('errors.deviceTriggerMissingFields'));
-        return lights.setLight({ deviceId, elementId, state, holdMs });
+      'devices.setLight': async (params) => {
+        const missing = t('errors.deviceTriggerMissingFields');
+        const deviceId = requiredString(params, 'deviceId', missing);
+        const elementId = requiredString(params, 'elementId', missing);
+        return lights.setLight({ deviceId, elementId, state: params.state, holdMs: params.holdMs });
       },
       'devices.listTokens': async () => ({ tokens: tokenStore.list() }),
       'devices.generateToken': async ({ deviceId, name } = {}) => tokenStore.generate(deviceId, name),

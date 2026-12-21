@@ -27,16 +27,7 @@ lib.init_scene({
 UPPER_LEN, FORE_LEN, NECK_LEN = 28.0, 26.0, 14.0
 
 
-def join(objs, name):
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in objs:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
-    bpy.ops.object.join()
-    obj = bpy.context.view_layer.objects.active
-    obj.name = name
-    obj.data.name = name
-    return obj
+join = lib.join_objects
 
 
 # --- Torse : rond, ventre pale a l'avant (+Z), taches sombres sur le dos (-Z) -------------------
@@ -94,24 +85,7 @@ for part in (torso, neck, upper, fore, hand, shoulder, elbow, wrist):
 lib.export_glb(os.path.join(lib.ROOT, "assets", "camskin", "skins", "frog"), "frog-body.glb")
 
 if lib.RENDER_DIR:
-    scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x = 1600
-    scene.render.resolution_y = 700
-    scene.world = bpy.data.worlds.new("w")
-    scene.world.use_nodes = True
-    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.33, 0.38, 0.45, 1)
-    for name, loc, energy in (("key", (20, -60, 60), 9000), ("fill", (-60, -30, 20), 3500)):
-        light = bpy.data.objects.new(name, bpy.data.lights.new(name, "POINT"))
-        light.data.energy = energy
-        light.location = loc
-        scene.collection.objects.link(light)
-    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-    cam.data.type = "ORTHO"
-    cam.data.ortho_scale = 190
-    scene.collection.objects.link(cam)
-    scene.camera = cam
-    os.makedirs(lib.RENDER_DIR, exist_ok=True)
+    scene, cam = lib.setup_render((1600, 700), (("key", (20, -60, 60), 9000), ("fill", (-60, -30, 20), 3500)), ortho_scale=190)
     centre = Vector((10, 0, 22))
     cam.location = centre + Vector((0, -200, 0))
     cam.rotation_euler = (centre - cam.location).to_track_quat("-Z", "Y").to_euler()

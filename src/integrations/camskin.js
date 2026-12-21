@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
+import { userError } from '../public-error.js';
 import { isAllowedOrigin, isAllowedRequestHost } from '../local-server.js';
 import { ignoreSocketErrors, parseRequestUrl } from '../ws-safety.js';
 import { SKINS } from './camskin/web/skins.js';
@@ -99,7 +100,7 @@ export function normalizeSkin(value) {
   const skin = String(value).trim().toLowerCase();
   if (skin === '' || skin === 'none') return null;
   if (!Object.hasOwn(SKINS, skin)) {
-    const error = new Error(t('errors.camskinUnknownSkin', { skin }));
+    const error = userError(t('errors.camskinUnknownSkin', { skin }));
     error.code = 'INVALID_SKIN';
     throw error;
   }
@@ -111,7 +112,7 @@ export function normalizeDuration(value) {
   if (value === undefined || value === null || value === '') return 0;
   const ms = Number(value);
   if (!Number.isInteger(ms) || ms < 0 || ms > MAX_DURATION_MS) {
-    const error = new Error(t('errors.camskinInvalidDuration', { max: MAX_DURATION_MS }));
+    const error = userError(t('errors.camskinInvalidDuration', { max: MAX_DURATION_MS }));
     error.code = 'INVALID_DURATION';
     throw error;
   }
@@ -389,18 +390,26 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
   });
 
   const port = Number.isInteger(cfg.port) ? cfg.port : 4777;
-  const ready = new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => {
-      server.removeListener('error', reject);
-      server.on('error', (err) => log.error('Serveur skins camera en erreur', err.message));
-      log.info(`Skins camera : overlay OBS sur http://127.0.0.1:${server.address().port}/`);
-      resolve();
+  // Écoute ouverte par start(), que le registre appelle une fois l'intégration acceptée.
+  let ready = null;
+  let stopped = false;
+  function start() {
+    if (ready) return ready;
+    if (stopped) return Promise.reject(new Error('Serveur skins camera arrêté'));
+    ready = new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => {
+        server.removeListener('error', reject);
+        server.on('error', (err) => log.error('Serveur skins camera en erreur', err.message));
+        log.info(`Skins camera : overlay OBS sur http://127.0.0.1:${server.address().port}/`);
+        resolve();
+      });
     });
-  });
-  // Un echec de bind (port pris) ne doit pas faire tomber le compagnon : il est remonte
-  // par le healthcheck, l'integration reste enregistree mais inactive.
-  ready.catch((err) => log.error('Serveur skins camera non demarre', err.message));
+    // Un echec de bind (port pris) ne doit pas faire tomber le compagnon : il est remonte
+    // par le healthcheck, l'integration reste enregistree mais inactive.
+    ready.catch((err) => log.error('Serveur skins camera non demarre', err.message));
+    return ready;
+  }
 
   function currentPort() {
     return server.listening ? server.address().port : port;
@@ -408,7 +417,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
 
   return {
     id: 'camskin',
-    ready,
+    start,
     get port() {
       return currentPort();
     },
@@ -428,10 +437,12 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       'camskin.list-skins': async () => ({ skins: listSkins() })
     },
     healthcheck: async () => {
+      if (!ready) throw new Error('Serveur skins camera non démarré');
       await ready;
       return { port: currentPort(), overlays: overlays.size, trackers: trackers.size, skin: state.skin };
     },
     async stop() {
+      stopped = true;
       clearTimer();
       // Reconfiguration ou désactivation pendant un skin actif : sans ce retrait, l'hôte
       // garde la fenêtre de suivi (et la webcam) ouverte, et la nouvelle instance, qui

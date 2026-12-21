@@ -3,7 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocketServer } from 'ws';
-import { createStreamerbotIntegration } from '../src/integrations/streamerbot.js';
+import { createStreamerbotIntegration as createIntegration } from '../src/integrations/streamerbot.js';
+
+// Hors registre, rien n'appelle start() : ces tests portent sur une intégration démarrée.
+function createStreamerbotIntegration(...args) {
+  const sb = createIntegration(...args);
+  sb.start();
+  return sb;
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

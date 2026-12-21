@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { t } from './i18n/core.js';
+import { userError } from './public-error.js';
 
 // Préfixe identifiable (support/debug), distinct de kxc_ (control-access côté cloud) et
 // de COMPANION_TOKEN — trois secrets différents, jamais interchangeables.
@@ -114,8 +115,8 @@ export function createDeviceTokenStore({ initialJson = '', onChange } = {}) {
    */
   async function generate(deviceId, name) {
     const id = String(deviceId || '').trim();
-    if (!isValidDeviceId(id)) throw new Error(t('errors.deviceIdInvalid'));
-    if (recordsById.has(id)) throw new Error(t('errors.deviceIdAlreadyExists', { deviceId: id }));
+    if (!isValidDeviceId(id)) throw userError(t('errors.deviceIdInvalid'));
+    if (recordsById.has(id)) throw userError(t('errors.deviceIdAlreadyExists', { deviceId: id }));
 
     const token = generateTokenValue();
     const tokenHash = hashDeviceToken(token);

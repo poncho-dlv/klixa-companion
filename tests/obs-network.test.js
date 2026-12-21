@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { WebSocketServer } from 'ws';
 import { encode, decode } from '@msgpack/msgpack';
 import { createObsIntegration, composeSceneItemTransform } from '../src/integrations/obs.js';
+import { toPublicError } from '../src/public-error.js';
 
 const BASE = 'https://overlays.klixa.live';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -60,6 +61,7 @@ async function createFakeObs(handlers = {}) {
 
 async function connectedObs(fake, config = {}, deps = {}) {
   const obs = createObsIntegration({ url: fake.url, ...config }, deps);
+  obs.start();
   await waitFor(() => obs.healthcheck().then(() => true, () => false));
   return obs;
 }
@@ -298,4 +300,32 @@ test('composeSceneItemTransform : ancrage centré et rognage du parent, parent t
   assert.equal(bounded.boundsType, 'OBS_BOUNDS_SCALE_INNER');
   // Rotations qui s'annulent : l'enfant reste écarté (rotation non nulle).
   assert.notEqual(composeSceneItemTransform(transform({ rotation: 90 }), transform({ rotation: -90 })).rotation, 0);
+});
+
+test('OBS : une requête refusée par OBS garde son commentaire pour le streamer (erreur exposée)', async () => {
+  const fake = await createFakeObs({});
+  const obs = await connectedObs(fake);
+  try {
+    const error = await obs.commands['obs.sync-overlay-token']({ overlayToken: 'bon', overlayBase: BASE }).then(() => null, (err) => err);
+    assert.ok(error, 'la commande doit échouer');
+    assert.deepEqual(toPublicError(error), { error: 'inconnu', code: 'OBS_REQUEST_FAILED' });
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : la construction n’ouvre aucune connexion, start() la lance', async () => {
+  const fake = await createFakeObs({});
+  const obs = createObsIntegration({ url: fake.url });
+  try {
+    await sleep(150);
+    assert.equal(fake.connections(), 0, 'aucune connexion avant start()');
+    obs.start();
+    await waitFor(() => obs.healthcheck().then(() => true, () => false));
+    assert.equal(fake.connections(), 1);
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
 });

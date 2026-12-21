@@ -62,6 +62,17 @@ commandes connues. `tenantId` vaut `TENANT_ID` (souvent vide) et `token` reprend
 ```json
 { "type": "ack", "id": "<id-commande>", "ok": false, "error": "...", "code": "UNKNOWN_COMMAND" }
 ```
+`error` n'est renvoyé tel quel que s'il s'agit d'un message écrit pour l'utilisateur
+(intégration non connectée, paramètre invalide, refus d'OBS, erreur annoncée par un
+appareil...). Toute autre erreur (système, bibliothèque, bug) peut porter une IP du LAN
+ou un chemin : l'`ack` porte alors un message générique et le code `INTERNAL_ERROR`, le
+détail reste dans les logs du compagnon. Même règle pour `POST /commands/*` et `/health`
+sur le serveur local.
+
+Un `payload` qui n'est pas un objet JSON (absent = `{}`), ou un champ texte attendu qui
+n'est pas du texte (un nombre est accepté et converti), est refusé avant la commande avec
+le code `INVALID_PAYLOAD` ; ce code sert aussi aux autres paramètres invalides (lampes,
+couleur).
 
 ### `event` (remontée d'un event local)
 ```json

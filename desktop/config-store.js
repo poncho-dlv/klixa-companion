@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import electron from 'electron';
+import { atomicWriteFile } from '../src/atomic-file.js';
 
 const { safeStorage } = electron;
 
@@ -9,16 +9,6 @@ const { safeStorage } = electron;
 const LEGACY_MESH_STATE_KEY = 'SMALLRIG_MESH_STATE';
 
 const secretKeys = new Set(['COMPANION_TOKEN', 'OBS_WS_PASSWORD', 'SB_PASSWORD', 'HUE_APP_KEY', 'COMPANION_LOCAL_TOKEN']);
-
-function fsyncDirectory(directory) {
-  if (process.platform === 'win32') return;
-  const descriptor = fs.openSync(directory, 'r');
-  try {
-    fs.fsyncSync(descriptor);
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
 
 export class ConfigStore {
   constructor(userDataPath, { storage = safeStorage } = {}) {
@@ -79,29 +69,9 @@ export class ConfigStore {
   }
 
   save(value) {
-    const directory = path.dirname(this.file);
-    fs.mkdirSync(directory, { recursive: true });
     const stored = { ...value };
     for (const key of secretKeys) stored[key] = this.#encrypt(key, stored[key]);
-
-    const serialized = `${JSON.stringify(stored, null, 2)}\n`;
-    const temporaryFile = path.join(directory, `.${path.basename(this.file)}.${process.pid}.${randomUUID()}.tmp`);
-    let descriptor;
-    try {
-      descriptor = fs.openSync(temporaryFile, 'wx', 0o600);
-      fs.writeFileSync(descriptor, serialized, 'utf8');
-      fs.fsyncSync(descriptor);
-      fs.closeSync(descriptor);
-      descriptor = undefined;
-      fs.renameSync(temporaryFile, this.file);
-      fsyncDirectory(directory);
-    } catch (error) {
-      if (descriptor !== undefined) {
-        try { fs.closeSync(descriptor); } catch { /* déjà fermé */ }
-      }
-      try { fs.unlinkSync(temporaryFile); } catch { /* rien à nettoyer */ }
-      throw error;
-    }
+    atomicWriteFile(this.file, `${JSON.stringify(stored, null, 2)}\n`);
   }
 
   #encrypt(key, value = '') {

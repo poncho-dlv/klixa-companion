@@ -115,6 +115,16 @@ function patchSkinMaterial(material, uniforms) {
   material.needsUpdate = true;
 }
 
+// Peau texturee d'un maillage du manifeste : un materiau par maillage, et le decalage
+// d'origine (position dans la scene) garde la texture continue entre les pieces.
+function applySkinTexture(entry, node, sceneInverse) {
+  const texture = entry.manifest.texture;
+  if (!texture || !node.isMesh || !texture.materials.includes(node.material?.name)) return;
+  const offset = new THREE.Vector3().setFromMatrixPosition(sceneInverse.clone().multiply(node.matrixWorld));
+  node.material = node.material.clone();
+  patchSkinMaterial(node.material, { ...entry.textureUniforms, uSkinOffset: { value: offset } });
+}
+
 /**
  * @param {{ canvas?: HTMLCanvasElement }} [options]
  * @returns {{ canvas: HTMLCanvasElement, render: Function, clear: () => void, getManifest: Function,
@@ -222,12 +232,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
         // Os deplaces loin de la pose de repos : le volume englobant d'origine ne vaut plus rien.
         if (node.isSkinnedMesh) node.frustumCulled = false;
         if (BODY_SINGLE.includes(node.name) || BODY_PAIRED.includes(node.name)) templates[node.name] = node;
-        const texture = entry.manifest.texture;
-        if (texture && node.isMesh && texture.materials.includes(node.material?.name)) {
-          const offset = new THREE.Vector3().setFromMatrixPosition(sceneInverse.clone().multiply(node.matrixWorld));
-          node.material = node.material.clone();
-          patchSkinMaterial(node.material, { ...entry.textureUniforms, uSkinOffset: { value: offset } });
-        }
+        applySkinTexture(entry, node, sceneInverse);
       });
       // Corps skinne : un maillage continu attache a des os sans parent (`Torso`, `Neck`, `UpperArmL`...). Le
       // moteur place chaque os comme il placait une piece rigide ; la peau suit, sans noeuds d'articulation.
@@ -583,13 +588,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
         for (const [side, name] of eyeNodes) {
           if (name && node.name === name) entry.eyes.push({ side, node, rest: node.quaternion.clone() });
         }
-        const texture = entry.manifest.texture;
-        if (texture && node.isMesh && texture.materials.includes(node.material?.name)) {
-          // Un materiau par maillage : le decalage d'origine garde la texture continue entre pieces.
-          const offset = new THREE.Vector3().setFromMatrixPosition(sceneInverse.clone().multiply(node.matrixWorld));
-          node.material = node.material.clone();
-          patchSkinMaterial(node.material, { ...entry.textureUniforms, uSkinOffset: { value: offset } });
-        }
+        applySkinTexture(entry, node, sceneInverse);
         const dict = node.morphTargetDictionary;
         if (!dict || !node.morphTargetInfluences) return;
         for (const [name, index] of Object.entries(dict)) {

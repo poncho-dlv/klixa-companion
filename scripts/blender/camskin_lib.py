@@ -201,14 +201,7 @@ def merge_blend(objs, name, voxel=0.3, iterations=7, keep_y=None):
     ces raccords ; les sommets a la hauteur `keep_y` (bord de la bouche, qui doit rester net pour
     la couture avec la machoire) ne bougent pas.
     """
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in objs:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
-    bpy.ops.object.join()
-    obj = bpy.context.view_layer.objects.active
-    obj.name = name
-    obj.data.name = name
+    obj = join_objects(objs, name)
     mod = obj.modifiers.new("union", "REMESH")
     mod.mode = "VOXEL"
     mod.voxel_size = voxel
@@ -523,6 +516,11 @@ def build_lofted_head(name, rings, commissure, mats, back_pole, tip_z, upper_seg
         for index, w in enumerate(values):
             if w > 0:
                 vg.add([index], w, "REPLACE")
+    return subdivide_smooth(obj, subdiv)
+
+
+def subdivide_smooth(obj, subdiv):
+    """Applique `subdiv` niveaux de subdivision (0 = aucun) puis un ombrage lisse ; rend `obj`."""
     if subdiv:
         bpy.context.view_layer.objects.active = obj
         mod = obj.modifiers.new("subdiv", "SUBSURF")
@@ -716,13 +714,7 @@ def build_tube(name, rings, mats, around=12, subdiv=2, cap=0.6):
         for bone, value in w.items():
             if value > 0:
                 (obj.vertex_groups.get(bone) or obj.vertex_groups.new(name=bone)).add([index], value, "REPLACE")
-    if subdiv:
-        bpy.context.view_layer.objects.active = obj
-        mod = obj.modifiers.new("subdiv", "SUBSURF")
-        mod.levels = subdiv
-        bpy.ops.object.modifier_apply(modifier=mod.name)
-    obj.data.polygons.foreach_set("use_smooth", [True] * len(obj.data.polygons))
-    return obj
+    return subdivide_smooth(obj, subdiv)
 
 
 def rigid(obj, bone):
@@ -765,32 +757,42 @@ def export_glb(out_dir, filename):
     print("EXPORT", path, os.path.getsize(path), "octets")
 
 
-def render_previews(prefix, jaw, jaw_deg=22, views=None, dist=62):
-    """Rend des apercus PNG (Eevee) dans --render DOSSIER ; `--hide prefixe` masque des objets."""
-    if not RENDER_DIR:
-        return
+def setup_render(resolution, lights, lens=None, ortho_scale=None):
+    """Prepare le rendu d'apercus (Eevee, fond gris-bleu) : `lights` = (nom, position, energie) de lampes
+    ponctuelles ; camera perspective (`lens`) ou orthographique (`ortho_scale`). Rend (scene, camera)."""
     os.makedirs(RENDER_DIR, exist_ok=True)
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x = 640
-    scene.render.resolution_y = 640
+    scene.render.resolution_x, scene.render.resolution_y = resolution
     scene.render.film_transparent = False
     scene.world = bpy.data.worlds.new("w")
     scene.world.use_nodes = True
     scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.33, 0.38, 0.45, 1)
-    for name, loc, energy in (("key", (14, -16, 18), 2500), ("fill", (-16, -8, 6), 900)):
+    for name, loc, energy in lights:
         light = bpy.data.objects.new(name, bpy.data.lights.new(name, "POINT"))
         light.data.energy = energy
         light.location = loc
         scene.collection.objects.link(light)
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+    if ortho_scale:
+        cam.data.type = "ORTHO"
+        cam.data.ortho_scale = ortho_scale
+    elif lens:
+        cam.data.lens = lens
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    return scene, cam
+
+
+def render_previews(prefix, jaw, jaw_deg=22, views=None, dist=62):
+    """Rend des apercus PNG (Eevee) dans --render DOSSIER ; `--hide prefixe` masque des objets."""
+    if not RENDER_DIR:
+        return
     if HIDE:
         for o in bpy.data.objects:
             if o.name.startswith(HIDE):
                 o.hide_render = True
-    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-    cam.data.lens = 70
-    scene.collection.objects.link(cam)
-    scene.camera = cam
+    scene, cam = setup_render((640, 640), (("key", (14, -16, 18), 2500), ("fill", (-16, -8, 6), 900)), lens=70)
     target = Vector((0, 0, 4))
     for label, yaw, pitch, open_deg in views or (("face", 0, 0, 0), ("trois-quarts", 35, 8, 0), ("bouche", 0, 0, jaw_deg), ("profil", 85, 0, 0)):
         yr, pr = math.radians(yaw), math.radians(pitch)

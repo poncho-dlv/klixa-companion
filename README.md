@@ -98,15 +98,16 @@ Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à a
 | -------- | ----------- |
 | `CLOUD_WS_URL` | URL WS du serveur Klixa (`wss://<host>/companion/ws`). Vide = mode local seul. |
 | `COMPANION_TOKEN` | Token d'auth dédié, généré côté Klixa (Paramètres → Compagnon). Distinct du token overlay. Le serveur en déduit le tenant. |
-| `PORT` | Port du serveur local (défaut 8786). |
+| `PORT` | Port du serveur local (défaut 8786). Un port hors de 1 à 65535 retombe sur le défaut, comme `HUE_BRIDGE_PORT`, `SB_PORT` et `CAMSKIN_PORT`. |
 | `COMPANION_HOST` | Adresse d'écoute (défaut `127.0.0.1`). Utiliser `0.0.0.0` pour un accès LAN. |
+| `LOG_FORMAT` | Vide = logs en texte lisible (défaut) ; `json` = une ligne JSON par entrée (`ts`, `level`, `scope`, `msg`, `extra`), pour un collecteur de logs en mode headless. |
 | `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire dès que l'écoute n'est pas limitée à loopback : sans lui, le compagnon refuse de démarrer. |
 | `HUE_ENABLED` | Active l'intégration native du bridge Hue (défaut true). |
 | `HUE_BRIDGE_IP` | IP du bridge Hue sur le LAN (ex. `192.168.1.40`) : le pont Zigbee qui pilote les lampes, Philips Hue ou d'autres marques (IKEA, Innr…) appairées à ce bridge. Les autres ponts ou coordinateurs Zigbee ne sont pas pris en charge. En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |
 | `HUE_BRIDGE_PORT` | Port HTTPS du bridge Hue (défaut 443). |
 | `HUE_APP_KEY` | Clé d'application du bridge Hue (`hue-application-key`), obtenue par appairage. Jamais fournie par le cloud. |
 | `HUE_LIGHT_IDS` | Lampes Zigbee utilisées avec Klixa (JSON ou liste séparée par virgules), choisies dans l'assistant Philips Hue de l'app desktop (étape « Lampes »). Vide = jamais choisi : Klixa garde alors sa sélection précédente ; `[]` = choix explicite « aucune ». Klixa ne reçoit que ces lampes (commande `hue.lights`). |
-| `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50) et de requêtes simultanées vers le bridge (5). |
+| `HUE_MAX_LIGHTS` / `HUE_CONCURRENCY` | Limite de lampes par commande (50, entre 1 et 200) et de requêtes simultanées vers le bridge (5, entre 1 et 20). |
 | `HUE_MAX_COMMANDS_PER_SECOND` | Écritures par seconde vers le bridge, toutes commandes confondues (10, conseil du fabricant). Un clignotement sur beaucoup de lampes ralentit son rythme en conséquence. |
 | `OBS_ENABLED` | Active l'intégration OBS native (défaut true). |
 | `OBS_WS_URL` | URL obs-websocket (défaut `ws://127.0.0.1:4455`). |

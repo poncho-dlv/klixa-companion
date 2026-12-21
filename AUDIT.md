@@ -29,7 +29,7 @@ Critère de validation : aucune URL d’une autre origine ne peut recevoir le to
 - [x] Valider et borner `Content-Length` dans le service Python.
 - [x] Ajouter des délais de lecture raisonnables.
 - [x] Tester les corps trop grands et les longueurs invalides.
-- [ ] Tester les corps tronqués sur les serveurs HTTP complets.
+- [x] Tester les corps tronqués sur les serveurs HTTP complets. (2026-12-21 : `tests/public-error.test.js`, côté Node ; le service Python `rpi/` n'est plus dans ce dépôt.)
 
 Fichiers principaux : `src/local-server.js`, `rpi/smoke_service.py`
 
@@ -55,7 +55,7 @@ Critère de validation : une même commande physique, notamment `smoke.trigger`,
 - [x] Prévoir une échéance maximale d’arrêt de cinq secondes.
 - [x] Retirer l’appel immédiat à `process.exit(0)`.
 - [x] Tester qu’un échec d’arrêt n’empêche pas les autres intégrations de se fermer.
-- [ ] Ajouter un test de processus complet pendant une reconnexion et une commande en cours.
+- [x] Ajouter un test de processus complet pendant une reconnexion et une commande en cours. (2026-12-21 : `tests/runtime.test.js`, `startCompanion()` contre un faux serveur Klixa et un faux appareil LAN : commande en cours pendant une coupure, rejeu sans double exécution, arrêt avec une commande en suspens.)
 
 Fichiers principaux : `src/index.js`, `src/integration-registry.js`, `src/integrations/obs.js`, `src/integrations/streamerbot.js`
 
@@ -117,7 +117,7 @@ Critère de validation : une commande cloud ne peut pas transformer le compagnon
 - [x] Limiter le nombre de requêtes simultanées (5 par défaut, 20 maximum configurable).
 - [x] Toujours tenter la restauration de chaque lampe après une erreur de clignotement.
 - [x] Tester la normalisation et le plafond de concurrence.
-- [ ] Ajouter un test HTTP du bridge Hue simulant des erreurs partielles de restauration.
+- [x] Ajouter un test du bridge Hue simulant des erreurs partielles de restauration. (2026-12-21 : `tests/hue-effects.test.js`, faux bridge injecté à la place du client HTTPS, pas de vrai serveur HTTP.)
 
 Fichier principal : `src/integrations/hue.js`
 
@@ -137,12 +137,14 @@ Critère de validation : deux builds basés sur le même lockfile installent les
 
 ## Améliorations transversales
 
-- [ ] Centraliser la validation des payloads et les erreurs typées.
-- [ ] Éviter de démarrer les connexions réseau directement dans les constructeurs d’intégration.
-- [ ] Ajouter des tests d’intégration pour le serveur HTTP, le cloud WebSocket et le service GPIO.
-- [ ] Structurer les logs en JSON en production.
-- [ ] Ne pas exposer directement aux clients les erreurs internes sensibles.
-- [ ] Valider les bornes de configuration, notamment les délais de reconnexion et les durées min/max.
+État vérifié dans le code le 2026-12-21.
+
+- [x] Centraliser la validation des payloads et les erreurs typées. (2026-12-21 : `src/payload.js` ; le registre refuse tout payload qui n'est pas un objet, OBS, Streamer.bot et les appareils lisent leurs champs texte avec `requiredString`/`optionalString`, et les erreurs de forme portent le code `INVALID_PAYLOAD`. Les règles métier (couleurs, lampes, durées) restent dans chaque intégration.)
+- [x] Éviter de démarrer les connexions réseau directement dans les constructeurs d’intégration. (2026-12-21 : OBS, Streamer.bot et CamSkin exposent `start()`, appelé par le registre une fois l'intégration acceptée ; une intégration refusée n'ouvre aucune connexion, et un refus ne laisse plus rien d'enregistré à moitié.)
+- [x] Ajouter des tests d’intégration pour le serveur HTTP, le cloud WebSocket et le service GPIO. (Serveur local et lien cloud testés contre de vrais serveurs sur 127.0.0.1 ; le service GPIO n'est plus dans ce dépôt.)
+- [x] Structurer les logs en JSON en production. (2026-12-21 : `LOG_FORMAT=json`, une ligne JSON par entrée ; le texte reste le défaut, notamment pour le fichier de l'app de bureau.)
+- [x] Ne pas exposer directement aux clients les erreurs internes sensibles. (2026-12-21 : seules les erreurs marquées `expose` par `userError()` sortent telles quelles vers l'ACK cloud, `POST /commands/*` et `/health` ; les autres deviennent `INTERNAL_ERROR` et restent au log. Tests : `tests/public-error.test.js`, `tests/obs-network.test.js`.)
+- [x] Valider les bornes de configuration, notamment les délais de reconnexion et les durées min/max. (2026-12-21 : `src/bounds.js` ; `config.js` borne délais, heartbeat, ports, limites Hue et appareils, maximum de reconnexion jamais sous le minimum ; lien cloud, OBS et hub d'appareils refusent un délai nul ou négatif. Les durées des commandes étaient déjà bornées par les intégrations.)
 
 ## Commandes de vérification
 
