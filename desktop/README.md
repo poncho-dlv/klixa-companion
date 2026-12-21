@@ -73,11 +73,22 @@ Publier une nouvelle version : incrementer `version` dans `package.json`, commit
 pousser un tag `vX.Y.Z` correspondant. Si l'upload echoue, relancer `Publish release`
 depuis l'onglet Actions avec le tag concerne (les gates sont rejouees).
 
-**Installeur non signe pour l'instant** (pas de certificat) : SmartScreen avertit a
-l'installation, et electron-updater n'est configure pour verifier aucune signature. Quand
-un certificat sera disponible : renseigner `build.win.signtoolOptions.publisherName` (pour
-qu'electron-updater verifie la signature avant d'installer), et si la signature se fait
-APRES electron-builder (SignPath), regenerer `latest.yml` et le blockmap sur l'exe signe.
+**Signature des mises a jour (ed25519)** : le job `sign-update` de `release.yml` signe
+l'installeur avec notre cle privee (secret `UPDATE_SIGNING_KEY` de l'environnement GitHub
+`release`, reserve aux tags `v*`) et ecrit la signature dans `latest.yml` (champ
+`klixaSignature`). Avant d'installer une mise a jour, l'app recalcule le SHA-512 de
+l'installeur et verifie la signature avec la cle publique de `desktop/update-public-key.js`
+(`desktop/update-signature.js`, branche via `verifyUpdateCodeSignature` ; le
+`publisherName` de `build.publish` sert seulement a ce qu'electron-updater appelle ce hook).
+Toute mise a jour non signee ou mal signee est refusee (log « Mise a jour refusee »). La
+cle privee est aussi sauvegardee hors depot chez le mainteneur : la perdre bloquerait les
+mises a jour automatiques de tous les compagnons installes. Ne jamais regenerer la paire
+(`scripts/generate-update-keys.mjs` le refuse si une cle publique existe deja).
+
+**Pas de signature Authenticode** (pas de certificat) : SmartScreen avertit a
+l'installation. Si un certificat arrive et que la signature se fait APRES electron-builder,
+regenerer `latest.yml` et le blockmap sur l'exe signe AVANT `sign-update`, mettre
+`publisherName` au nom du certificat et appeler aussi le verificateur par defaut dans le hook.
 
 **Fuses Electron** (`build.electronFuses` dans `package.json`, poses par electron-builder) :
 `runAsNode`, `NODE_OPTIONS` et `--inspect` desactives (l'exe ne peut pas servir a executer

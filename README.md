@@ -70,19 +70,9 @@ une diffusion publique sans avertissement SmartScreen, signer l'exécutable et
 l'installateur avec un certificat de signature de code avant publication. Voir
 [desktop/README.md](desktop/README.md) pour le parcours complet et la publication.
 
-### Code signing policy
+### Privacy policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/).
-
-- Committers and reviewers: [poncho-dlv](https://github.com/poncho-dlv)
-- Approvers: [poncho-dlv](https://github.com/poncho-dlv)
-
-Only the Windows installer built by the public `Build` GitHub Actions workflow from a
-tagged commit of this repository is signed. Every release is approved manually before
-signing.
-
-Privacy policy: this program will not transfer any information to other networked
+This program will not transfer any information to other networked
 systems unless specifically requested by the user or the person installing or
 operating it. The companion only connects to the Klixa cloud once the user pairs it
 with their account; see the [Klixa privacy policy](https://klixa.live/privacy).

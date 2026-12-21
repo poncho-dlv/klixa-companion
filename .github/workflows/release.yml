@@ -9,8 +9,9 @@ name: Publish release
 #      jscpd, audit), puis l'installeur Windows, construits avec un token en LECTURE seule ;
 #   3. seul le dernier job a le droit d'écrire, et il n'installe aucune dépendance npm : il
 #      ne fait que publier l'artefact construit plus haut.
-# Installeur NON SIGNÉ tant qu'il n'y a pas de certificat : electron-updater n'en vérifie
-# alors aucune signature (cf. README, section Release).
+# Installeur sans signature Authenticode (pas de certificat), mais signé par
+# notre clé ed25519 (job sign-update) : les compagnons installés refusent toute mise à
+# jour dont la signature ne correspond pas à la clé publique embarquée.
 
 on:
   push:
@@ -57,15 +58,52 @@ jobs:
     permissions:
       contents: read
 
-  publish:
+  # Signature ed25519 de l'installeur (champ klixaSignature de latest.yml), vérifiée par les
+  # compagnons installés avant toute mise à jour. Seul job à voir la clé privée : secret de
+  # l'environnement `release` (restreint aux tags v*), aucune dépendance npm installée,
+  # lecture seule. Le script vérifie la signature avec la clé publique embarquée avant
+  # d'écrire quoi que ce soit : une clé qui ne correspond pas fait échouer la release.
+  sign-update:
     needs: checks
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: klixa-companion-windows-unsigned
+          path: release
+      - name: Signer la mise à jour
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-update.mjs release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: klixa-companion-windows-update-signed
+          path: |
+            release/Klixa-Companion-Setup-*.exe
+            release/Klixa-Companion-Setup-*.exe.blockmap
+            release/latest.yml
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: sign-update
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: klixa-companion-windows-unsigned
+          name: klixa-companion-windows-update-signed
           path: release
       - name: Publier la release
         env:

@@ -71,7 +71,10 @@
     "publish": {
       "provider": "github",
       "owner": "poncho-dlv",
-      "repo": "klixa-companion"
+      "repo": "klixa-companion",
+      "publisherName": [
+        "Klixa"
+      ]
     },
     "win": {
       "target": [

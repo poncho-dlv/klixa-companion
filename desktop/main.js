@@ -26,6 +26,8 @@ import {
 } from './main-helpers.js';
 import { createPairingPoller, PAIRING_REQUEST_TIMEOUT_MS } from './pairing-poller.js';
 import electronUpdaterPkg from 'electron-updater';
+import { SIGNATURE_FIELD, verifyUpdateFile } from './update-signature.js';
+import { UPDATE_PUBLIC_KEY } from './update-public-key.js';
 import { createLogger, setLogFile } from '../src/logger.js';
 import { t, setLanguage, resolveLanguage } from '../src/i18n/core.js';
 
@@ -742,8 +744,28 @@ function configureUpdates() {
     }
   }
 
+  // Signature ed25519 des installeurs (cf. update-signature.js). electron-updater n'appelle
+  // ce hook que si app-update.yml contient un publisherName : d'où `publisherName` dans
+  // build.publish (package.json). Sans le hook, son vérificateur Authenticode par défaut
+  // refuserait l'installeur : l'échec reste fermé. Avec un certificat Authenticode, mettre
+  // publisherName au nom du certificat et appeler aussi le vérificateur par défaut ici.
+  // Les infos de latest.yml (version, signature) arrivent par update-available, émis
+  // avant chaque téléchargement ; un installeur déjà en cache a été vérifié avant d'y entrer.
+  let announcedUpdate = null;
+  autoUpdater.verifyUpdateCodeSignature = async (_publisherNames, filePath) => {
+    const problem = await verifyUpdateFile({
+      filePath,
+      version: announcedUpdate?.version,
+      signature: announcedUpdate?.[SIGNATURE_FIELD],
+      publicKeyBase64: UPDATE_PUBLIC_KEY
+    });
+    if (problem) log.warn('Mise a jour refusee', problem);
+    return problem;
+  };
+
   autoUpdater.on('checking-for-update', () => pushUpdateState({ phase: 'checking' }));
   autoUpdater.on('update-available', (info) => {
+    announcedUpdate = info;
     log.info('Mise a jour disponible', info.version);
     pushUpdateState({ phase: 'downloading', version: info.version });
   });
