@@ -173,17 +173,28 @@ test('OBS : commandes de la Régie (état, relevé, source, son), révision qui 
   const fake = await createFakeObs({
     GetCurrentProgramScene: { sceneName: 'Jeu' },
     GetSpecialInputs: { desktop1: 'Son du bureau', mic1: 'Micro' },
-    GetInputList: { inputs: [{ inputName: 'Micro', inputKind: 'wasapi_input_capture' }, { inputName: 'Son du bureau', inputKind: 'wasapi_output_capture' }] },
+    GetInputList: { inputs: [
+      { inputName: 'Micro', inputKind: 'wasapi_input_capture' }, { inputName: 'Son du bureau', inputKind: 'wasapi_output_capture' },
+      { inputName: 'Alertes', inputKind: 'browser_source' }, { inputName: 'Musique', inputKind: 'browser_source' },
+      { inputName: 'Clip', inputKind: 'ffmpeg_source' }, { inputName: 'Webcam', inputKind: 'dshow_input' }, { inputName: 'Logo', inputKind: 'image_source' }
+    ] },
     GetSceneItemList: { sceneItems: [
       { sourceName: 'Webcam', sceneItemId: 1, sceneItemIndex: 0, sceneItemEnabled: enabledById[1], inputKind: 'dshow_input', isGroup: false },
       { sourceName: 'Habillage', sceneItemId: 2, sceneItemIndex: 1, sceneItemEnabled: true, inputKind: null, isGroup: true },
-      { sourceName: 'Alertes', sceneItemId: 5, sceneItemIndex: 2, sceneItemEnabled: true, inputKind: 'browser_source', isGroup: false }
+      { sourceName: 'Alertes', sceneItemId: 5, sceneItemIndex: 2, sceneItemEnabled: true, inputKind: 'browser_source', isGroup: false },
+      { sourceName: 'Musique', sceneItemId: 6, sceneItemIndex: 3, sceneItemEnabled: false, inputKind: 'browser_source', isGroup: false },
+      { sourceName: 'Clip', sceneItemId: 7, sceneItemIndex: 4, sceneItemEnabled: true, inputKind: 'ffmpeg_source', isGroup: false }
     ] },
     GetGroupSceneItemList: { sceneItems: [{ sourceName: 'Logo', sceneItemId: 3, sceneItemIndex: 0, sceneItemEnabled: false, inputKind: 'image_source' }] },
-    GetInputSettings: { inputSettings: { url: `${BASE}/Alerts/?wsToken=secret` } },
+    // Alertes : son géré hors d'OBS (case décochée, absente des réglages) ; Musique : son géré par OBS.
+    GetInputSettings: ({ inputName }) => ({ inputSettings: inputName === 'Alertes'
+      ? { url: `${BASE}/Alerts/?wsToken=secret` }
+      : { url: 'https://musique.example/', reroute_audio: true } }),
+    // Actives à l'antenne : les sources affichées (Musique est masquée, Logo est dans un groupe masqué).
+    GetSourceActive: ({ sourceName }) => ({ videoActive: ['Webcam', 'Alertes', 'Clip'].includes(sourceName), videoShowing: false }),
     GetSourceFilterList: ({ sourceName }) => ({ filters: sourceName === 'Webcam' ? [{ filterName: 'Chroma', filterEnabled: true }] : [] }),
-    // Seuls le micro et le son du bureau ont du son : pour les autres, une réponse vide fait échouer la lecture.
-    GetInputMute: ({ inputName }) => (['Micro', 'Son du bureau'].includes(inputName) ? { inputMuted: inputName === 'Micro' } : undefined),
+    // Le logo (image) n'a pas de son : une réponse vide fait échouer la lecture.
+    GetInputMute: ({ inputName }) => (inputName === 'Logo' ? undefined : { inputMuted: inputName === 'Micro' }),
     GetInputVolume: ({ inputName }) => ({ inputVolumeDb: inputName === 'Micro' ? -8.2 : -14 }),
     GetStreamStatus: { outputActive: true, outputBytes: 1000, outputDuration: 5000, outputTotalFrames: 100, outputSkippedFrames: 0 },
     GetStats: { cpuUsage: 12, activeFps: 60 },
@@ -196,8 +207,11 @@ test('OBS : commandes de la Régie (état, relevé, source, son), révision qui 
     const state = await obs.commands['obs.get-regie-state']({ overlayBase: BASE });
     assert.equal(state.currentScene, 'Jeu');
     assert.deepEqual(state.items.map((item) => [item.sourceName, item.depth, item.kind]), [
-      ['Alertes', 0, 'overlay'], ['Habillage', 0, 'group'], ['Logo', 1, 'image_source'], ['Webcam', 0, 'dshow_input']
+      ['Clip', 0, 'ffmpeg_source'], ['Musique', 0, 'browser_source'], ['Alertes', 0, 'overlay'],
+      ['Habillage', 0, 'group'], ['Logo', 1, 'image_source'], ['Webcam', 0, 'dshow_input']
     ]);
+    // Comme le mixeur d'OBS : ni source masquée (Musique, Logo), ni navigateur au son hors d'OBS (Alertes).
+    assert.deepEqual(state.audio.map((input) => input.inputName), ['Son du bureau', 'Micro', 'Clip', 'Webcam']);
     assert.deepEqual(state.items.find((item) => item.sourceName === 'Webcam').filters, [{ name: 'Chroma', enabled: true }]);
     assert.deepEqual(state.audio.slice(0, 2), [
       { inputName: 'Son du bureau', kind: 'wasapi_output_capture', global: true, muted: false, volumeDb: -14 },

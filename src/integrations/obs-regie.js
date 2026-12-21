@@ -101,6 +101,29 @@ export function audioCandidates(specialInputs = {}, items = []) {
   return names.slice(0, MAX_AUDIO);
 }
 
+// Types d'entrée dont le son ne passe par OBS (et n'apparaît dans son mixeur) que si une case est
+// cochée : « Contrôler l'audio via OBS » (navigateur), « Capturer l'audio » (fenêtre, jeu).
+const AUDIO_SETTING_BY_KIND = {
+  browser_source: 'reroute_audio',
+  window_capture: 'capture_audio',
+  game_capture: 'capture_audio'
+};
+
+/** Types d'entrée dont il faut lire les réglages pour savoir s'ils ont du son dans OBS. */
+const AUDIO_SETTING_KINDS = Object.keys(AUDIO_SETTING_BY_KIND);
+
+/**
+ * L'entrée a-t-elle du son dans le mixeur d'OBS, d'après ses réglages (pur) ? GetInputSettings
+ * ne renvoie que les valeurs changées : la case décochée par défaut y est absente.
+ * @param {string} inputKind
+ * @param {object|undefined} settings inputSettings de GetInputSettings (undefined si illisibles)
+ */
+export function hasMixerAudio(inputKind, settings) {
+  const key = AUDIO_SETTING_BY_KIND[inputKind];
+  if (!key) return true;
+  return settings?.[key] === true;
+}
+
 /**
  * Débit sortant en kb/s entre deux relevés du compteur d'octets d'OBS (pur) ; null si on ne peut
  * pas le calculer (premier relevé, compteur revenu en arrière après un redémarrage du stream).
@@ -174,19 +197,46 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
     return { sceneItems: sceneItems || [], groupChildren };
   }
 
-  // Sources navigateur de Klixa : l'URL (et son token) est lue ici et n'en sort jamais.
-  async function readOverlays(rawItems, overlayBase) {
+  // Réglages des sources navigateur et de capture de la scène (URL d'overlay, son géré par OBS).
+  // Ils ne sortent jamais du compagnon : l'URL porte le token de l'overlay.
+  async function readInputSettings(rawItems) {
+    const settings = {};
+    const names = [...new Set(rawItems
+      .filter((item) => AUDIO_SETTING_KINDS.includes(item?.inputKind))
+      .map((item) => item.sourceName))];
+    await Promise.all(names.map(async (inputName) => {
+      try {
+        ({ inputSettings: settings[inputName] } = await call('GetInputSettings', { inputName }));
+      } catch { /* source illisible : traitée comme une source ordinaire, sans son */ }
+    }));
+    return settings;
+  }
+
+  function overlaysOf(rawItems, settings, overlayBase) {
     const overlays = {};
     if (!overlayBase) return overlays;
-    const browserNames = [...new Set(rawItems.filter((item) => item?.inputKind === 'browser_source').map((item) => item.sourceName))];
-    await Promise.all(browserNames.map(async (inputName) => {
-      try {
-        const { inputSettings } = await call('GetInputSettings', { inputName });
-        const id = overlayIdFromUrl(String(inputSettings?.url || ''), overlayBase);
-        if (id) overlays[inputName] = id;
-      } catch { /* source illisible : traitée comme navigateur ordinaire */ }
-    }));
+    for (const item of rawItems) {
+      if (item?.inputKind !== 'browser_source') continue;
+      const id = overlayIdFromUrl(String(settings[item.sourceName]?.url || ''), overlayBase);
+      if (id) overlays[item.sourceName] = id;
+    }
     return overlays;
+  }
+
+  // Le mixeur d'OBS ne montre une source de la scène que si elle est active à l'antenne (affichée,
+  // et son groupe aussi) : une source masquée n'y est pas. Relu à OBS, car la même source peut être
+  // à la fois masquée et affichée dans la scène ; arbre de la scène si OBS ne répond pas.
+  async function activeNames(names, items) {
+    const shown = new Set(items.filter((item) => item.visible).map((item) => item.sourceName));
+    const active = await Promise.all(names.map(async (sourceName) => {
+      try {
+        const { videoActive } = await call('GetSourceActive', { sourceName });
+        return videoActive === true;
+      } catch {
+        return shown.has(sourceName);
+      }
+    }));
+    return names.filter((_, index) => active[index]);
   }
 
   async function readFilters(names) {
@@ -237,15 +287,22 @@ export function createRegieCommands({ call, isConnected, getRevision, overlayIdF
     ]);
     const { sceneItems, groupChildren } = await readTree(sceneName);
     const rawItems = [...sceneItems, ...Object.values(groupChildren).flat()];
-    const overlays = await readOverlays(rawItems, overlayBase);
-    const items = buildRegieItems(sceneItems, groupChildren, overlays);
+    const settings = await readInputSettings(rawItems);
+    const items = buildRegieItems(sceneItems, groupChildren, overlaysOf(rawItems, settings, overlayBase));
 
     const kinds = {};
     for (const input of inputs || []) if (input?.inputName) kinds[input.inputName] = String(input.inputKind || '');
 
+    // Comme le mixeur d'OBS : entrées globales, puis sources de la scène actives à l'antenne
+    // dont le son passe par OBS.
+    const globalNames = audioCandidates(special, []);
+    const sceneNames = audioCandidates({}, items)
+      .filter((name) => !globalNames.includes(name) && hasMixerAudio(kinds[name], settings[name]));
+    const mixerNames = [...globalNames, ...await activeNames(sceneNames, items)];
+
     const [filters, audio] = await Promise.all([
       readFilters([...new Set(items.map((item) => item.sourceName))]),
-      readAudio(audioCandidates(special, items), kinds, new Set(audioCandidates(special, [])))
+      readAudio(mixerNames, kinds, new Set(globalNames))
     ]);
 
     return {

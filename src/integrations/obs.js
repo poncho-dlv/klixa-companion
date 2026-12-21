@@ -316,6 +316,16 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     'SourceFilterNameChanged', 'InputMuteStateChanged', 'InputVolumeChanged', 'InputNameChanged',
     'InputCreated', 'InputRemoved', 'SceneNameChanged'
   ]) obs.on(eventType, bumpRevision);
+  // « Contrôler l'audio via OBS » / « Capturer l'audio » cochés ou décochés (obs-websocket ≥ 5.4) :
+  // la source entre ou sort du mixeur. Seulement ce changement : une source texte réécrite par un
+  // script chaque seconde ne doit pas faire relire tout l'état.
+  const audioSettingByInput = new Map();
+  obs.on('InputSettingsChanged', ({ inputName, inputSettings } = {}) => {
+    const on = inputSettings?.reroute_audio === true || inputSettings?.capture_audio === true;
+    if ((audioSettingByInput.get(inputName) ?? false) === on) return;
+    audioSettingByInput.set(inputName, on);
+    bumpRevision();
+  });
 
   // obs.call d'obs-websocket-js n'a ni délai ni rejet à la fermeture : si OBS se ferme pendant la
   // requête, son écouteur de réponse est retiré (cleanup) et la promesse ne se règle JAMAIS ; si OBS

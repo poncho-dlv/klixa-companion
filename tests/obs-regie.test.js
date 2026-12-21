@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  sortItemsTopFirst, itemKind, buildRegieItems, audioCandidates, computeBitrateKbps, buildStreamHealth, clampVolumeDb
+  sortItemsTopFirst, itemKind, buildRegieItems, audioCandidates, hasMixerAudio, computeBitrateKbps, buildStreamHealth, clampVolumeDb
 } from '../src/integrations/obs-regie.js';
 
 test('sortItemsTopFirst : élément du dessus en premier, comme dans OBS', () => {
@@ -41,6 +41,16 @@ test('audioCandidates : entrées globales puis celles de la scène, sans doublon
     [{ sourceName: 'Micro', kind: 'wasapi_input_capture' }, { sourceName: 'Groupe', kind: 'group' }, { sourceName: 'Jeu', kind: 'game_capture' }, { sourceName: 'Sous-scène', kind: 'scene' }]
   );
   assert.deepEqual(out, ['Son du bureau', 'Micro', 'Jeu']);
+});
+
+test('hasMixerAudio : navigateur et captures seulement si leur son passe par OBS', () => {
+  assert.equal(hasMixerAudio('browser_source', { url: 'x' }), false);
+  assert.equal(hasMixerAudio('browser_source', { reroute_audio: true }), true);
+  assert.equal(hasMixerAudio('browser_source', undefined), false);
+  assert.equal(hasMixerAudio('game_capture', { capture_audio: true }), true);
+  assert.equal(hasMixerAudio('window_capture', {}), false);
+  assert.equal(hasMixerAudio('ffmpeg_source', undefined), true);
+  assert.equal(hasMixerAudio(undefined, undefined), true);
 });
 
 test('computeBitrateKbps : octets × 8 / durée, null sans relevé ou compteur revenu en arrière', () => {
