@@ -1,0 +1,8 @@
+{
+  "name": "electron-builder-squirrel-windows",
+  "version": "26.18.1",
+  "description": "Paquet vide : remplace la dépendance peer d'app-builder-lib (cible Squirrel.Windows non utilisée), pour ne pas installer electron-winstaller > temp > rimraf@2 > glob@7 (vulnérable, sans correctif). Voir overrides dans le package.json racine.",
+  "private": true,
+  "license": "Apache-2.0",
+  "main": "index.js"
+}
