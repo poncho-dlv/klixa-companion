@@ -209,6 +209,7 @@ export default {
     companionStarting: 'Compagnon en cours de démarrage, réessaie dans un instant',
     pairInstanceUrlInvalid: 'URL d’instance invalide (https:// attendu, http:// seulement en local)',
     unknownCommand: 'Commande inconnue : %name%',
+    internalError: 'Erreur interne du compagnon (détail dans ses logs)',
     camskinPortInvalid: 'Port des skins caméra invalide',
     camskinUnknownSkin: 'Skin inconnu : %skin%',
     camskinInvalidDuration: 'Durée invalide (entier en ms, entre 0 et %max%)',

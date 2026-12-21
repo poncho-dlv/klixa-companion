@@ -209,6 +209,7 @@ export default {
     companionStarting: 'Companion is starting, try again in a moment',
     pairInstanceUrlInvalid: 'Invalid instance URL (https:// expected, http:// only locally)',
     unknownCommand: 'Unknown command: %name%',
+    internalError: 'Internal companion error (details in its logs)',
     camskinPortInvalid: 'Invalid camera skins port',
     camskinUnknownSkin: 'Unknown skin: %skin%',
     camskinInvalidDuration: 'Invalid duration (integer in ms, between 0 and %max%)',

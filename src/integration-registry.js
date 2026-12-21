@@ -1,5 +1,6 @@
 import { createLogger } from './logger.js';
 import { t } from './i18n/core.js';
+import { userError } from './public-error.js';
 
 const log = createLogger('registry');
 
@@ -52,12 +53,12 @@ export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) 
     validateSource(source);
     const entry = commands.get(name);
     if (!entry) {
-      const error = new Error(t('errors.unknownCommand', { name }));
+      const error = userError(t('errors.unknownCommand', { name }));
       error.code = 'UNKNOWN_COMMAND';
       throw error;
     }
     if (source === 'cloud' && entry.scope === 'local') {
-      const error = new Error(t('errors.commandNotAllowed', { name }));
+      const error = userError(t('errors.commandNotAllowed', { name }));
       error.code = 'COMMAND_NOT_ALLOWED';
       throw error;
     }
@@ -79,12 +80,13 @@ export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) 
       let timer;
       try {
         const timeout = new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(t('errors.healthcheckTimeout', { timeoutMs: healthcheckTimeoutMs }))), healthcheckTimeoutMs);
+          timer = setTimeout(() => reject(userError(t('errors.healthcheckTimeout', { timeoutMs: healthcheckTimeoutMs }))), healthcheckTimeoutMs);
         });
         const details = await Promise.race([integration.healthcheck(), timeout]);
         return [id, { ok: true, ...details }];
       } catch (err) {
-        return [id, { ok: false, error: err.message }];
+        // `errorExposed` : message écrit pour l'utilisateur, que /health peut renvoyer tel quel.
+        return [id, { ok: false, error: err?.message || String(err), errorExposed: err?.expose === true }];
       } finally {
         clearTimeout(timer);
       }

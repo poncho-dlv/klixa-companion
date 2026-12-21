@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
+import { userError } from '../public-error.js';
 import { isAllowedOrigin, isAllowedRequestHost } from '../local-server.js';
 import { ignoreSocketErrors, parseRequestUrl } from '../ws-safety.js';
 import { SKINS } from './camskin/web/skins.js';
@@ -99,7 +100,7 @@ export function normalizeSkin(value) {
   const skin = String(value).trim().toLowerCase();
   if (skin === '' || skin === 'none') return null;
   if (!Object.hasOwn(SKINS, skin)) {
-    const error = new Error(t('errors.camskinUnknownSkin', { skin }));
+    const error = userError(t('errors.camskinUnknownSkin', { skin }));
     error.code = 'INVALID_SKIN';
     throw error;
   }
@@ -111,7 +112,7 @@ export function normalizeDuration(value) {
   if (value === undefined || value === null || value === '') return 0;
   const ms = Number(value);
   if (!Number.isInteger(ms) || ms < 0 || ms > MAX_DURATION_MS) {
-    const error = new Error(t('errors.camskinInvalidDuration', { max: MAX_DURATION_MS }));
+    const error = userError(t('errors.camskinInvalidDuration', { max: MAX_DURATION_MS }));
     error.code = 'INVALID_DURATION';
     throw error;
   }

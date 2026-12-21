@@ -2,6 +2,7 @@ import { clamp, isHexColor } from './integrations/light-utils.js';
 import { createLightEffectCoordinator } from './integrations/light-effects.js';
 import { createLogger } from './logger.js';
 import { t } from './i18n/core.js';
+import { userError } from './public-error.js';
 
 // Contrat des éléments de type `light` d'un appareil LAN (protocole v2, cf.
 // protocol/devices-messages.md) : le script déclare ses capacités, Klixa n'envoie que ce
@@ -100,7 +101,7 @@ export function createDeviceLightController(hub, { setTimer = setTimeout, clearT
   function requireLight(deviceId, elementId) {
     const element = hub.getElement(deviceId, elementId);
     if (!element || element.type !== 'light' || !element.actions.includes(LIGHT_SET_ACTION)) {
-      const error = new Error(t('errors.deviceNotALight', { deviceId, elementId }));
+      const error = userError(t('errors.deviceNotALight', { deviceId, elementId }));
       error.code = 'DEVICE_NOT_A_LIGHT';
       throw error;
     }

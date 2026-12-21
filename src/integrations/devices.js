@@ -1,4 +1,5 @@
 import { t } from '../i18n/core.js';
+import { userError } from '../public-error.js';
 import { createDeviceLightController } from '../device-light.js';
 
 // Portée locale pour la gestion des tokens (génération/révocation/liste) : seul le
@@ -30,12 +31,12 @@ export function createDevicesIntegration(hub, tokenStore) {
     commands: {
       'devices.list': async () => ({ devices: hub.list() }),
       'devices.trigger': async ({ deviceId, elementId, action, payload, data } = {}) => {
-        if (!deviceId || !elementId || !action) throw new Error(t('errors.deviceTriggerMissingFields'));
+        if (!deviceId || !elementId || !action) throw userError(t('errors.deviceTriggerMissingFields'));
         return hub.trigger(deviceId, elementId, action, { payload, data });
       },
       // Lampe d'appareil (élément `light`, protocole v2) : état + maintien/restauration gérés ici.
       'devices.setLight': async ({ deviceId, elementId, state, holdMs } = {}) => {
-        if (!deviceId || !elementId) throw new Error(t('errors.deviceTriggerMissingFields'));
+        if (!deviceId || !elementId) throw userError(t('errors.deviceTriggerMissingFields'));
         return lights.setLight({ deviceId, elementId, state, holdMs });
       },
       'devices.listTokens': async () => ({ tokens: tokenStore.list() }),
