@@ -4,6 +4,7 @@ import { t } from '../i18n/core.js';
 import { userError } from '../public-error.js';
 import { positiveOr } from '../bounds.js';
 import { optionalString, requiredString } from '../payload.js';
+import { createRegieCommands } from './obs-regie.js';
 
 const log = createLogger('obs');
 
@@ -224,6 +225,12 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // Anti-spam : si OBS est hors ligne, on tente toutes les 5 s. On logge la perte UNE fois,
   // puis silence jusqu'au retour (connect() réussi remet le flag à zéro).
   let loggedOffline = false;
+  // Révision de l'état vu par la Régie de Klixa : change à chaque modification faite dans OBS (ou
+  // reconnexion). La page ne relit l'état complet que lorsqu'elle bouge.
+  const revisionPrefix = Date.now().toString(36);
+  let revision = 0;
+  const bumpRevision = () => { revision += 1; };
+  const getRevision = () => `${revisionPrefix}.${revision}`;
 
   function scheduleReconnect() {
     if (stopped || reconnectTimer) return;
@@ -254,6 +261,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       await connectWithTimeout();
       connected = true;
       loggedOffline = false;
+      bumpRevision();
       log.info('Connecté à OBS', { url });
     } catch (err) {
       connected = false;
@@ -301,6 +309,13 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   obs.on('SceneItemTransformChanged', notifySceneItemsChanged);
   obs.on('SceneItemCreated', notifySceneItemsChanged);
   obs.on('SceneItemRemoved', notifySceneItemsChanged);
+
+  for (const eventType of [
+    'CurrentProgramSceneChanged', 'SceneItemEnableStateChanged', 'SceneItemCreated', 'SceneItemRemoved',
+    'SceneItemListReindexed', 'SourceFilterEnableStateChanged', 'SourceFilterCreated', 'SourceFilterRemoved',
+    'SourceFilterNameChanged', 'InputMuteStateChanged', 'InputVolumeChanged', 'InputNameChanged',
+    'InputCreated', 'InputRemoved', 'SceneNameChanged'
+  ]) obs.on(eventType, bumpRevision);
 
   // obs.call d'obs-websocket-js n'a ni délai ni rejet à la fermeture : si OBS se ferme pendant la
   // requête, son écouteur de réponse est retiré (cleanup) et la promesse ne se règle JAMAIS ; si OBS
@@ -410,11 +425,13 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       call('GetSceneList')
     ]);
 
-    const names = new Set();
-    for (const input of inputs || []) { if (input?.inputName) names.add(input.inputName); }
-    for (const scene of scenes || []) { if (scene?.sceneName) names.add(scene.sceneName); }
+    const kinds = new Map();
+    for (const input of inputs || []) { if (input?.inputName) kinds.set(input.inputName, String(input.inputKind || '')); }
+    for (const scene of scenes || []) { if (scene?.sceneName && !kinds.has(scene.sceneName)) kinds.set(scene.sceneName, 'scene'); }
 
-    return { sources: [...names].sort((a, b) => a.localeCompare(b)) };
+    const names = [...kinds.keys()].sort((a, b) => a.localeCompare(b));
+    // `items` (nom + type) sert aux réglages de la Régie ; `sources` reste pour les clients plus anciens.
+    return { sources: names, items: names.map((name) => ({ name, kind: kinds.get(name) })) };
   }
 
   // obs.get-source-filters — liste des filtres posés sur une source précise (nom +
@@ -483,9 +500,12 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     return { url, connected };
   }
 
+  const regieCommands = createRegieCommands({ call, isConnected: () => connected, getRevision, overlayIdFromUrl });
+
   return {
     id: 'obs',
     commands: {
+      ...regieCommands,
       'obs.sync-overlay-token': syncOverlayToken,
       'obs.get-scenes': getScenes,
       'obs.get-scene-items': getSceneItems,
