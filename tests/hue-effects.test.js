@@ -7,8 +7,9 @@ const INITIAL = { on: true, bri: 40, xy: { x: 0.45, y: 0.41 } };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Faux bridge Hue (API CLIP v2) en mémoire, avec une latence par requête et des pannes
-// programmables par lampe : `missing` (404 permanent), `failGets` (n lectures en 503).
-function createFakeBridge(ids, { latency = () => 5, missing = [], failGets = {} } = {}) {
+// programmables par lampe : `missing` (404 permanent), `failGets` (n lectures en 503),
+// `failPut(id, body)` (écriture refusée en 503 quand il renvoie vrai).
+function createFakeBridge(ids, { latency = () => 5, missing = [], failGets = {}, failPut = () => false } = {}) {
   const lights = Object.fromEntries(ids.map((id) => [id, structuredClone(INITIAL)]));
   const gets = { ...failGets };
   const puts = [];
@@ -28,6 +29,7 @@ function createFakeBridge(ids, { latency = () => 5, missing = [], failGets = {} 
       else data.color_temperature = { mirek: null, mirek_valid: false };
       return { data: [data] };
     }
+    if (failPut(id, body)) throw new Error('Erreur HTTP 503');
     const light = lights[id];
     if (body.on) light.on = body.on.on;
     if (body.dimming) light.bri = body.dimming.brightness;
@@ -247,4 +249,27 @@ test('Hue : un identifiant de lampe qui sortirait du chemin /resource/light est 
   }
   assert.equal(requests, 0);
   await hue.stop();
+});
+
+test('Hue : une restauration en échec sur une lampe n’empêche pas celle des autres ni les effets suivants', async () => {
+  let restoreBroken = true;
+  // La restauration réécrit la couleur d'origine : seule celle de `b` est refusée par le bridge.
+  const isRestore = (body) => body.color?.xy?.x === INITIAL.xy.x;
+  const bridge = createFakeBridge(['a', 'b', 'c'], { failPut: (id, body) => restoreBroken && id === 'b' && isRestore(body) });
+  const hue = createHue(bridge);
+  try {
+    const result = await hue.commands['hue.color']({ lightIds: ['a', 'b', 'c'], color: '#FF0000', mode: 'simple', durationMs: 200, transitionMs: 0 });
+    assert.deepEqual(result.failed ?? [], [], 'le clignotement lui-même a réussi');
+    assert.deepEqual(bridge.lights.a, INITIAL);
+    assert.deepEqual(bridge.lights.c, INITIAL);
+    assert.notDeepEqual(bridge.lights.b, INITIAL, 'b : restauration refusée par le bridge');
+
+    // Le bridge répond de nouveau : b n'est pas bloquée, un effet suivant la ramène à son état lu.
+    restoreBroken = false;
+    const before = structuredClone(bridge.lights.b);
+    await hue.commands['hue.color']({ lightIds: ['b'], color: '#0000FF', mode: 'simple', durationMs: 200, transitionMs: 0 });
+    assert.deepEqual(bridge.lights.b, before, 'b restaurée à l’état lu avant le second effet');
+  } finally {
+    hue.stop();
+  }
 });

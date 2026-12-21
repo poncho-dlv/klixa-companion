@@ -1,6 +1,8 @@
-import OBSWebSocket, { EventSubscription } from 'obs-websocket-js';
+import OBSWebSocket, { EventSubscription, OBSWebSocketError } from 'obs-websocket-js';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
+import { userError } from '../public-error.js';
+import { positiveOr } from '../bounds.js';
 
 const log = createLogger('obs');
 
@@ -213,8 +215,8 @@ async function collectSceneItems(call, sceneName) {
 export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   const obs = new OBSWebSocket();
   const url = obsConfig.url || 'ws://127.0.0.1:4455';
-  const requestTimeoutMs = obsConfig.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
-  const reconnectDelayMs = obsConfig.reconnectDelayMs ?? 5000;
+  const requestTimeoutMs = positiveOr(obsConfig.requestTimeoutMs, REQUEST_TIMEOUT_MS);
+  const reconnectDelayMs = positiveOr(obsConfig.reconnectDelayMs, 5000);
   let connected = false;
   let stopped = false;
   let reconnectTimer = null;
@@ -234,7 +236,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         obs.disconnect().catch(() => {});
-        reject(new Error(t('errors.obsConnectTimeout')));
+        reject(userError(t('errors.obsConnectTimeout')));
       }, 10000);
       // SceneItemTransformChanged est un event « haut volume » : absent de `All`, à demander explicitement.
       obs.connect(url, obsConfig.password || undefined, {
@@ -306,18 +308,22 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   function call(requestType, requestData) {
     return new Promise((resolve, reject) => {
       let timer = null;
-      const onClosed = () => settle(new Error(t('errors.obsConnectionLost', { request: requestType })));
+      const onClosed = () => settle(userError(t('errors.obsConnectionLost', { request: requestType })));
       function settle(err, result) {
         clearTimeout(timer);
         obs.off('ConnectionClosed', onClosed);
         if (err) reject(err); else resolve(result);
       }
       timer = setTimeout(
-        () => settle(new Error(t('errors.obsRequestTimeout', { request: requestType, seconds: requestTimeoutMs / 1000 }))),
+        () => settle(userError(t('errors.obsRequestTimeout', { request: requestType, seconds: requestTimeoutMs / 1000 }))),
         requestTimeoutMs
       );
       obs.once('ConnectionClosed', onClosed);
-      obs.call(requestType, requestData).then((result) => settle(null, result), (err) => settle(err));
+      // Une requête refusée par OBS porte son commentaire (« source introuvable »...) : utile au streamer.
+      obs.call(requestType, requestData).then(
+        (result) => settle(null, result),
+        (err) => settle(err instanceof OBSWebSocketError ? userError(err.message, 'OBS_REQUEST_FAILED') : err)
+      );
     });
   }
 
@@ -326,13 +332,13 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // obs.sync-overlay-token — réécrit le token overlay dans les sources navigateur OBS
   // dont l'URL est sur l'origine de `overlayBase` (et sous son chemin, cf. urlMatchesBase).
   async function syncOverlayToken(payload = {}) {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const token = String(payload.overlayToken || '').trim();
-    if (!token) throw new Error(t('errors.obsMissingOverlayToken'));
+    if (!token) throw userError(t('errors.obsMissingOverlayToken'));
 
     const base = String(payload.overlayBase || '').trim();
-    if (!base) throw new Error(t('errors.obsMissingOverlayBase'));
+    if (!base) throw userError(t('errors.obsMissingOverlayBase'));
 
     // GetInputList renvoie TOUTES les sources connues d'OBS, quel que soit leur
     // canevas/scène (y compris les sources non placées dans une scène). On ne parcourt
@@ -370,7 +376,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // 0 = bas de liste), + la scène courante. Consommé par la page admin « Écran
   // dynamique » (mapping entre scène et titre/étapes).
   async function getScenes() {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const { scenes, currentProgramSceneName } = await call('GetSceneList');
     const names = (scenes || [])
@@ -386,10 +392,10 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // admin « Régie » (server/routers/obs.js, POST /api/obs/regie/switch). Le serveur a
   // déjà validé la scène contre sa whitelist ; ici on ne fait que transmettre à OBS.
   async function setScene(payload = {}) {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const sceneName = String(payload.sceneName || '').trim();
-    if (!sceneName) throw new Error(t('errors.obsMissingSceneName'));
+    if (!sceneName) throw userError(t('errors.obsMissingSceneName'));
 
     await call('SetCurrentProgramScene', { sceneName });
     return { sceneName };
@@ -401,7 +407,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // GetInputList ne renvoie PAS les scènes (contrairement à syncOverlayToken qui n'en
   // a pas besoin, limité aux browser_source) — on fusionne donc avec GetSceneList.
   async function getSources() {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const [{ inputs }, { scenes }] = await Promise.all([
       call('GetInputList'),
@@ -419,10 +425,10 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // état actuel), consommée par le même picker pour peupler le combobox filtre une
   // fois la source choisie.
   async function getSourceFilters(payload = {}) {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const sourceName = String(payload.sourceName || '').trim();
-    if (!sourceName) throw new Error(t('errors.obsMissingSourceName'));
+    if (!sourceName) throw userError(t('errors.obsMissingSourceName'));
 
     const { filters } = await call('GetSourceFilterList', { sourceName });
     return {
@@ -437,13 +443,13 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // obs.set-source-filter-enabled — active/désactive un filtre d'une source, consommé
   // par l'action `obsFilter` de la page « Automatisations » (server/automations-service.js).
   async function setSourceFilterEnabled(payload = {}) {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const sourceName = String(payload.sourceName || '').trim();
-    if (!sourceName) throw new Error(t('errors.obsMissingSourceName'));
+    if (!sourceName) throw userError(t('errors.obsMissingSourceName'));
 
     const filterName = String(payload.filterName || '').trim();
-    if (!filterName) throw new Error(t('errors.obsMissingFilterName'));
+    if (!filterName) throw userError(t('errors.obsMissingFilterName'));
 
     const filterEnabled = payload.enabled !== false;
     await call('SetSourceFilterEnabled', { sourceName, filterName, filterEnabled });
@@ -455,7 +461,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   // Les URLs des sources navigateur (qui portent le token overlay) ne sont JAMAIS renvoyées : seul
   // l'identifiant d'overlay déduit de l'URL l'est (cf. overlayIdFromUrl).
   async function getSceneItems(payload = {}) {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const overlayBase = String(payload.overlayBase || '').trim();
     const [{ sceneName }, canvas] = await Promise.all([
@@ -480,7 +486,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   }
 
   async function healthcheck() {
-    if (!connected) throw new Error(t('errors.obsNotConnected'));
+    if (!connected) throw userError(t('errors.obsNotConnected'));
     return { url, connected };
   }
 

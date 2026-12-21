@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { createLogger } from './logger.js';
 import { t } from './i18n/core.js';
+import { userError } from './public-error.js';
+import { positiveOr } from './bounds.js';
 import { sanitizeLightFields } from './device-light.js';
 import { acceptThenClose, ignoreSocketErrors } from './ws-safety.js';
 
@@ -68,6 +70,8 @@ export function createDeviceHub({
   onEvent = null
 } = {}) {
   if (!tokenStore) throw new Error('DeviceHub requiert un tokenStore');
+  maxDevices = Math.trunc(positiveOr(maxDevices, 20)) || 20;
+  commandTimeoutMs = positiveOr(commandTimeoutMs, DEFAULT_COMMAND_TIMEOUT_MS);
 
   const connectionsByDeviceId = new Map(); // deviceId -> ws
   const pending = new Map(); // commandId -> { resolve, reject, timer, ws }
@@ -132,8 +136,9 @@ export function createDeviceHub({
       if (msg.ok) {
         entry.resolve(msg.result ?? null);
       } else {
-        const error = new Error(msg.error || t('errors.deviceCommandFailed'));
-        error.code = msg.code;
+        // Message écrit par l'appareil pour l'utilisateur (son firmware choisit quoi dire).
+        const error = userError(typeof msg.error === 'string' && msg.error ? msg.error : t('errors.deviceCommandFailed'));
+        if (typeof msg.code === 'string') error.code = msg.code;
         entry.reject(error);
       }
     }
@@ -144,7 +149,7 @@ export function createDeviceHub({
       connectionsByDeviceId.delete(ws.deviceId);
       log.warn(`Appareil déconnecté : ${ws.deviceId}`);
     }
-    rejectPendingForConnection(ws, new Error(t('errors.deviceDisconnected')));
+    rejectPendingForConnection(ws, userError(t('errors.deviceDisconnected')));
   }
 
   function handleConnection(ws) {
@@ -236,13 +241,13 @@ export function createDeviceHub({
   function trigger(deviceId, elementId, action, { payload = {}, data = {} } = {}) {
     const ws = connectionsByDeviceId.get(String(deviceId || '').trim());
     if (!ws || !isOpen(ws) || !ws.registered) {
-      const error = new Error(t('errors.deviceOffline', { deviceId }));
+      const error = userError(t('errors.deviceOffline', { deviceId }));
       error.code = 'DEVICE_OFFLINE';
       return Promise.reject(error);
     }
     const element = ws.elements.find((el) => el.id === elementId);
     if (!element || !element.actions.includes(action)) {
-      const error = new Error(t('errors.deviceUnknownAction', { action, elementId }));
+      const error = userError(t('errors.deviceUnknownAction', { action, elementId }));
       error.code = 'DEVICE_UNKNOWN_ACTION';
       return Promise.reject(error);
     }
@@ -251,7 +256,7 @@ export function createDeviceHub({
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        const error = new Error(t('errors.deviceTimeout'));
+        const error = userError(t('errors.deviceTimeout'));
         error.code = 'DEVICE_TIMEOUT';
         reject(error);
       }, commandTimeoutMs);
@@ -272,7 +277,7 @@ export function createDeviceHub({
     clearInterval(heartbeat);
     for (const entry of pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(new Error(t('errors.deviceHubStopped')));
+      entry.reject(userError(t('errors.deviceHubStopped')));
     }
     pending.clear();
     for (const ws of connectionsByDeviceId.values()) {

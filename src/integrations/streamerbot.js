@@ -1,6 +1,7 @@
 import { StreamerbotClient } from '@streamerbot/client';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
+import { userError } from '../public-error.js';
 
 const log = createLogger('streamerbot');
 
@@ -133,13 +134,13 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
 
   async function action(payload = {}) {
     const actionId = String(payload.actionId || payload.id || '').trim();
-    if (!actionId) throw new Error(t('errors.streamerbotMissingActionId'));
+    if (!actionId) throw userError(t('errors.streamerbotMissingActionId'));
     // Liste locale d'actions autorisées : Klixa (ou un modérateur, via un raccourci à
     // l'actionId libre) ne lance alors que celles-là, même si le serveur l'accepte.
     if (allowedActions.size > 0 && !allowedActions.has(actionId)) {
-      throw new Error(t('errors.streamerbotActionNotAllowed', { id: actionId }));
+      throw userError(t('errors.streamerbotActionNotAllowed', { id: actionId }));
     }
-    if (!connected || !client) throw new Error(t('errors.streamerbotNotConnected'));
+    if (!connected || !client) throw userError(t('errors.streamerbotNotConnected'));
 
     const args = serializeArgs(payload.args && typeof payload.args === 'object' ? payload.args : {});
     const requestId = await client.doAction({ id: actionId }, args);
@@ -150,7 +151,7 @@ export function createStreamerbotIntegration(sbConfig = {}, { emitEvent } = {}) 
     id: 'streamerbot',
     commands: { 'streamerbot.action': action },
     healthcheck: async () => {
-      if (!connected) throw new Error(t('errors.streamerbotNotConnected'));
+      if (!connected) throw userError(t('errors.streamerbotNotConnected'));
       return { connected };
     },
     stop() {
