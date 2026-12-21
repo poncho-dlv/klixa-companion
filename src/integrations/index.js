@@ -24,9 +24,9 @@ const FACTORIES = {
 
 /**
  * Enregistre une intégration déjà construite ; si le registre la refuse (id déjà pris,
- * registre arrêté), l'arrête aussitôt : OBS et Streamer.bot se connectent dès leur
- * construction, une instance refusée et abandonnée resterait connectée et relaierait
- * chaque event en double au cloud.
+ * registre arrêté), l'arrête aussitôt. Le registre ne démarre (start) que les intégrations
+ * acceptées, donc une instance refusée n'a pas ouvert de connexion : l'arrêt libère
+ * seulement ce qu'elle aurait préparé à la construction.
  * @returns {boolean} true si l'intégration a été enregistrée.
  */
 export function registerOrStop(registry, integration, label) {

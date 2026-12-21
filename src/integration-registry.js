@@ -1,14 +1,18 @@
 import { createLogger } from './logger.js';
 import { t } from './i18n/core.js';
 import { userError } from './public-error.js';
+import { normalizePayload } from './payload.js';
 
 const log = createLogger('registry');
 
 /**
  * Registre des intégrations locales. Chaque intégration expose :
  *   { id, commands: { 'nom.commande': async (payload) => result },
- *     commandScopes?: { 'nom.commande': 'all' | 'local' }, healthcheck?: async () => ({...}) }
+ *     commandScopes?: { 'nom.commande': 'all' | 'local' }, healthcheck?: async () => ({...}),
+ *     start?: () => void | Promise, stop?: () => void | Promise }
  * Le registre agrège toutes les commandes dans une map unique pour le dispatch.
+ * `start()` (connexion à OBS, écoute d'un port...) n'est appelé qu'une fois l'intégration
+ * acceptée : une intégration refusée n'ouvre jamais de connexion.
  */
 export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) {
   const integrations = new Map(); // id -> integration
@@ -27,16 +31,32 @@ export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) 
     if (integrations.has(integration.id)) {
       throw new Error(`Intégration déjà enregistrée : ${integration.id}`);
     }
-    integrations.set(integration.id, integration);
-    for (const [name, handler] of Object.entries(integration.commands || {})) {
+    // Tout est vérifié avant d'écrire : un refus ne laisse rien d'enregistré à moitié.
+    const entries = Object.entries(integration.commands || {}).map(([name, handler]) => {
       if (commands.has(name)) throw new Error(`Commande en double : ${name}`);
       const scope = integration.commandScopes?.[name] ?? 'all';
       if (!['all', 'local'].includes(scope)) {
         throw new Error(`Portée invalide pour la commande ${name} : ${scope}`);
       }
-      commands.set(name, { integrationId: integration.id, handler, scope });
-    }
+      return [name, { integrationId: integration.id, handler, scope }];
+    });
+    integrations.set(integration.id, integration);
+    for (const [name, entry] of entries) commands.set(name, entry);
     log.info(`Intégration enregistrée : ${integration.id}`, Object.keys(integration.commands || {}));
+    startIntegration(integration);
+  }
+
+  // Un échec de démarrage (port pris, OBS absent) ne fait pas refuser l'intégration : elle
+  // reste enregistrée, son healthcheck le signale et elle se reconnecte d'elle-même.
+  function startIntegration(integration) {
+    if (typeof integration.start !== 'function') return;
+    try {
+      Promise.resolve(integration.start()).catch((err) => {
+        log.error(`Démarrage de l'intégration ${integration.id} en échec`, err?.message || String(err));
+      });
+    } catch (err) {
+      log.error(`Démarrage de l'intégration ${integration.id} en échec`, err?.message || String(err));
+    }
   }
 
   async function unregister(id) {
@@ -62,7 +82,7 @@ export function createIntegrationRegistry({ healthcheckTimeoutMs = 5000 } = {}) 
       error.code = 'COMMAND_NOT_ALLOWED';
       throw error;
     }
-    return entry.handler(payload ?? {});
+    return entry.handler(normalizePayload(payload));
   }
 
   function listCommands({ source = 'local' } = {}) {

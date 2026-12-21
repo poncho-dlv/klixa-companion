@@ -3,6 +3,7 @@ import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
 import { userError } from '../public-error.js';
 import { positiveOr } from '../bounds.js';
+import { optionalString, requiredString } from '../payload.js';
 
 const log = createLogger('obs');
 
@@ -327,18 +328,14 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     });
   }
 
-  connect();
 
   // obs.sync-overlay-token — réécrit le token overlay dans les sources navigateur OBS
   // dont l'URL est sur l'origine de `overlayBase` (et sous son chemin, cf. urlMatchesBase).
   async function syncOverlayToken(payload = {}) {
     if (!connected) throw userError(t('errors.obsNotConnected'));
 
-    const token = String(payload.overlayToken || '').trim();
-    if (!token) throw userError(t('errors.obsMissingOverlayToken'));
-
-    const base = String(payload.overlayBase || '').trim();
-    if (!base) throw userError(t('errors.obsMissingOverlayBase'));
+    const token = requiredString(payload, 'overlayToken', t('errors.obsMissingOverlayToken'));
+    const base = requiredString(payload, 'overlayBase', t('errors.obsMissingOverlayBase'));
 
     // GetInputList renvoie TOUTES les sources connues d'OBS, quel que soit leur
     // canevas/scène (y compris les sources non placées dans une scène). On ne parcourt
@@ -394,8 +391,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   async function setScene(payload = {}) {
     if (!connected) throw userError(t('errors.obsNotConnected'));
 
-    const sceneName = String(payload.sceneName || '').trim();
-    if (!sceneName) throw userError(t('errors.obsMissingSceneName'));
+    const sceneName = requiredString(payload, 'sceneName', t('errors.obsMissingSceneName'));
 
     await call('SetCurrentProgramScene', { sceneName });
     return { sceneName };
@@ -427,8 +423,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   async function getSourceFilters(payload = {}) {
     if (!connected) throw userError(t('errors.obsNotConnected'));
 
-    const sourceName = String(payload.sourceName || '').trim();
-    if (!sourceName) throw userError(t('errors.obsMissingSourceName'));
+    const sourceName = requiredString(payload, 'sourceName', t('errors.obsMissingSourceName'));
 
     const { filters } = await call('GetSourceFilterList', { sourceName });
     return {
@@ -445,11 +440,9 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   async function setSourceFilterEnabled(payload = {}) {
     if (!connected) throw userError(t('errors.obsNotConnected'));
 
-    const sourceName = String(payload.sourceName || '').trim();
-    if (!sourceName) throw userError(t('errors.obsMissingSourceName'));
+    const sourceName = requiredString(payload, 'sourceName', t('errors.obsMissingSourceName'));
 
-    const filterName = String(payload.filterName || '').trim();
-    if (!filterName) throw userError(t('errors.obsMissingFilterName'));
+    const filterName = requiredString(payload, 'filterName', t('errors.obsMissingFilterName'));
 
     const filterEnabled = payload.enabled !== false;
     await call('SetSourceFilterEnabled', { sourceName, filterName, filterEnabled });
@@ -463,7 +456,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   async function getSceneItems(payload = {}) {
     if (!connected) throw userError(t('errors.obsNotConnected'));
 
-    const overlayBase = String(payload.overlayBase || '').trim();
+    const overlayBase = optionalString(payload, 'overlayBase');
     const [{ sceneName }, canvas] = await Promise.all([
       call('GetCurrentProgramScene'),
       call('GetVideoSettings')
@@ -502,6 +495,8 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       'obs.set-source-filter-enabled': setSourceFilterEnabled
     },
     healthcheck,
+    // Appelé par le registre une fois l'intégration acceptée (jamais à la construction).
+    start() { connect(); },
     stop() { stopped = true; clearTimeout(reconnectTimer); clearTimeout(itemsTimer); obs.disconnect().catch(() => {}); }
   };
 }

@@ -61,6 +61,7 @@ async function createFakeObs(handlers = {}) {
 
 async function connectedObs(fake, config = {}, deps = {}) {
   const obs = createObsIntegration({ url: fake.url, ...config }, deps);
+  obs.start();
   await waitFor(() => obs.healthcheck().then(() => true, () => false));
   return obs;
 }
@@ -247,6 +248,21 @@ test('OBS : une requête refusée par OBS garde son commentaire pour le streamer
     const error = await obs.commands['obs.sync-overlay-token']({ overlayToken: 'bon', overlayBase: BASE }).then(() => null, (err) => err);
     assert.ok(error, 'la commande doit échouer');
     assert.deepEqual(toPublicError(error), { error: 'inconnu', code: 'OBS_REQUEST_FAILED' });
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : la construction n’ouvre aucune connexion, start() la lance', async () => {
+  const fake = await createFakeObs({});
+  const obs = createObsIntegration({ url: fake.url });
+  try {
+    await sleep(150);
+    assert.equal(fake.connections(), 0, 'aucune connexion avant start()');
+    obs.start();
+    await waitFor(() => obs.healthcheck().then(() => true, () => false));
+    assert.equal(fake.connections(), 1);
   } finally {
     obs.stop();
     await fake.close();

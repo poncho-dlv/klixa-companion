@@ -100,6 +100,7 @@ Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à a
 | `COMPANION_TOKEN` | Token d'auth dédié, généré côté Klixa (Paramètres → Compagnon). Distinct du token overlay. Le serveur en déduit le tenant. |
 | `PORT` | Port du serveur local (défaut 8786). Un port hors de 1 à 65535 retombe sur le défaut, comme `HUE_BRIDGE_PORT`, `SB_PORT` et `CAMSKIN_PORT`. |
 | `COMPANION_HOST` | Adresse d'écoute (défaut `127.0.0.1`). Utiliser `0.0.0.0` pour un accès LAN. |
+| `LOG_FORMAT` | Vide = logs en texte lisible (défaut) ; `json` = une ligne JSON par entrée (`ts`, `level`, `scope`, `msg`, `extra`), pour un collecteur de logs en mode headless. |
 | `COMPANION_LOCAL_TOKEN` | Protège `POST /commands/*`. Obligatoire dès que l'écoute n'est pas limitée à loopback : sans lui, le compagnon refuse de démarrer. |
 | `HUE_ENABLED` | Active l'intégration native du bridge Hue (défaut true). |
 | `HUE_BRIDGE_IP` | IP du bridge Hue sur le LAN (ex. `192.168.1.40`) : le pont Zigbee qui pilote les lampes, Philips Hue ou d'autres marques (IKEA, Innr…) appairées à ce bridge. Les autres ponts ou coordinateurs Zigbee ne sont pas pris en charge. En usage desktop, se configure et s'appaire depuis l'app Klixa Companion — jamais fourni par le cloud. |

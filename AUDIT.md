@@ -55,7 +55,7 @@ Critère de validation : une même commande physique, notamment `smoke.trigger`,
 - [x] Prévoir une échéance maximale d’arrêt de cinq secondes.
 - [x] Retirer l’appel immédiat à `process.exit(0)`.
 - [x] Tester qu’un échec d’arrêt n’empêche pas les autres intégrations de se fermer.
-- [ ] Ajouter un test de processus complet pendant une reconnexion et une commande en cours. (Toujours ouvert au 2026-12-21 : lien cloud et registre sont testés séparément, pas le runtime entier.)
+- [x] Ajouter un test de processus complet pendant une reconnexion et une commande en cours. (2026-12-21 : `tests/runtime.test.js`, `startCompanion()` contre un faux serveur Klixa et un faux appareil LAN : commande en cours pendant une coupure, rejeu sans double exécution, arrêt avec une commande en suspens.)
 
 Fichiers principaux : `src/index.js`, `src/integration-registry.js`, `src/integrations/obs.js`, `src/integrations/streamerbot.js`
 
@@ -139,10 +139,10 @@ Critère de validation : deux builds basés sur le même lockfile installent les
 
 État vérifié dans le code le 2026-12-21.
 
-- [ ] Centraliser la validation des payloads et les erreurs typées. (Ouvert : chaque intégration valide et borne ses payloads elle-même. Seule la distinction erreur utilisateur / erreur interne est centralisée, cf. `src/public-error.js`.)
-- [ ] Éviter de démarrer les connexions réseau directement dans les constructeurs d’intégration. (Ouvert : OBS, Streamer.bot et le serveur CamSkin démarrent à la création ; lien cloud et serveur local ont un `start()`.)
+- [x] Centraliser la validation des payloads et les erreurs typées. (2026-12-21 : `src/payload.js` ; le registre refuse tout payload qui n'est pas un objet, OBS, Streamer.bot et les appareils lisent leurs champs texte avec `requiredString`/`optionalString`, et les erreurs de forme portent le code `INVALID_PAYLOAD`. Les règles métier (couleurs, lampes, durées) restent dans chaque intégration.)
+- [x] Éviter de démarrer les connexions réseau directement dans les constructeurs d’intégration. (2026-12-21 : OBS, Streamer.bot et CamSkin exposent `start()`, appelé par le registre une fois l'intégration acceptée ; une intégration refusée n'ouvre aucune connexion, et un refus ne laisse plus rien d'enregistré à moitié.)
 - [x] Ajouter des tests d’intégration pour le serveur HTTP, le cloud WebSocket et le service GPIO. (Serveur local et lien cloud testés contre de vrais serveurs sur 127.0.0.1 ; le service GPIO n'est plus dans ce dépôt.)
-- [ ] Structurer les logs en JSON en production. (Ouvert : `src/logger.js` écrit des lignes de texte. Intérêt limité pour l'app de bureau, à décider.)
+- [x] Structurer les logs en JSON en production. (2026-12-21 : `LOG_FORMAT=json`, une ligne JSON par entrée ; le texte reste le défaut, notamment pour le fichier de l'app de bureau.)
 - [x] Ne pas exposer directement aux clients les erreurs internes sensibles. (2026-12-21 : seules les erreurs marquées `expose` par `userError()` sortent telles quelles vers l'ACK cloud, `POST /commands/*` et `/health` ; les autres deviennent `INTERNAL_ERROR` et restent au log. Tests : `tests/public-error.test.js`, `tests/obs-network.test.js`.)
 - [x] Valider les bornes de configuration, notamment les délais de reconnexion et les durées min/max. (2026-12-21 : `src/bounds.js` ; `config.js` borne délais, heartbeat, ports, limites Hue et appareils, maximum de reconnexion jamais sous le minimum ; lien cloud, OBS et hub d'appareils refusent un délai nul ou négatif. Les durées des commandes étaient déjà bornées par les intégrations.)
 

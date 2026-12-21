@@ -3,6 +3,7 @@ import net from 'node:net';
 import { createLogger } from '../logger.js';
 import { t } from '../i18n/core.js';
 import { userError } from '../public-error.js';
+import { invalidPayload } from '../payload.js';
 import { clamp, createRateLimiter, forEachLightTolerant, isHexColor, mapWithConcurrency, MAX_HOLD_MS, normalizeLightIds } from './light-utils.js';
 import { createLightEffectCoordinator } from './light-effects.js';
 
@@ -405,12 +406,12 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
     const creds = resolveCredentials();
 
     const lightIds = normalizeLightIds(payload.lightIds ?? payload.hueLightIds);
-    if (lightIds.length === 0) throw userError(t('errors.hueNoTargetLight'));
-    if (lightIds.length > maxLights) throw userError(t('errors.hueTooManyLights', { count: lightIds.length, max: maxLights }));
+    if (lightIds.length === 0) throw invalidPayload(t('errors.hueNoTargetLight'));
+    if (lightIds.length > maxLights) throw invalidPayload(t('errors.hueTooManyLights', { count: lightIds.length, max: maxLights }));
     // Les ids CLIP v2 sont des UUID : rien d'autre ne part dans le chemin (`..` viserait une
     // autre ressource du bridge, `encodeURIComponent` le laisse passer).
     const invalidId = lightIds.find((id) => !HUE_LIGHT_ID_PATTERN.test(id));
-    if (invalidId) throw userError(t('errors.hueInvalidLightId', { id: invalidId }));
+    if (invalidId) throw invalidPayload(t('errors.hueInvalidLightId', { id: invalidId }));
 
     const transitionMs = clamp(payload.transitionMs ?? payload.hueTransitionMs, 0, 10000, DEFAULTS.transitionMs);
 
@@ -452,7 +453,7 @@ export function createHueIntegration(hueConfig = {}, { emitEvent, request = hueR
       return { lights: lightIds.length, on: true, ...failedIds(outcome) };
     }
 
-    if (!isHexColor(hex)) throw userError(t('errors.hueInvalidColor', { color: hex }));
+    if (!isHexColor(hex)) throw invalidPayload(t('errors.hueInvalidColor', { color: hex }));
 
     const xy = hexToXy(hex);
     const brightness = clamp(payload.brightness ?? payload.hueBrightness, 1, 100, DEFAULTS.brightness);
