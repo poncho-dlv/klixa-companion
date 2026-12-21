@@ -166,6 +166,67 @@ test('OBS : events de scène et de stream relayés au cloud', async () => {
   }
 });
 
+test('OBS : commandes de la Régie (état, relevé, source, son), révision qui suit OBS', async () => {
+  const enabledById = { 1: true, 2: true, 3: false };
+  const fake = await createFakeObs({
+    GetCurrentProgramScene: { sceneName: 'Jeu' },
+    GetSpecialInputs: { desktop1: 'Son du bureau', mic1: 'Micro' },
+    GetInputList: { inputs: [{ inputName: 'Micro', inputKind: 'wasapi_input_capture' }, { inputName: 'Son du bureau', inputKind: 'wasapi_output_capture' }] },
+    GetSceneItemList: { sceneItems: [
+      { sourceName: 'Webcam', sceneItemId: 1, sceneItemIndex: 0, sceneItemEnabled: enabledById[1], inputKind: 'dshow_input', isGroup: false },
+      { sourceName: 'Habillage', sceneItemId: 2, sceneItemIndex: 1, sceneItemEnabled: true, inputKind: null, isGroup: true },
+      { sourceName: 'Alertes', sceneItemId: 5, sceneItemIndex: 2, sceneItemEnabled: true, inputKind: 'browser_source', isGroup: false }
+    ] },
+    GetGroupSceneItemList: { sceneItems: [{ sourceName: 'Logo', sceneItemId: 3, sceneItemIndex: 0, sceneItemEnabled: false, inputKind: 'image_source' }] },
+    GetInputSettings: { inputSettings: { url: `${BASE}/Alerts/?wsToken=secret` } },
+    GetSourceFilterList: ({ sourceName }) => ({ filters: sourceName === 'Webcam' ? [{ filterName: 'Chroma', filterEnabled: true }] : [] }),
+    // Seuls le micro et le son du bureau ont du son : pour les autres, une réponse vide fait échouer la lecture.
+    GetInputMute: ({ inputName }) => (['Micro', 'Son du bureau'].includes(inputName) ? { inputMuted: inputName === 'Micro' } : undefined),
+    GetInputVolume: ({ inputName }) => ({ inputVolumeDb: inputName === 'Micro' ? -8.2 : -14 }),
+    GetStreamStatus: { outputActive: true, outputBytes: 1000, outputDuration: 5000, outputTotalFrames: 100, outputSkippedFrames: 0 },
+    GetStats: { cpuUsage: 12, activeFps: 60 },
+    SetSceneItemEnabled: ({ sceneItemId, sceneItemEnabled }) => { enabledById[sceneItemId] = sceneItemEnabled; return {}; },
+    SetInputMute: {},
+    SetInputVolume: {}
+  });
+  const obs = await connectedObs(fake);
+  try {
+    const state = await obs.commands['obs.get-regie-state']({ overlayBase: BASE });
+    assert.equal(state.currentScene, 'Jeu');
+    assert.deepEqual(state.items.map((item) => [item.sourceName, item.depth, item.kind]), [
+      ['Alertes', 0, 'overlay'], ['Habillage', 0, 'group'], ['Logo', 1, 'image_source'], ['Webcam', 0, 'dshow_input']
+    ]);
+    assert.deepEqual(state.items.find((item) => item.sourceName === 'Webcam').filters, [{ name: 'Chroma', enabled: true }]);
+    assert.deepEqual(state.audio.slice(0, 2), [
+      { inputName: 'Son du bureau', kind: 'wasapi_output_capture', global: true, muted: false, volumeDb: -14 },
+      { inputName: 'Micro', kind: 'wasapi_input_capture', global: true, muted: true, volumeDb: -8.2 }
+    ]);
+    assert.ok(!JSON.stringify(state).includes('secret'), 'jamais l’URL ni le token');
+
+    const status = await obs.commands['obs.get-regie-status']();
+    assert.equal(status.currentScene, 'Jeu');
+    assert.equal(status.health.active, true);
+    assert.equal(status.health.cpuPct, 12);
+    assert.equal(status.revision, state.revision);
+
+    // Source rangée dans un groupe : la requête vise le groupe.
+    await obs.commands['obs.set-scene-item-enabled']({ sceneName: 'Jeu', sourceName: 'Logo', enabled: true });
+    assert.deepEqual(fake.requests.find((r) => r.type === 'SetSceneItemEnabled').data, { sceneName: 'Habillage', sceneItemId: 3, sceneItemEnabled: true });
+    await assert.rejects(obs.commands['obs.set-scene-item-enabled']({ sceneName: 'Jeu', sourceName: 'Absente', enabled: true }), /Absente/);
+
+    await obs.commands['obs.set-input-mute']({ inputName: 'Micro', muted: false });
+    assert.deepEqual(fake.requests.find((r) => r.type === 'SetInputMute').data, { inputName: 'Micro', inputMuted: false });
+    await obs.commands['obs.set-input-volume']({ inputName: 'Micro', volumeDb: 99 });
+    assert.deepEqual(fake.requests.find((r) => r.type === 'SetInputVolume').data, { inputName: 'Micro', inputVolumeDb: 26 });
+
+    fake.emit('InputMuteStateChanged', { inputName: 'Micro', inputMuted: false });
+    await waitFor(async () => (await obs.commands['obs.get-regie-status']()).revision !== state.revision);
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
 const transform = (overrides = {}) => ({
   positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotation: 0, alignment: 5,
   cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, sourceWidth: 0, sourceHeight: 0,
