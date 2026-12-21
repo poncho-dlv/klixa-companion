@@ -1,38 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-
-function fsyncDirectory(directory) {
-  if (process.platform === 'win32') return;
-  const descriptor = fs.openSync(directory, 'r');
-  try {
-    fs.fsyncSync(descriptor);
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
-
-function atomicWrite(file, content) {
-  const directory = path.dirname(file);
-  fs.mkdirSync(directory, { recursive: true });
-  const temporary = path.join(directory, `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
-  let descriptor;
-  try {
-    descriptor = fs.openSync(temporary, 'wx', 0o600);
-    fs.writeFileSync(descriptor, content, 'utf8');
-    fs.fsyncSync(descriptor);
-    fs.closeSync(descriptor);
-    descriptor = undefined;
-    fs.renameSync(temporary, file);
-    fsyncDirectory(directory);
-  } catch (error) {
-    if (descriptor !== undefined) {
-      try { fs.closeSync(descriptor); } catch { /* déjà fermé */ }
-    }
-    try { fs.unlinkSync(temporary); } catch { /* rien à nettoyer */ }
-    throw error;
-  }
-}
+import { atomicWriteFile } from './atomic-file.js';
 
 /**
  * Branche une persistance durable pour le mode headless (écriture atomique) : sans fichier explicite,
@@ -63,7 +31,7 @@ export function configureHeadlessDeviceTokensState(devicesConfig, { cwd = proces
   }
 
   devicesConfig.onTokensChange = async (tokensJson) => {
-    atomicWrite(file, `${tokensJson}\n`);
+    atomicWriteFile(file, `${tokensJson}\n`);
   };
   devicesConfig.tokensFile = file;
   return devicesConfig;
