@@ -1,6 +1,6 @@
 {
   "name": "klixa-companion",
-  "version": "0.9.13",
+  "version": "0.9.14",
   "description": "Agent local (hub) reliant les intégrations locales (lampes Zigbee via un bridge Hue, OBS, Streamer.bot, skins caméra, appareils LAN comme la machine à fumée) au serveur Klixa cloud via une connexion sortante.",
   "author": "Klixa",
   "license": "Apache-2.0",
