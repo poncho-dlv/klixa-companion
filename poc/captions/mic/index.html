@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Sous-titres en direct (essai)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Sous-titres en direct</h1>
+    <p id="status">Chargement</p>
+  </header>
+
+  <section class="controls">
+    <label>Micro
+      <select id="mic"></select>
+    </label>
+    <label>Langue parlée
+      <select id="spoken"></select>
+    </label>
+    <fieldset>
+      <legend>Langues affichées</legend>
+      <div id="targets"></div>
+    </fieldset>
+    <button id="toggle" type="button">Démarrer</button>
+  </section>
+
+  <section class="captions" aria-live="polite">
+    <ol id="finals"></ol>
+    <p id="partial"></p>
+  </section>
+
+  <section class="measures">
+    <h2>Mesures</h2>
+    <dl id="measures"></dl>
+    <p id="report"></p>
+  </section>
+
+  <script type="module" src="renderer.js"></script>
+</body>
+</html>

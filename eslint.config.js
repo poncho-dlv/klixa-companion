@@ -93,4 +93,37 @@ export default [
       globals: { ...globals.browser },
     },
   },
+  {
+    // POC des sous-titres (poc/captions) : paquet à part, non livré. Code Node, sauf la fenêtre
+    // d'essai (bloc suivant).
+    files: ['poc/**/*.js', 'poc/**/*.mjs'],
+    ignores: ['poc/captions/mic/renderer.js', 'poc/captions/mic/worklet.js'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: { ...globals.node },
+    },
+    plugins: { sonarjs },
+    rules: bugRiskRules,
+  },
+  {
+    files: ['poc/**/*.cjs'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'commonjs',
+      globals: { ...globals.node },
+    },
+    plugins: { sonarjs },
+    rules: bugRiskRules,
+  },
+  {
+    files: ['poc/captions/mic/renderer.js', 'poc/captions/mic/worklet.js'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: { ...globals.browser, ...globals.audioWorklet },
+    },
+    plugins: { sonarjs, 'no-unsanitized': noUnsanitized },
+    rules: { ...bugRiskRules, ...noUnsanitizedRules },
+  },
 ];

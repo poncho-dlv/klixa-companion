@@ -1,0 +1,94 @@
+# POC des sous-titres en direct (lot 0)
+
+Essai de la reconnaissance et de la traduction locales, avant tout branchement dans le compagnon. Paquet à part, non livré : rien ici n'est chargé par l'application. Le plan complet est dans `docs/sous-titres-plan.md` du dépôt Klixa (branche `poc/sous-titres`).
+
+Ce POC doit trancher trois questions : la machine du streamer suit-elle, avec quel retard, et pour quelle qualité.
+
+## Lancer
+
+```bash
+cd poc/captions
+npm install
+npm run models          # télécharge les modèles dans models/ (environ 900 Mo)
+npm run mic             # fenêtre d'essai au micro
+npm run bench -- --all  # mesure sur les quatre voix d'essai livrées avec le modèle
+npm test
+```
+
+`npm run mic:self-test` rejoue la chaîne entière sans micro : la voix française du modèle sert de faux micro, et la commande réussit si un sous-titre traduit sort.
+
+Autres options du banc : `--lang fr --to en,es fichier.wav`, `--threads 2`, `--partial 400`, `--repeat 6`, `--fast`, `--quiet`.
+
+## Ce qu'il faut mesurer en vrai
+
+Les mesures ci-dessous viennent d'une machine au repos. Il manque l'essentiel : un vrai live.
+
+1. Lancer `npm run mic` pendant un live avec un jeu qui charge la machine.
+2. Parler normalement une dizaine de minutes, puis cliquer sur Arrêter.
+3. Les mesures sont écrites dans `sessions/`, sans le texte des sous-titres. Regarder aussi les images par seconde du jeu et les images perdues d'OBS, avec et sans les sous-titres.
+
+À juger à l'oreille : les noms propres, les mots de jeu, les phrases coupées trop tôt ou trop tard.
+
+## Briques
+
+| Rôle | Brique | Fichier |
+| --- | --- | --- |
+| Détection de voix | Silero VAD, par sherpa-onnx | `lib/recognizer-sherpa.js` |
+| Reconnaissance | Parakeet TDT v3 int8, par sherpa-onnx, sur le processeur | `lib/recognizer-sherpa.js` |
+| Découpage et partiels | maison, sans dépendance | `lib/speech-segmenter.js` |
+| Traduction | Bergamot en WASM, modèles de Mozilla | `lib/translator-bergamot.js` |
+| Assemblage et contrat | `Captions.Partial`, `Captions.Final` | `lib/pipeline.js`, `lib/contracts.js` |
+
+Une brique se remplace en respectant son contrat (`lib/contracts.js`). Parakeet ne décode pas au fil de l'eau : le segment en cours est re-décodé en entier à chaque partiel.
+
+## Résultats du 2026-12-29
+
+Machine : Intel Core i7-14700KF, 28 cœurs logiques, au repos, sans jeu ni OBS.
+
+### Ce qui marche
+
+- Les quatre langues sont reconnues sur les voix d'essai, et les douze sens de traduction sortent, pivot par l'anglais compris.
+- La chaîne complète tourne dans Electron 42 : capture en 16 kHz, moteur dans un processus à part (`utilityProcess`), addon natif de sherpa-onnx et moteur WASM chargés sans recompilation.
+- Chargement des modèles : 1,5 à 2 s.
+
+### Mesures
+
+Voix française de 5 s, lue six fois, traduite vers trois langues.
+
+| Cœurs donnés au modèle | Partiels | Retard médian | Retard, 9 fois sur 10 | Processeur |
+| --- | --- | --- | --- | --- |
+| 1 | toutes les 400 ms | 1,4 s | 2,8 s | 70 % d'un cœur |
+| 2 | toutes les 400 ms | 1,3 s | 1,7 s | 290 % d'un cœur |
+| 4 | toutes les 400 ms | 0,8 s | 1,1 s | 690 % d'un cœur |
+| 2 | toutes les 200 ms | 1,1 s | 1,2 s | 335 % d'un cœur |
+| 2 | aucun | 0,85 s | 0,9 s | 39 % d'un cœur |
+
+Le retard est compté de la dernière syllabe au texte définitif. Il contient les 500 ms de silence que le détecteur attend pour fermer une phrase, mais pas la capture (100 ms de plus dans la fenêtre d'essai).
+
+- Calcul du texte définitif : 0,07 à 0,12 s par seconde de parole.
+- Traduction, modèles chargés : 80 à 100 ms par langue en médiane, 350 ms pour une langue qui passe par le pivot.
+
+Mémoire du moteur :
+
+| Langues traduites | Mémoire |
+| --- | --- |
+| aucune | 800 Mo |
+| une | 1 160 Mo |
+| deux | 1 420 Mo |
+| trois | 1 700 Mo |
+
+### Ce que ça apprend pour le lot 1
+
+- **Les partiels coûtent l'essentiel de la charge.** Sans eux, 39 % d'un cœur ; avec, sept fois plus. Ils retardent aussi le texte définitif, qui attend la fin du partiel en cours. Le lot 1 doit revoir leur stratégie : les espacer, ne re-décoder que la fin du segment, ou les couper sur une machine faible.
+- **Deux cœurs consomment bien plus que le double d'un seul** pour un retard médian proche. Le nombre de cœurs est le réglage que le test de vitesse du lot 1 doit choisir.
+- **La mémoire est lourde** : 800 Mo pour la reconnaissance, puis 260 à 360 Mo par langue traduite.
+- **Le moteur de traduction ne tient que quatre modèles** ; le cinquième échoue faute de mémoire dans le moteur WASM. Quatre modèles, c'est exactement une langue parlée et trois affichées : une cinquième langue dans Klixa demandera un second moteur ou de décharger des modèles.
+- **Le paquet npm de Bergamot (0.4.9) ne démarre plus sous Node récent.** `lib/bergamot-worker.cjs` le contourne ; le lot 1 doit écrire sa propre enveloppe autour du binaire WASM.
+- Une faute de reconnaissance sur la voix espagnole (« qué puedes hacer quién por tu país »), reprise telle quelle par les traductions.
+
+### Ce qui n'est pas mesuré
+
+- La charge et le retard pendant un jeu, avec OBS qui encode.
+- La qualité sur une voix spontanée, avec du bruit, des noms propres et du vocabulaire de jeu : les voix d'essai sont des phrases lues, courtes et propres.
+- Une machine moins puissante que celle-ci.
+- Une session longue (fuite de mémoire, dérive du retard).

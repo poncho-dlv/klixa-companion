@@ -5,6 +5,7 @@
     "tests/**",
     "scripts/**",
     "desktop/renderer/**",
+    "poc/**",
     "node_modules/**"
   ],
   "check-coverage": true,
