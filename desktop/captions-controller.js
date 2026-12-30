@@ -22,6 +22,7 @@ const ENGINE_SETTINGS = Object.freeze({ threads: 2, partialIntervalMs: 400, maxS
 const CAPTURE_TIMEOUT_MS = 10_000;
 const ENGINE_READY_TIMEOUT_MS = 60_000;
 const ENGINE_STOP_TIMEOUT_MS = 10_000;
+const ENGINE_FLUSH_TIMEOUT_MS = 3_000;
 const PROGRESS_INTERVAL_MS = 250;
 const STATS_LOG_INTERVAL_MS = 10_000;
 const MODELS_MB = Math.round(MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0) / 1e6);
@@ -31,14 +32,15 @@ const MODELS_MB = Math.round(MODEL_FILES.reduce((sum, file) => sum + file.bytes,
  * @param {{ BrowserWindow: any, ipcMain: any, utilityProcess: any }} options.electron
  * @param {string} options.modelsDir
  * @param {string} options.sessionsDir
- * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean }} options.loadPrefs
+ * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean, nativeCaptions: boolean }} options.loadPrefs
  * @param {(prefs: object) => void} options.savePrefs
- * @param {() => Promise<{ inputName: string, deviceName: string, isDefault: boolean }|null>} options.getObsMicrophone
+ * @param {() => Promise<{ inputName: string, deviceName: string, isDefault: boolean, muted: boolean }|null>} options.getObsMicrophone
+ * @param {(text: string) => Promise<unknown>} options.sendNativeCaption sous-titre natif par OBS (Twitch, YouTube)
  * @param {(state: object) => void} options.onState
  * @param {(event: import('../src/captions/contracts.js').CaptionEvent) => void} options.onEvent
  * @param {{ info: Function, warn: Function, error: Function }} options.log
  */
-export function createCaptionsController({ electron, modelsDir, sessionsDir, loadPrefs, savePrefs, getObsMicrophone, onState, onEvent, log }) {
+export function createCaptionsController({ electron, modelsDir, sessionsDir, loadPrefs, savePrefs, getObsMicrophone, sendNativeCaption, onState, onEvent, log }) {
   const { BrowserWindow, ipcMain, utilityProcess } = electron;
   const waiters = createWaiters();
   let captureWindow = null;
@@ -50,11 +52,18 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
   let session = null;
   let microphones = [];
   let obsMicrophone = null;
+  // Micro coupé dans OBS : rien n'est capté tant qu'il l'est (vie privée). Tenu à jour par
+  // setMicrophoneMuted, même hors écoute, pour qu'un démarrage micro coupé n'ouvre rien.
+  let muted = false;
+  // Ouvertures et fermetures du micro l'une après l'autre.
+  let captureChain = Promise.resolve();
+  let nativeCaptionFailed = false;
   let state = {
     phase: 'idle',
     progress: null,
     error: '',
     modelsReady: false,
+    paused: false,
     recognizer: '',
     stats: null,
     sessionFile: ''
@@ -79,6 +88,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
       language: stored.language,
       keepText: stored.keepText,
       autoStart: stored.autoStart,
+      nativeCaptions: stored.nativeCaptions,
       microphones,
       microphone: currentMicrophone(),
       obsMicrophone,
@@ -154,7 +164,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
     if (state.phase === 'listening') fail(error);
   });
   ipcMain.on('captions-capture:audio', (event, samples) => {
-    if (fromCapture(event) && engine && state.phase === 'listening') engine.postMessage({ type: 'audio', samples });
+    if (fromCapture(event) && engine && state.phase === 'listening' && !muted) engine.postMessage({ type: 'audio', samples });
   });
 
   // --- Journal de la séance --------------------------------------------------------------------
@@ -175,12 +185,16 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
   function onEngineMessage(message) {
     if (message.type === 'ready') waiters.resolve('engine:ready', message.recognizer);
     else if (message.type === 'stopped') waiters.resolve('engine:stopped', message.report);
+    else if (message.type === 'flushed') waiters.resolve('engine:flushed');
     else if (message.type === 'error') {
       const error = new Error(message.message);
       waiters.rejectAll(error);
       if (state.phase === 'listening') fail(error);
     } else if (message.type === 'event') {
-      if (message.event.type === 'Captions.Final') session?.texts.set(message.event.segmentId, message.event.text);
+      if (message.event.type === 'Captions.Final') {
+        session?.texts.set(message.event.segmentId, message.event.text);
+        forwardNativeCaption(message.event.text);
+      }
       onEvent(message.event);
     } else if (message.type === 'measure' && session) {
       const text = session.texts.get(message.measure.segmentId);
@@ -193,6 +207,47 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
         session.write({ type: 'stats', at: Date.now() - session.startedAt, cpuPercentOfOneCore: message.cpuPercentOfOneCore, memoryMb: message.memoryMb });
       }
     }
+  }
+
+  // Sous-titres natifs : OBS incruste le texte dans le flux (bouton « CC » de Twitch et YouTube).
+  // Hors diffusion OBS refuse : noté une fois, pas à chaque phrase.
+  function forwardNativeCaption(text) {
+    if (!prefs().nativeCaptions) return;
+    Promise.resolve().then(() => sendNativeCaption(text)).then(() => { nativeCaptionFailed = false; }, (error) => {
+      if (!nativeCaptionFailed) log.warn('Sous-titre natif non envoyé à OBS', error.message);
+      nativeCaptionFailed = true;
+    });
+  }
+
+  // --- Micro coupé dans OBS --------------------------------------------------------------------
+
+  // Ferme ou rouvre le micro selon `muted`, pendant l'écoute. La phrase en cours est close à la
+  // coupure : ce qui a été dit micro ouvert s'affiche, rien de la suite n'est capté.
+  function applyMute(id) {
+    captureChain = captureChain.then(async () => {
+      if (id !== runId || state.phase !== 'listening' || state.paused === muted) return;
+      if (muted) {
+        await commandCapture({ type: 'stop' });
+        // La fin de la phrase en cours sort avant l'annonce de la pause : Klixa efface alors l'écran après elle.
+        const flushed = waiters.wait('engine:flushed', ENGINE_FLUSH_TIMEOUT_MS, t('captions.errors.engineTimeout')).catch(() => {});
+        engine?.postMessage({ type: 'flush' });
+        await flushed;
+      } else {
+        await commandCapture({ type: 'start', deviceId: currentMicrophone().deviceId }, 'capture:started');
+      }
+      if (id !== runId) return;
+      session?.write({ type: muted ? 'paused' : 'resumed', at: Date.now() - session.startedAt });
+      setState({ paused: muted });
+      // Changé pendant l'ouverture ou la fermeture : on recommence.
+      if (state.paused !== muted) applyMute(id);
+    }).catch((error) => { if (id === runId) return fail(error); });
+    return captureChain;
+  }
+
+  /** Le streamer a coupé ou rouvert son micro dans OBS. */
+  function setMicrophoneMuted(next) {
+    muted = next === true;
+    if (state.phase === 'listening') applyMute(runId);
   }
 
   // --- Moteur ----------------------------------------------------------------------------------
@@ -231,7 +286,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
     log.error('Sous-titres arrêtés', error.message);
     session?.write({ type: 'error', at: Date.now() - session.startedAt, message: error.message });
     await teardown();
-    setState({ phase: 'error', progress: null, error: error.message });
+    setState({ phase: 'error', progress: null, error: error.message, paused: false });
   }
 
   // --- Commandes de la fenêtre -----------------------------------------------------------------
@@ -267,11 +322,24 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
     });
   }
 
+  /** Télécharge le modèle à l'avance, pour que le premier live ne commence pas par 670 Mo à charger. */
+  async function prepare() {
+    if (state.phase !== 'idle' && state.phase !== 'error') return;
+    runId += 1;
+    const id = runId;
+    try {
+      await downloadModels(id);
+      if (id === runId) setState({ phase: 'idle', progress: null, error: '', modelsReady: true });
+    } catch (error) {
+      if (id === runId) await fail(error);
+    }
+  }
+
   async function start() {
     if (state.phase !== 'idle' && state.phase !== 'error') return getState();
     runId += 1;
     const id = runId;
-    setState({ phase: 'loading', progress: null, error: '', stats: null, sessionFile: '', recognizer: '' });
+    setState({ phase: 'loading', progress: null, error: '', stats: null, sessionFile: '', recognizer: '', paused: false });
     try {
       await downloadModels(id);
       if (id !== runId) return getState();
@@ -281,11 +349,13 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
       await refresh();
       if (id !== runId) return getState();
       const microphone = currentMicrophone();
-      const label = await commandCapture({ type: 'start', deviceId: microphone.deviceId }, 'capture:started');
+      // Micro déjà coupé dans OBS : on démarre en pause, sans l'ouvrir.
+      if (obsMicrophone) muted = obsMicrophone.muted === true;
+      const label = muted ? '' : await commandCapture({ type: 'start', deviceId: microphone.deviceId }, 'capture:started');
       if (id !== runId) return getState();
       session = openSession(recognizer, label || microphone.label);
-      log.info('Sous-titres démarrés', { recognizer, microphone: label || microphone.label, source: microphone.source });
-      setState({ phase: 'listening', recognizer, sessionFile: session.file });
+      log.info('Sous-titres démarrés', { recognizer, microphone: label || microphone.label, source: microphone.source, paused: muted });
+      setState({ phase: 'listening', recognizer, sessionFile: session.file, paused: muted });
     } catch (error) {
       // Arrêt demandé pendant le démarrage : stop() a déjà remis l'état à zéro.
       if (id === runId) await fail(error);
@@ -312,7 +382,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
       }
     }
     await teardown();
-    setState({ phase: 'idle', progress: null, error: '' });
+    setState({ phase: 'idle', progress: null, error: '', paused: false });
     return getState();
   }
 
@@ -329,9 +399,11 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
     if (SPOKEN_LANGUAGES.includes(next.language)) updated.language = next.language;
     if (typeof next.keepText === 'boolean') updated.keepText = next.keepText;
     if (typeof next.autoStart === 'boolean') updated.autoStart = next.autoStart;
+    if (typeof next.nativeCaptions === 'boolean') updated.nativeCaptions = next.nativeCaptions;
     savePrefs(updated);
+    if (updated.autoStart && !stored.autoStart) void prepare();
     const after = currentMicrophone();
-    if (state.phase === 'listening' && after.deviceId !== before.deviceId) {
+    if (state.phase === 'listening' && !state.paused && after.deviceId !== before.deviceId) {
       try {
         const label = await commandCapture({ type: 'start', deviceId: after.deviceId }, 'capture:started');
         session?.write({ type: 'microphone', at: Date.now() - session.startedAt, microphone: label || after.label });
@@ -349,6 +421,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
     setPrefs,
     start,
     stop,
+    setMicrophoneMuted,
     /** Vrai pour la fenêtre de capture : la seule à qui le micro est accordé. */
     isCaptureContents: (contents) => Boolean(contents) && Boolean(captureWindow) && !captureWindow.isDestroyed() && contents === captureWindow.webContents,
     /** À la fermeture de l'application. */

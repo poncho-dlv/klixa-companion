@@ -148,12 +148,13 @@ lente n'en bloque pas une autre. Le serveur abandonne une commande sans `ack` au
 | `obs.set-input-volume` | `{ inputName, volumeDb }` | Volume d'une entrée en dB, borné à −100…+26 ; renvoie `{ inputName, volumeDb }`. |
 | `obs.set-audio-meter` | `{ enabled }` | Demande (`enabled: true`) ou arrête la mesure du niveau des micros. Rien n'est mesuré sans cette demande, oubliée au redémarrage du compagnon : Klixa la renvoie à chaque connexion. La mesure ne tourne que pendant qu'OBS diffuse ; acceptée même si OBS est fermé. Renvoie `{ enabled }`. Aucun son n'est capté : le compagnon lit les niveaux qu'OBS calcule déjà (`InputVolumeMeters`, demandé à OBS seulement pendant la mesure). |
 | `obs.get-scene-items` | `{ overlayBase }` | Éléments de la scène programme courante : `{ canvas:{width,height}, currentScene, items:[{ sourceName, sceneItemId, enabled, kind:'overlay'\|'browser'\|'other', overlay?, isGroup, sourceWidth, sourceHeight, transform:{ positionX, positionY, scaleX, scaleY, rotation, alignment, cropLeft/Right/Top/Bottom, width, height, boundsType } }] }`. Les **groupes et scènes imbriquées sont dépliés** (4 niveaux max, 200 éléments max) : chaque groupe/scène est suivi de ses enfants, dont la transformation est ramenée dans le repère du canevas (position et échelle composées ; rotation ou cadre englobant du parent hérités, pour que Klixa écarte un enfant qu'il ne saurait pas placer) et qui sont `enabled:false` si le parent est masqué. `kind:'overlay'` = source navigateur dont l'URL correspond à `overlayBase` (même règle que `obs.sync-overlay-token`), `overlay` = id déduit du premier segment de chemin (`alerts`…). **L'URL (donc le token overlay) n'est jamais renvoyée.** Sert au placement de la mascotte (Klixa `mascot-obs-layout`). |
-| `obs.get-microphone` | `{}` | **Locale seulement** (refusée au cloud) : premier micro réglé dans OBS, pour le choix par défaut du micro des sous-titres. `{ inputName, deviceName, isDefault }`. |
+| `obs.get-microphone` | `{}` | **Locale seulement** (refusée au cloud) : premier micro réglé dans OBS, pour le choix par défaut du micro des sous-titres et leur pause quand il est coupé. `{ inputName, deviceName, isDefault, muted }`. |
+| `obs.send-caption` | `{ text }` | **Locale seulement** : sous-titre natif (CEA-608) incrusté par OBS dans le flux diffusé, celui du bouton « CC » des lecteurs Twitch et YouTube. `{ sent: true }` ; OBS refuse hors diffusion. |
 | `streamerbot.action` | `{ actionId, args? }` | Exécute une action Streamer.bot par id (raccourcis modération, actions déclenchées par overlay). Les valeurs objet de `args` sont sérialisées en JSON. Renvoie `{ requestId }`, où `requestId` est **la réponse complète** de `@streamerbot/client` à `DoAction` (`{ event:{ source:'Request', type:'DoAction' }, id, status:'ok' }`), et non un simple identifiant. |
 | `camskin.set-skin` | `{ skin, durationMs? }` | Applique un skin caméra (`skin` = id de `camskin.list-skins` ; `''`, `'none'` ou `null` = retirer). `durationMs` : 0/absent = permanent, sinon entier ≤ 3 600 000 (expiration → event `CamSkin.Expired`). Renvoie `{ skin, expiresAt }`. Erreurs `INVALID_SKIN` / `INVALID_DURATION`. |
 | `camskin.status` | `{}` | `{ skin, expiresAt, overlays, trackers, port, url, trackerUrl }` (URLs loopback de l'overlay OBS et de la page de suivi). |
 | `camskin.list-skins` | `{}` | `{ skins: [{ id, label }] }`. |
-| `captions.status` | `{}` | État des sous-titres en direct : `{ phase, language, error }` (`phase` = `idle`, `downloading`, `loading`, `listening`, `stopping` ou `error`). Présente seulement dans l'application de bureau. Aucune commande ne démarre l'écoute : ouvrir le micro se décide sur le PC du streamer. |
+| `captions.status` | `{}` | État des sous-titres en direct : `{ phase, language, paused, error }` (`phase` = `idle`, `downloading`, `loading`, `listening`, `stopping` ou `error` ; `paused` = micro coupé dans OBS, rien n'est capté). Présente seulement dans l'application de bureau. Aucune commande ne démarre l'écoute : ouvrir le micro se décide sur le PC du streamer. |
 
 Commandes OBS : `OBS non connecté` tant que la liaison obs-websocket n'est pas établie.
 Chaque requête vers OBS est bornée à 5 s et échoue aussitôt si OBS ferme la connexion
@@ -166,7 +167,8 @@ est sans effet sur celles déjà à jour.
 
 > Sous-titres en direct, via le message `event` : `Captions.Partial` et `Captions.Final`
 > (`data: { segmentId, language, text }`) portent le texte reconnu au micro, et `Captions.State`
-> (`data: { phase, language, error }`) chaque changement d'état de l'écoute. Un partiel remplace le
+> (`data: { phase, language, paused, error }`) chaque changement d'état de l'écoute, dont la pause
+> quand le streamer coupe son micro dans OBS (micro fermé, rien n'est capté). Un partiel remplace le
 > précédent du même `segmentId`, le final le clôt ; jusqu'à trois partiels par seconde. **Seul le
 > texte part : le son ne quitte jamais le PC.** Klixa relaie le texte vers l'overlay sans le
 > garder, et seulement si le plan de l'espace inclut la fonctionnalité (`features.captions`, qui

@@ -8,7 +8,7 @@
 /**
  * Ce que l'application de bureau fournit.
  * @typedef {object} CaptionsBackend
- * @property {() => { phase: string, language: string, error?: string }} getState
+ * @property {() => { phase: string, language: string, paused?: boolean, error?: string }} getState
  * @property {(listeners: { onEvent: Function, onState: Function }) => (() => void)} subscribe
  */
 
@@ -18,6 +18,8 @@ export function publicCaptionsState(state) {
   return {
     phase,
     language: String(state?.language || ''),
+    // Micro coupé dans OBS : l'écoute est en pause, rien n'est capté.
+    paused: phase === 'listening' && state?.paused === true,
     error: phase === 'error' ? String(state?.error || '') : ''
   };
 }

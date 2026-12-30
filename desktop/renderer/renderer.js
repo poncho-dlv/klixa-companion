@@ -62,6 +62,7 @@ const captionsMicHint = document.querySelector('#captionsMicHint');
 const captionsLanguage = document.querySelector('#captionsLanguage');
 const captionsKeepText = document.querySelector('#captionsKeepText');
 const captionsAutoStart = document.querySelector('#captionsAutoStart');
+const captionsNative = document.querySelector('#captionsNative');
 const captionsMessage = document.querySelector('#captionsMessage');
 const captionsToggleBtn = document.querySelector('#captionsToggleBtn');
 const captionsSessionsBtn = document.querySelector('#captionsSessionsBtn');
@@ -781,6 +782,7 @@ function captionsNumber(value, digits = 0) {
 function captionsStatusText(state) {
   if (state.phase === 'downloading') return t('captions.status.downloading', { percent: Math.round((state.progress || 0) * 100) });
   if (state.phase === 'idle' && !state.modelsReady) return t('captions.status.modelMissing', { size: state.modelsMb });
+  if (state.phase === 'listening' && state.paused) return t('captions.status.paused');
   return t(`captions.status.${state.phase}`);
 }
 
@@ -822,7 +824,8 @@ function renderCaptions() {
   const state = captionsState;
   if (!state) return;
   const active = state.phase !== 'idle' && state.phase !== 'error';
-  const stateClass = state.phase === 'listening' ? 'ok' : state.phase === 'error' ? 'error' : '';
+  const listening = state.phase === 'listening' && !state.paused;
+  const stateClass = listening ? 'ok' : state.phase === 'error' ? 'error' : '';
   renderStatusLine(captionsStatus, stateClass, captionsStatusText(state));
   captionsMessage.textContent = state.phase === 'error' ? state.error : '';
 
@@ -849,6 +852,7 @@ function renderCaptions() {
   captionsKeepText.checked = state.keepText;
   captionsKeepText.disabled = active;
   captionsAutoStart.checked = state.autoStart;
+  captionsNative.checked = state.nativeCaptions;
 
   captionsToggleBtn.textContent = t(active ? 'captions.stop' : 'captions.start');
   captionsToggleBtn.classList.toggle('primary', !active);
@@ -900,6 +904,7 @@ captionsMic.addEventListener('change', () => captionsCall(() => window.klixa.cap
 captionsLanguage.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ language: captionsLanguage.value })));
 captionsKeepText.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ keepText: captionsKeepText.checked })));
 captionsAutoStart.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ autoStart: captionsAutoStart.checked })));
+captionsNative.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ nativeCaptions: captionsNative.checked })));
 captionsSessionsBtn.addEventListener('click', () => window.klixa.captionsOpenSessions());
 // Micros du PC et micro d'OBS relus à chaque visite de la page (un micro a pu être branché).
 navButtons.get('captions').addEventListener('click', () => window.klixa.captionsRefresh().then(applyCaptionsState, () => {}));

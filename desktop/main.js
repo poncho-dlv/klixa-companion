@@ -179,7 +179,8 @@ function loadCaptionsPrefs() {
     language: String(values.CAPTIONS_LANGUAGE || resolveLanguage(values.LANGUAGE)),
     // Le texte reconnu n'est écrit dans le journal de la séance que si le streamer le demande.
     keepText: values.CAPTIONS_KEEP_TEXT === true,
-    autoStart: values.CAPTIONS_AUTO_START === true
+    autoStart: values.CAPTIONS_AUTO_START === true,
+    nativeCaptions: values.CAPTIONS_NATIVE === true
   };
 }
 
@@ -190,7 +191,8 @@ function saveCaptionsPrefs(prefs) {
     CAPTIONS_MIC_LABEL: prefs.microphoneLabel,
     CAPTIONS_LANGUAGE: prefs.language,
     CAPTIONS_KEEP_TEXT: prefs.keepText,
-    CAPTIONS_AUTO_START: prefs.autoStart
+    CAPTIONS_AUTO_START: prefs.autoStart,
+    CAPTIONS_NATIVE: prefs.nativeCaptions
   });
 }
 
@@ -204,6 +206,7 @@ function createCaptions() {
     savePrefs: saveCaptionsPrefs,
     // OBS absent, désactivé ou non connecté : pas de micro d'OBS, on retombe sur celui du système.
     getObsMicrophone: async () => (runtime ? runtime.dispatch('obs.get-microphone', {}) : null),
+    sendNativeCaption: async (text) => runtime?.dispatch('obs.send-caption', { text }),
     onState(state) {
       window?.webContents.send('captions:state', state);
       for (const subscriber of captionsSubscribers) subscriber.onState(state);
@@ -248,6 +251,20 @@ function onRuntimeEvent(payload) {
   if (payload.event.type === 'StreamingStarted') {
     autoStartCaptions().catch((error) => log.warn('Démarrage automatique des sous-titres impossible', error.message));
   } else if (payload.event.type === 'StreamingStopped' && captionsAutoStarted) {
+    captionsAutoStarted = false;
+    captions.stop().catch((error) => log.warn('Arrêt automatique des sous-titres impossible', error.message));
+  }
+}
+
+// Micro du streamer dans OBS (src/integrations/obs-microphone.js). Coupé : l'écoute se met en
+// pause, micro fermé. OBS perdu : une écoute lancée par la diffusion s'arrête, faute de savoir si
+// le live continue et si le micro est coupé ; elle repart si OBS revient en pleine diffusion.
+function onObsMicrophoneState(state) {
+  if (!captions) return;
+  captions.setMicrophoneMuted(state.connected && state.muted === true);
+  if (state.connected) {
+    autoStartCaptionsIfStreaming().catch(() => {});
+  } else if (captionsAutoStarted) {
     captionsAutoStarted = false;
     captions.stop().catch((error) => log.warn('Arrêt automatique des sous-titres impossible', error.message));
   }
@@ -361,6 +378,7 @@ function buildRuntimeConfig(values) {
   if (trackerWindowPort !== null && trackerWindowPort !== camskinPort) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
   runtimeConfig.captions = { backend: captionsBackend };
+  runtimeConfig.obs.onMicrophoneState = onObsMicrophoneState;
   return runtimeConfig;
 }
 

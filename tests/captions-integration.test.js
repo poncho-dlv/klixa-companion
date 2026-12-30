@@ -21,10 +21,11 @@ function fakeBackend(state = { phase: 'idle', language: 'fr' }) {
 test('l’état annoncé à Klixa ne porte ni micro ni chemin', () => {
   assert.deepEqual(
     publicCaptionsState({ phase: 'listening', language: 'fr', error: 'ancienne', microphone: { label: 'Micro' }, sessionFile: 'C:/x' }),
-    { phase: 'listening', language: 'fr', error: '' }
+    { phase: 'listening', language: 'fr', paused: false, error: '' }
   );
-  assert.deepEqual(publicCaptionsState({ phase: 'error', language: 'en', error: 'Micro inaccessible' }), { phase: 'error', language: 'en', error: 'Micro inaccessible' });
-  assert.deepEqual(publicCaptionsState(null), { phase: 'idle', language: '', error: '' });
+  assert.deepEqual(publicCaptionsState({ phase: 'listening', language: 'fr', paused: true }), { phase: 'listening', language: 'fr', paused: true, error: '' });
+  assert.deepEqual(publicCaptionsState({ phase: 'error', language: 'en', paused: true, error: 'Micro inaccessible' }), { phase: 'error', language: 'en', paused: false, error: 'Micro inaccessible' });
+  assert.deepEqual(publicCaptionsState(null), { phase: 'idle', language: '', paused: false, error: '' });
 });
 
 test('le texte et les changements d’état remontent à Klixa', async () => {
@@ -46,11 +47,13 @@ test('le texte et les changements d’état remontent à Klixa', async () => {
   events.length = 0;
   backend.listeners.onState({ phase: 'listening', language: 'fr', stats: { segments: 1 } });
   backend.listeners.onState({ phase: 'listening', language: 'fr', stats: { segments: 2 } });
+  // Micro coupé dans OBS : la pause part aussi.
+  backend.listeners.onState({ phase: 'listening', language: 'fr', paused: true });
   backend.listeners.onState({ phase: 'idle', language: 'fr' });
-  assert.deepEqual(events.map((payload) => [payload.event.type, payload.data.phase]), [['State', 'listening'], ['State', 'idle']]);
+  assert.deepEqual(events.map((payload) => [payload.event.type, payload.data.phase, payload.data.paused]), [['State', 'listening', false], ['State', 'listening', true], ['State', 'idle', false]]);
 
   backend.state = { phase: 'listening', language: 'fr' };
-  assert.deepEqual(await integration.commands['captions.status']({}), { phase: 'listening', language: 'fr', error: '' });
+  assert.deepEqual(await integration.commands['captions.status']({}), { phase: 'listening', language: 'fr', paused: false, error: '' });
   assert.deepEqual(await integration.healthcheck(), { phase: 'listening' });
 
   integration.stop();

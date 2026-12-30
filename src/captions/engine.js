@@ -1,6 +1,6 @@
 // Moteur des sous-titres, lancé dans un processus à part (utilityProcess d'Electron) : la
 // reconnaissance ne bloque ni la fenêtre ni le reste du compagnon, et une panne reste ici.
-// Messages reçus : start, audio, stop. Messages émis : ready, event, measure, stats, stopped, error.
+// Messages reçus : start, audio, flush, stop. Messages émis : ready, event, measure, stats, flushed, stopped, error.
 import os from 'node:os';
 import { finalEvent, partialEvent } from './contracts.js';
 import { summarize } from './metrics.js';
@@ -91,6 +91,8 @@ port.on('message', ({ data }) => {
     if (samples && session) session.recognizer.pushAudio(samples);
     return;
   }
-  const task = data?.type === 'start' ? start(data.config) : data?.type === 'stop' ? stop() : null;
+  // `flush` : micro coupé, la phrase en cours est close sans attendre un silence qui ne viendra pas.
+  const flush = data?.type === 'flush' ? Promise.resolve(session?.recognizer.flush()).then(() => send({ type: 'flushed' })) : null;
+  const task = data?.type === 'start' ? start(data.config) : data?.type === 'stop' ? stop() : flush;
   task?.catch((error) => send({ type: 'error', message: error.message }));
 });
