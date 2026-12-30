@@ -25,13 +25,18 @@ const ENGINE_STOP_TIMEOUT_MS = 10_000;
 const ENGINE_FLUSH_TIMEOUT_MS = 3_000;
 const PROGRESS_INTERVAL_MS = 250;
 const STATS_LOG_INTERVAL_MS = 10_000;
+const two = (value) => String(value).padStart(2, '0');
+// Heure locale d'une phrase, et nom du fichier de transcription d'une séance.
+const clockTime = (date) => `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+const transcriptName = (date) => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}h${two(date.getMinutes())}`;
 const MODELS_MB = Math.round(MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0) / 1e6);
 
 /**
  * @param {object} options
  * @param {{ BrowserWindow: any, ipcMain: any, utilityProcess: any }} options.electron
  * @param {string} options.modelsDir
- * @param {string} options.sessionsDir
+ * @param {string} options.sessionsDir mesures de chaque séance, sans le texte
+ * @param {string} options.transcriptsDir transcriptions, si le streamer les demande
  * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean, nativeCaptions: boolean }} options.loadPrefs
  * @param {(prefs: object) => void} options.savePrefs
  * @param {() => Promise<{ inputName: string, deviceName: string, isDefault: boolean, muted: boolean }|null>} options.getObsMicrophone
@@ -40,7 +45,7 @@ const MODELS_MB = Math.round(MODEL_FILES.reduce((sum, file) => sum + file.bytes,
  * @param {(event: import('../src/captions/contracts.js').CaptionEvent) => void} options.onEvent
  * @param {{ info: Function, warn: Function, error: Function }} options.log
  */
-export function createCaptionsController({ electron, modelsDir, sessionsDir, loadPrefs, savePrefs, getObsMicrophone, sendNativeCaption, onState, onEvent, log }) {
+export function createCaptionsController({ electron, modelsDir, sessionsDir, transcriptsDir, loadPrefs, savePrefs, getObsMicrophone, sendNativeCaption, onState, onEvent, log }) {
   const { BrowserWindow, ipcMain, utilityProcess } = electron;
   const waiters = createWaiters();
   let captureWindow = null;
@@ -93,7 +98,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
       microphone: currentMicrophone(),
       obsMicrophone,
       modelsMb: MODELS_MB,
-      sessionsDir
+      transcriptsDir
     };
   }
 
@@ -179,7 +184,16 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
       return chain;
     };
     write({ type: 'session', startedAt: new Date(startedAt).toISOString(), recognizer, language: stored.language, microphone: microphoneLabel, ...ENGINE_SETTINGS });
-    return { file, startedAt, write, keepText: stored.keepText, texts: new Map(), lastStatsAt: 0 };
+    // Transcription : un fichier texte lisible, une ligne par phrase, seulement si le streamer l'a demandé.
+    const transcript = path.join(transcriptsDir, `${transcriptName(new Date(startedAt))}.txt`);
+    let transcriptChain = stored.keepText ? mkdir(transcriptsDir, { recursive: true }) : null;
+    const writeText = (text) => {
+      if (!transcriptChain || !text) return;
+      transcriptChain = transcriptChain
+        .then(() => appendFile(transcript, `[${clockTime(new Date())}] ${text}\n`))
+        .catch((error) => log.warn('Transcription non écrite', error.message));
+    };
+    return { file, startedAt, write, writeText, lastStatsAt: 0 };
   }
 
   function onEngineMessage(message) {
@@ -192,14 +206,12 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
       if (state.phase === 'listening') fail(error);
     } else if (message.type === 'event') {
       if (message.event.type === 'Captions.Final') {
-        session?.texts.set(message.event.segmentId, message.event.text);
+        session?.writeText(message.event.text);
         forwardNativeCaption(message.event.text);
       }
       onEvent(message.event);
     } else if (message.type === 'measure' && session) {
-      const text = session.texts.get(message.measure.segmentId);
-      session.texts.delete(message.measure.segmentId);
-      session.write({ type: 'final', at: Date.now() - session.startedAt, ...message.measure, ...(session.keepText ? { text } : {}) });
+      session.write({ type: 'final', at: Date.now() - session.startedAt, ...message.measure });
     } else if (message.type === 'stats') {
       setState({ stats: { cpuPercentOfOneCore: message.cpuPercentOfOneCore, memoryMb: message.memoryMb, ...message.summary } });
       if (session && Date.now() - session.lastStatsAt >= STATS_LOG_INTERVAL_MS) {

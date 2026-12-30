@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('klixa', {
   captionsSetPrefs: (prefs) => ipcRenderer.invoke('captions:set-prefs', prefs),
   captionsStart: () => ipcRenderer.invoke('captions:start'),
   captionsStop: () => ipcRenderer.invoke('captions:stop'),
-  captionsOpenSessions: () => ipcRenderer.invoke('captions:open-sessions'),
+  captionsOpenTranscripts: () => ipcRenderer.invoke('captions:open-transcripts'),
   onCaptionsState: (callback) => ipcRenderer.on('captions:state', (_event, state) => callback(state)),
   onCaptionsEvent: (callback) => ipcRenderer.on('captions:event', (_event, captionEvent) => callback(captionEvent)),
   getStatus: () => ipcRenderer.invoke('runtime:status'),
