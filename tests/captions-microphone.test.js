@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { obsMicrophoneDevice, pickObsMicrophoneInput, realMicrophones, resolveMicrophone } from '../src/captions/microphone.js';
+import { listObsMicrophoneInputs, obsMicrophoneDevice, pickObsMicrophoneInput, realMicrophones, resolveFollowedInput, resolveMicrophone } from '../src/captions/microphone.js';
 
 const DEVICES = [
   { deviceId: 'default', label: 'Par défaut - Microphone (RODE NT-USB) (19f7:0003)' },
@@ -61,4 +61,34 @@ test('micro choisi débranché, OBS sur un autre PC ou sur le micro par défaut 
   assert.deepEqual(resolveMicrophone({ devices: DEVICES, obs: { deviceName: '', isDefault: true } }), system);
   assert.deepEqual(resolveMicrophone({ devices: DEVICES, obs: { deviceName: '', isDefault: false } }), system);
   assert.deepEqual(resolveMicrophone({ devices: [], obs: null }), system);
+});
+
+test('tous les micros d’OBS sont listés, ceux des réglages audio d’abord, sans doublon', () => {
+  const inputs = [
+    { inputName: 'Voix invité', inputKind: 'wasapi_input_capture' },
+    { inputName: 'Mic/Aux', inputKind: 'wasapi_input_capture' },
+    { inputName: 'Jeu', inputKind: 'game_capture' }
+  ];
+  assert.deepEqual(listObsMicrophoneInputs({ mic1: 'Mic/Aux', mic2: 'Mix' }, inputs), ['Mic/Aux', 'Mix', 'Voix invité']);
+  assert.deepEqual(listObsMicrophoneInputs(null, null), []);
+});
+
+test('la pause suit la source d’OBS branchée sur le micro du compagnon, ou celle que le streamer choisit', () => {
+  const obsMicrophones = [
+    { inputName: 'Mix', deviceName: 'Line (Carte son)', isDefault: false },
+    { inputName: 'Voix', deviceName: 'Microphone (RODE NT-USB)', isDefault: false },
+    { inputName: 'Défaut', deviceName: '', isDefault: true }
+  ];
+  const rode = { deviceId: 'rode', label: 'Microphone (RODE NT-USB) (19f7:0003)', source: 'chosen' };
+  // Automatique : même périphérique, pas la première source d'OBS.
+  assert.equal(resolveFollowedInput({ microphone: rode, obsMicrophones }), 'Voix');
+  assert.equal(resolveFollowedInput({ choice: 'auto', microphone: { deviceId: '', label: '', source: 'system' }, obsMicrophones }), 'Défaut');
+  // Micro du compagnon absent d'OBS (mix envoyé à OBS, micro seul pour les sous-titres) : aucune pause.
+  assert.equal(resolveFollowedInput({ microphone: { deviceId: 'x', label: 'Micro seul', source: 'chosen' }, obsMicrophones }), '');
+  assert.equal(resolveFollowedInput({ microphone: rode, obsMicrophones: [] }), '');
+  assert.equal(resolveFollowedInput({ microphone: null, obsMicrophones }), '');
+  // Choix du streamer : une source précise (OBS sur un autre PC), ou aucune.
+  assert.equal(resolveFollowedInput({ choice: 'Mix', microphone: rode, obsMicrophones }), 'Mix');
+  assert.equal(resolveFollowedInput({ choice: 'none', microphone: rode, obsMicrophones }), '');
+  assert.equal(resolveFollowedInput({ choice: 'Source retirée', microphone: rode, obsMicrophones }), '');
 });

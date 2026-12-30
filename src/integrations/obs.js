@@ -5,7 +5,7 @@ import { userError } from '../public-error.js';
 import { positiveOr } from '../bounds.js';
 import { optionalString, requiredString } from '../payload.js';
 import { createRegieCommands } from './obs-regie.js';
-import { obsMicrophoneDevice, pickObsMicrophoneInput } from '../captions/microphone.js';
+import { listObsMicrophoneInputs, obsMicrophoneDevice } from '../captions/microphone.js';
 import { createAudioMeter } from './obs-audio.js';
 import { createMicrophoneWatch } from './obs-microphone.js';
 
@@ -119,6 +119,8 @@ export function buildSceneItems({ sceneName, canvas, items, inputs }, overlayBas
 const BOUNDS_NONE = 'OBS_BOUNDS_NONE';
 // Events demandés à OBS : SceneItemTransformChanged est un event « haut volume », absent de `All`,
 // à demander explicitement.
+// Au-delà, les micros d'OBS ne sont pas proposés aux sous-titres.
+const MAX_OBS_MICROPHONES = 8;
 const BASE_SUBSCRIPTIONS = EventSubscription.All | EventSubscription.SceneItemTransformChanged;
 // Délai max d'une requête obs-websocket (le serveur Klixa abandonne la commande à 8 s).
 const REQUEST_TIMEOUT_MS = 5000;
@@ -512,21 +514,25 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     return buildSceneItems({ sceneName, canvas, items: sceneItems, inputs }, overlayBase);
   }
 
-  // obs.get-microphone — premier micro réglé dans OBS, pour le choix par défaut du micro des
-  // sous-titres. Réservé au compagnon lui-même (portée locale) : le nom d'un périphérique du PC
-  // n'a rien à faire dans le cloud.
-  async function getMicrophone() {
+  // obs.get-microphones — micros réglés dans OBS (périphérique et coupure de chacun), pour le micro
+  // par défaut des sous-titres et la source dont la coupure les met en pause. Réservé au compagnon
+  // lui-même (portée locale) : le nom d'un périphérique du PC n'a rien à faire dans le cloud.
+  async function getMicrophones() {
     if (!connected) throw userError(t('errors.obsNotConnected'));
 
     const [special, { inputs }] = await Promise.all([call('GetSpecialInputs'), call('GetInputList')]);
-    const inputName = pickObsMicrophoneInput(special, inputs);
-    if (!inputName) return { inputName: '', deviceName: '', isDefault: false, muted: false };
-    const [{ inputSettings }, { propertyItems }] = await Promise.all([
-      call('GetInputSettings', { inputName }),
-      call('GetInputPropertiesListPropertyItems', { inputName, propertyName: 'device_id' })
-    ]);
-    const { inputMuted } = await call('GetInputMute', { inputName });
-    return { inputName, ...obsMicrophoneDevice(inputSettings, propertyItems), muted: inputMuted === true };
+    const microphones = [];
+    for (const inputName of listObsMicrophoneInputs(special, inputs).slice(0, MAX_OBS_MICROPHONES)) {
+      try {
+        const [{ inputSettings }, { propertyItems }, { inputMuted }] = await Promise.all([
+          call('GetInputSettings', { inputName }),
+          call('GetInputPropertiesListPropertyItems', { inputName, propertyName: 'device_id' }),
+          call('GetInputMute', { inputName })
+        ]);
+        microphones.push({ inputName, ...obsMicrophoneDevice(inputSettings, propertyItems), muted: inputMuted === true });
+      } catch { /* source illisible : absente de la liste */ }
+    }
+    return { microphones };
   }
 
   // obs.send-caption — sous-titre natif (CEA-608) incrusté par OBS dans le flux diffusé : c'est lui
@@ -562,10 +568,10 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       'obs.get-sources': getSources,
       'obs.get-source-filters': getSourceFilters,
       'obs.set-source-filter-enabled': setSourceFilterEnabled,
-      'obs.get-microphone': getMicrophone,
+      'obs.get-microphones': getMicrophones,
       'obs.send-caption': sendCaption
     },
-    commandScopes: { 'obs.get-microphone': 'local', 'obs.send-caption': 'local' },
+    commandScopes: { 'obs.get-microphones': 'local', 'obs.send-caption': 'local' },
     healthcheck,
     // Appelé par le registre une fois l'intégration acceptée (jamais à la construction).
     start() { connect(); },

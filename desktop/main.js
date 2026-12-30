@@ -180,7 +180,9 @@ function loadCaptionsPrefs() {
     // Le texte reconnu n'est écrit sur le disque (transcription) que si le streamer le demande.
     keepText: values.CAPTIONS_KEEP_TEXT === true,
     autoStart: values.CAPTIONS_AUTO_START === true,
-    nativeCaptions: values.CAPTIONS_NATIVE === true
+    nativeCaptions: values.CAPTIONS_NATIVE === true,
+    // Source d'OBS dont la coupure met en pause : `auto`, `none` ou son nom.
+    obsSource: String(values.CAPTIONS_OBS_SOURCE || 'auto')
   };
 }
 
@@ -192,7 +194,8 @@ function saveCaptionsPrefs(prefs) {
     CAPTIONS_LANGUAGE: prefs.language,
     CAPTIONS_KEEP_TEXT: prefs.keepText,
     CAPTIONS_AUTO_START: prefs.autoStart,
-    CAPTIONS_NATIVE: prefs.nativeCaptions
+    CAPTIONS_NATIVE: prefs.nativeCaptions,
+    CAPTIONS_OBS_SOURCE: prefs.obsSource
   });
 }
 
@@ -206,7 +209,7 @@ function createCaptions() {
     loadPrefs: loadCaptionsPrefs,
     savePrefs: saveCaptionsPrefs,
     // OBS absent, désactivé ou non connecté : pas de micro d'OBS, on retombe sur celui du système.
-    getObsMicrophone: async () => (runtime ? runtime.dispatch('obs.get-microphone', {}) : null),
+    getObsMicrophones: async () => (runtime ? (await runtime.dispatch('obs.get-microphones', {})).microphones : []),
     sendNativeCaption: async (text) => runtime?.dispatch('obs.send-caption', { text }),
     onState(state) {
       window?.webContents.send('captions:state', state);
@@ -257,12 +260,12 @@ function onRuntimeEvent(payload) {
   }
 }
 
-// Micro du streamer dans OBS (src/integrations/obs-microphone.js). Coupé : l'écoute se met en
-// pause, micro fermé. OBS perdu : une écoute lancée par la diffusion s'arrête, faute de savoir si
+// Micros du streamer dans OBS (src/integrations/obs-microphone.js). Source suivie coupée : l'écoute
+// se met en pause, micro fermé. OBS perdu : une écoute lancée par la diffusion s'arrête, faute de savoir si
 // le live continue et si le micro est coupé ; elle repart si OBS revient en pleine diffusion.
 function onObsMicrophoneState(state) {
   if (!captions) return;
-  captions.setMicrophoneMuted(state.connected && state.muted === true);
+  captions.setObsMicrophoneState(state);
   if (state.connected) {
     autoStartCaptionsIfStreaming().catch(() => {});
   } else if (captionsAutoStarted) {

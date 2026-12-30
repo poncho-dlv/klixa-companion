@@ -106,6 +106,12 @@ export default {
     micFromObs: 'OBS microphone: %label%',
     micObsMissing: 'The OBS microphone (%label%) is not on this PC: system default microphone',
     micSystem: 'System default microphone',
+    obsSource: 'Pause when this OBS source is muted',
+    obsSourceAuto: 'Automatic',
+    obsSourceNone: 'None',
+    obsFollowed: 'Followed source: %name%',
+    obsNoMatch: 'This microphone is not in OBS: no pause',
+    obsUnavailable: 'OBS not connected: no pause',
     noText: 'Nothing yet.',
     languages: { fr: 'Français', en: 'English', es: 'Español', de: 'Deutsch' },
     status: {
@@ -114,7 +120,7 @@ export default {
       downloading: 'Downloading the model: %percent%%',
       loading: 'Loading the model…',
       listening: 'Listening',
-      paused: 'Paused: microphone muted in OBS',
+      paused: 'Paused: source muted in OBS',
       stopping: 'Stopping…',
       error: 'Error'
     },
