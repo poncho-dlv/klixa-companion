@@ -65,6 +65,7 @@ const captionsLanguage = document.querySelector('#captionsLanguage');
 const captionsKeepText = document.querySelector('#captionsKeepText');
 const captionsAutoStart = document.querySelector('#captionsAutoStart');
 const captionsNative = document.querySelector('#captionsNative');
+const captionsClips = document.querySelector('#captionsClips');
 const captionsMessage = document.querySelector('#captionsMessage');
 const captionsToggleBtn = document.querySelector('#captionsToggleBtn');
 const captionsSessionsBtn = document.querySelector('#captionsSessionsBtn');
@@ -879,6 +880,9 @@ function renderCaptions() {
   captionsKeepText.disabled = active;
   captionsAutoStart.checked = state.autoStart;
   captionsNative.checked = state.nativeCaptions;
+  captionsClips.checked = state.clipsData;
+  // Donné au moteur au démarrage : pas de changement en cours d'écoute.
+  captionsClips.disabled = active;
 
   captionsToggleBtn.textContent = t(active ? 'captions.stop' : 'captions.start');
   captionsSessionsBtn.hidden = !state.keepText;
@@ -938,6 +942,7 @@ captionsObsSource.addEventListener('change', () => saveCaptionsPref({ obsSource:
 captionsKeepText.addEventListener('change', () => saveCaptionsPref({ keepText: captionsKeepText.checked }));
 captionsAutoStart.addEventListener('change', () => saveCaptionsPref({ autoStart: captionsAutoStart.checked }));
 captionsNative.addEventListener('change', () => saveCaptionsPref({ nativeCaptions: captionsNative.checked }));
+captionsClips.addEventListener('change', () => saveCaptionsPref({ clipsData: captionsClips.checked }));
 captionsSessionsBtn.addEventListener('click', () => window.klixa.captionsOpenTranscripts());
 // Micros du PC et micro d'OBS relus à chaque visite de la page (un micro a pu être branché).
 navButtons.get('captions').addEventListener('click', () => window.klixa.captionsRefresh().then(applyCaptionsState, () => {}));

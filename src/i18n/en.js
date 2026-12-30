@@ -100,6 +100,8 @@ export default {
     keepText: 'Save the transcript',
     autoStart: 'Enable',
     nativeCaptions: 'Twitch and YouTube native captions (CC button)',
+    clipsData: 'Use my captions for my clips',
+    clipsDataHint: 'Klixa keeps the text of your streams for 60 days to suggest clips and caption them.',
     start: 'Try off stream',
     stop: 'Stop',
     openTranscripts: 'Open transcripts',

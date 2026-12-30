@@ -3,6 +3,7 @@
 // fil de l'eau : le découpage et les partiels viennent de speech-segmenter.js.
 import { createRequire } from 'node:module';
 import { SAMPLE_RATE } from './contracts.js';
+import { tokensToWords } from './caption-words.js';
 import { createSpeechSegmenter } from './speech-segmenter.js';
 
 // sherpa-onnx-node est un module CommonJS avec un addon natif.
@@ -104,7 +105,7 @@ export async function createSherpaRecognizer({ paths, language, whisperTailPaddi
     const stream = recognizer.createStream();
     stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
     const result = await recognizer.decodeAsync(stream);
-    return String(result?.text || '');
+    return { text: String(result?.text || ''), words: tokensToWords(result?.tokens, result?.timestamps, result?.durations) };
   }
 
   const segmenter = createSpeechSegmenter({

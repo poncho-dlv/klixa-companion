@@ -19,7 +19,8 @@ import { SAMPLE_RATE } from './contracts.js';
 /**
  * @param {object} options
  * @param {VoiceDetector} options.detector
- * @param {(samples: Float32Array) => Promise<string>} options.decode
+ * @param {(samples: Float32Array) => Promise<string|{ text: string, words?: { text: string, startMs: number, endMs: number }[] }>} options.decode
+ *   texte seul, ou texte et heure de chaque mot (comptée depuis le début du son donné)
  * @param {(partial: import('./contracts.js').RecognizedPartial) => void} [options.onPartial]
  * @param {(final: import('./contracts.js').RecognizedFinal) => void} [options.onFinal]
  * @param {number} [options.partialIntervalMs] écart minimal entre deux partiels
@@ -53,6 +54,12 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
   let pendingJobs = 0;
   let chain = Promise.resolve();
 
+  // Une brique peut ne rendre que le texte.
+  function readDecoded(decoded) {
+    if (typeof decoded === 'string') return { text: decoded, words: [] };
+    return { text: String(decoded?.text || ''), words: Array.isArray(decoded?.words) ? decoded.words : [] };
+  }
+
   // Un seul décodage à la fois : le modèle occupe déjà les cœurs qu'on lui a donnés.
   function enqueue(job) {
     pendingJobs += 1;
@@ -67,13 +74,18 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
     afterCut = continues;
     enqueue(async () => {
       const startedAt = now();
-      const text = cleanCaptionText(await decode(segment.samples), { continues, continuation });
+      const decoded = readDecoded(await decode(segment.samples));
+      const text = cleanCaptionText(decoded.text, { continues, continuation });
       const finishedAt = now();
       if (!text) return;
       const arrivedAt = clock.arrivedAt(endSample);
       onFinal?.({
         segmentId: id,
         text,
+        // Heure de chaque mot, comptée depuis le début de la phrase, et heure d'arrivée de ce début.
+        words: decoded.words,
+        // `+ 1` : le premier échantillon du segment arrive avec le paquet qui dépasse sa position.
+        startedAt: clock.arrivedAt(segment.start + 1),
         startMs: samplesToMs(segment.start),
         endMs: samplesToMs(endSample),
         decodeMs: Math.round(finishedAt - startedAt),
@@ -90,7 +102,7 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
       // Le segment a pu se fermer pendant l'attente : son texte définitif arrive, inutile de calculer.
       if (id <= closedSegmentId) return;
       // Un partiel peut encore s'allonger : pas de point retiré, seulement les hésitations.
-      const text = cleanCaptionText(await decode(samples), { continuation });
+      const text = cleanCaptionText(readDecoded(await decode(samples)).text, { continuation });
       if (text && id > closedSegmentId) onPartial?.({ segmentId: id, text });
     });
   }

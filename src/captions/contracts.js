@@ -21,6 +21,8 @@ export const SAMPLE_RATE = 16000;
  * @property {number} endMs fin du segment dans le flux audio
  * @property {number} decodeMs temps de calcul du texte définitif
  * @property {number} latencyMs temps écoulé entre la dernière syllabe reçue et ce texte
+ * @property {{ text: string, startMs: number, endMs: number }[]} [words] heure de chaque mot, depuis le début du segment
+ * @property {number|null} [startedAt] heure d'arrivée du début du segment (horloge `now`)
  */
 
 /**

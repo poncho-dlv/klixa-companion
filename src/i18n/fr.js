@@ -100,6 +100,8 @@ export default {
     keepText: 'Enregistrer la transcription',
     autoStart: 'Activer',
     nativeCaptions: 'Sous-titres natifs de Twitch et YouTube (bouton CC)',
+    clipsData: 'Utiliser mes sous-titres pour mes clips',
+    clipsDataHint: 'Klixa garde le texte de tes lives 60 jours pour te proposer des clips et les sous-titrer.',
     start: 'Essayer hors live',
     stop: 'Arrêter',
     openTranscripts: 'Ouvrir les transcriptions',

@@ -9,7 +9,7 @@
  * Ce que l'application de bureau fournit.
  * @typedef {object} CaptionsBackend
  * @property {() => { phase: string, language: string, paused?: boolean, nativeCaptions?: boolean, error?: string }} getState
- * @property {(listeners: { onEvent: Function, onState: Function }) => (() => void)} subscribe
+ * @property {(listeners: { onEvent: Function, onState: Function, onLevels: Function }) => (() => void)} subscribe
  */
 
 /** État annoncé à Klixa (pur) : ni nom de micro, ni chemin de fichier. */
@@ -22,6 +22,8 @@ export function publicCaptionsState(state) {
     paused: phase === 'listening' && state?.paused === true,
     // Sous-titres natifs envoyés à OBS : Klixa règle alors les lives YouTube pour qu'ils les lisent.
     nativeCaptions: state?.nativeCaptions === true,
+    // Le streamer autorise Klixa à garder ses sous-titres pour ses clips.
+    clipsData: state?.clipsData === true,
     error: phase === 'error' ? String(state?.error || '') : ''
   };
 }
@@ -42,7 +44,15 @@ export function createCaptionsIntegration(config, { emitEvent } = {}) {
   function onEvent(event) {
     const type = event?.type === 'Captions.Final' ? 'Final' : event?.type === 'Captions.Partial' ? 'Partial' : '';
     if (!type || typeof event.text !== 'string' || !event.text) return;
-    emit(type, { segmentId: Number(event.segmentId) || 0, language: String(event.language || ''), text: event.text });
+    const data = { segmentId: Number(event.segmentId) || 0, language: String(event.language || ''), text: event.text };
+    // Phrase datée (heure de chaque mot) : présente seulement si le streamer a autorisé l'usage de
+    // ses sous-titres pour ses clips.
+    if (type === 'Final' && Array.isArray(event.words)) {
+      data.words = event.words;
+      data.ageMs = Number(event.ageMs) || 0;
+      data.streamMs = Number.isFinite(event.streamMs) ? event.streamMs : null;
+    }
+    emit(type, data);
   }
 
   // L'état arrive chaque seconde pendant l'écoute (mesures) : seul un changement part vers Klixa.
@@ -64,7 +74,7 @@ export function createCaptionsIntegration(config, { emitEvent } = {}) {
       return { phase: publicCaptionsState(backend.getState()).phase };
     },
     start() {
-      unsubscribe = backend.subscribe({ onEvent, onState });
+      unsubscribe = backend.subscribe({ onEvent, onState, onLevels: (levels) => emit('Levels', { levels }) });
     },
     stop() {
       unsubscribe?.();

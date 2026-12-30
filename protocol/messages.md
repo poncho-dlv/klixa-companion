@@ -173,6 +173,16 @@ est sans effet sur celles déjà à jour.
 > texte part : le son ne quitte jamais le PC.** Klixa relaie le texte vers l'overlay sans le
 > garder, et seulement si le plan de l'espace inclut la fonctionnalité (`features.captions`, qui
 > verrouille aussi la page « Sous-titres » du compagnon).
+>
+> **Si le streamer coche « Utiliser mes sous-titres pour mes clips »** (désactivé par défaut,
+> annoncé par `clipsData` dans `Captions.State`), et seulement alors :
+> - `Captions.Final` porte en plus `words` (`[[mot, débutMs, finMs], …]`, comptés depuis le début
+>   de la phrase), `ageMs` (temps écoulé depuis le début de la phrase, indépendant de l'horloge du
+>   PC) et `streamMs` (position du début de la phrase dans la diffusion d'OBS, donc dans la VOD ;
+>   `null` hors diffusion) ;
+> - `Captions.Levels` (`data: { levels }`) donne le niveau de la voix sur le micro des
+>   sous-titres, un entier de 0 à 60 par seconde, par lots de dix (même échelle que
+>   `Obs.AudioLevels`). Klixa garde alors texte et niveaux 60 jours avec le live.
 
 ## Heartbeat
 

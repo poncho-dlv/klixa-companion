@@ -38,15 +38,16 @@ const MODELS_MB = Math.round(MODEL_FILES.reduce((sum, file) => sum + file.bytes,
  * @param {string} options.modelsDir
  * @param {string} options.sessionsDir mesures de chaque séance, sans le texte
  * @param {string} options.transcriptsDir transcriptions, si le streamer les demande
- * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean, nativeCaptions: boolean, obsSource: string }} options.loadPrefs
+ * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean, nativeCaptions: boolean, clipsData: boolean, obsSource: string }} options.loadPrefs
  * @param {(prefs: object) => void} options.savePrefs
  * @param {() => Promise<{ inputName: string, deviceName: string, isDefault: boolean, muted: boolean }[]>} options.getObsMicrophones micros d'OBS, vide s'il n'est pas joignable
  * @param {(text: string) => Promise<unknown>} options.sendNativeCaption sous-titre natif par OBS (Twitch, YouTube)
  * @param {(state: object) => void} options.onState
+ * @param {(levels: number[]) => void} [options.onLevels] niveau de la voix par seconde, si le streamer a autorisé l'usage de ses sous-titres pour ses clips
  * @param {(event: import('../src/captions/contracts.js').CaptionEvent) => void} options.onEvent
  * @param {{ info: Function, warn: Function, error: Function }} options.log
  */
-export function createCaptionsController({ electron, modelsDir, sessionsDir, transcriptsDir, loadPrefs, savePrefs, getObsMicrophones, sendNativeCaption, onState, onEvent, log }) {
+export function createCaptionsController({ electron, modelsDir, sessionsDir, transcriptsDir, loadPrefs, savePrefs, getObsMicrophones, sendNativeCaption, onState, onEvent, onLevels, log }) {
   const { BrowserWindow, ipcMain, utilityProcess } = electron;
   const waiters = createWaiters();
   let captureWindow = null;
@@ -66,6 +67,8 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
   // Ouvertures et fermetures du micro l'une après l'autre.
   let captureChain = Promise.resolve();
   let nativeCaptionFailed = false;
+  // Début de la diffusion d'OBS (heure du PC), connu de l'hôte : sert à placer une phrase dans la VOD.
+  let streamStartedAt = null;
   let state = {
     phase: 'idle',
     progress: null,
@@ -97,6 +100,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
       keepText: stored.keepText,
       autoStart: stored.autoStart,
       nativeCaptions: stored.nativeCaptions,
+      clipsData: stored.clipsData,
       microphones,
       microphone: currentMicrophone(),
       obsMicrophone: obsMicrophones[0] || null,
@@ -214,8 +218,16 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
       if (message.event.type === 'Captions.Final') {
         session?.writeText(message.event.text);
         forwardNativeCaption(message.event.text);
+        // Phrase datée pour l'outil Clips : son âge (indépendant de l'horloge du PC) et sa place
+        // dans la diffusion d'OBS, donc dans la VOD.
+        if (typeof message.event.at === 'number') {
+          message.event.ageMs = Math.max(0, Date.now() - message.event.at);
+          message.event.streamMs = streamStartedAt === null ? null : message.event.at - streamStartedAt;
+        }
       }
       onEvent(message.event);
+    } else if (message.type === 'levels') {
+      onLevels?.(message.levels);
     } else if (message.type === 'measure' && session) {
       session.write({ type: 'final', at: Date.now() - session.startedAt, ...message.measure });
     } else if (message.type === 'stats') {
@@ -317,7 +329,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
       if (state.phase === 'listening') fail(error);
     });
     const ready = waiters.wait('engine:ready', ENGINE_READY_TIMEOUT_MS, t('captions.errors.engineTimeout'));
-    child.postMessage({ type: 'start', config: { paths: recognitionPaths(modelsDir), language: prefs().language, ...ENGINE_SETTINGS } });
+    child.postMessage({ type: 'start', config: { paths: recognitionPaths(modelsDir), language: prefs().language, clipsData: prefs().clipsData, ...ENGINE_SETTINGS } });
     return ready;
   }
 
@@ -444,6 +456,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
     if (typeof next.keepText === 'boolean') updated.keepText = next.keepText;
     if (typeof next.autoStart === 'boolean') updated.autoStart = next.autoStart;
     if (typeof next.nativeCaptions === 'boolean') updated.nativeCaptions = next.nativeCaptions;
+    if (typeof next.clipsData === 'boolean') updated.clipsData = next.clipsData;
     if (typeof next.obsSource === 'string') {
       const known = next.obsSource === OBS_SOURCE_NONE || obsMicrophones.some((entry) => entry.inputName === next.obsSource);
       updated.obsSource = known ? next.obsSource : OBS_SOURCE_AUTO;
@@ -471,6 +484,10 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
     start,
     stop,
     setObsMicrophoneState,
+    /** Début de la diffusion d'OBS (heure du PC en ms), ou `null` hors diffusion. */
+    setStreamStartedAt(value) {
+      streamStartedAt = Number.isFinite(value) ? value : null;
+    },
     /** Vrai pour la fenêtre de capture : la seule à qui le micro est accordé. */
     isCaptureContents: (contents) => Boolean(contents) && Boolean(captureWindow) && !captureWindow.isDestroyed() && contents === captureWindow.webContents,
     /** À la fermeture de l'application. */
