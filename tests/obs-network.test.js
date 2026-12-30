@@ -343,3 +343,85 @@ test('OBS : la construction n’ouvre aucune connexion, start() la lance', async
     await fake.close();
   }
 });
+
+test('OBS : obs.get-microphone rend le périphérique du premier micro, pour le compagnon seulement', async () => {
+  const fake = await createFakeObs({
+    GetSpecialInputs: { desktop1: 'Audio du bureau', mic1: 'Mic/Aux', mic2: null },
+    GetInputList: { inputs: [{ inputName: 'Mic/Aux', inputKind: 'wasapi_input_capture' }] },
+    GetInputSettings: ({ inputName }) => ({ inputSettings: inputName === 'Mic/Aux' ? { device_id: '{0.0.1}.{abc}' } : {} }),
+    GetInputMute: { inputMuted: true },
+    GetInputPropertiesListPropertyItems: { propertyItems: [
+      { itemName: 'Par défaut', itemValue: 'default' },
+      { itemName: 'Microphone (RODE NT-USB)', itemValue: '{0.0.1}.{abc}' }
+    ] }
+  });
+  const obs = await connectedObs(fake);
+  try {
+    assert.deepEqual(await obs.commands['obs.get-microphone']({}), { inputName: 'Mic/Aux', deviceName: 'Microphone (RODE NT-USB)', isDefault: false, muted: true });
+    assert.deepEqual(fake.requests.find((request) => request.type === 'GetInputPropertiesListPropertyItems').data, { inputName: 'Mic/Aux', propertyName: 'device_id' });
+    // Le nom d'un périphérique du PC ne part pas dans le cloud.
+    assert.equal(obs.commandScopes['obs.get-microphone'], 'local');
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : obs.get-microphone sans aucun micro dans OBS', async () => {
+  const fake = await createFakeObs({ GetSpecialInputs: {}, GetInputList: { inputs: [{ inputName: 'Jeu', inputKind: 'game_capture' }] } });
+  const obs = await connectedObs(fake);
+  try {
+    assert.deepEqual(await obs.commands['obs.get-microphone']({}), { inputName: '', deviceName: '', isDefault: false, muted: false });
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : le micro coupé, rouvert ou perdu est annoncé à l’hôte, jamais à Klixa', async () => {
+  const states = [];
+  const events = [];
+  let muted = false;
+  const fake = await createFakeObs({
+    GetSpecialInputs: { mic1: 'Mic/Aux' },
+    GetInputList: { inputs: [{ inputName: 'Mic/Aux', inputKind: 'wasapi_input_capture' }] },
+    GetInputMute: () => ({ inputMuted: muted })
+  });
+  const obs = await connectedObs(fake, { onMicrophoneState: (state) => states.push(state) }, { emitEvent: (payload) => events.push(payload) });
+  try {
+    await waitFor(() => states.length === 1);
+    assert.deepEqual(states[0], { connected: true, inputName: 'Mic/Aux', muted: false });
+
+    fake.emit('InputMuteStateChanged', { inputName: 'Autre micro', inputMuted: true });
+    fake.emit('InputMuteStateChanged', { inputName: 'Mic/Aux', inputMuted: true });
+    await waitFor(() => states.length === 2);
+    assert.deepEqual(states[1], { connected: true, inputName: 'Mic/Aux', muted: true });
+    // Même état relu (source ajoutée dans OBS) : rien de neuf à dire.
+    muted = true;
+    fake.emit('InputCreated', { inputName: 'Navigateur' });
+    await sleep(100);
+    assert.equal(states.length, 2);
+
+    await fake.close();
+    await waitFor(() => states.length === 3);
+    assert.deepEqual(states[2], { connected: false, inputName: '', muted: false });
+    assert.deepEqual(events, []);
+  } finally {
+    obs.stop();
+    await fake.close().catch(() => {});
+  }
+});
+
+test('OBS : obs.send-caption envoie un sous-titre natif, pour le compagnon seulement', async () => {
+  const fake = await createFakeObs({ GetSpecialInputs: {}, GetInputList: { inputs: [] }, SendStreamCaption: {} });
+  const obs = await connectedObs(fake);
+  try {
+    assert.deepEqual(await obs.commands['obs.send-caption']({ text: 'Bonjour à tous.' }), { sent: true });
+    assert.deepEqual(fake.requests.find((request) => request.type === 'SendStreamCaption').data, { captionText: 'Bonjour à tous.' });
+    await assert.rejects(obs.commands['obs.send-caption']({}), /Texte du sous-titre manquant/);
+    assert.equal(obs.commandScopes['obs.send-caption'], 'local');
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});

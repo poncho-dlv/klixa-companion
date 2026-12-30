@@ -19,6 +19,7 @@
     <symbol id="i-face" viewBox="0 0 24 24"><path d="M12 3a8 9 0 100 18 8 9 0 000-18zM9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1"/></symbol>
+    <symbol id="i-captions" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM7 11h4M14 11h3M7 14h6"/></symbol>
     <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/></symbol>
   </svg>
 
@@ -38,6 +39,7 @@
         <button type="button" class="config-button" data-page="hue"><svg class="icon" aria-hidden="true"><use href="#i-lamp"/></svg><span>Philips Hue</span></button>
         <button type="button" class="config-button" data-page="devices"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span data-i18n="nav.devices">Appareils LAN</span></button>
         <button type="button" class="config-button" data-page="camskin"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg><span data-i18n="nav.camskin">Skins caméra</span></button>
+        <button type="button" class="config-button" data-page="captions"><svg class="icon" aria-hidden="true"><use href="#i-captions"/></svg><span data-i18n="nav.captions">Sous-titres</span></button>
         <span class="nav-spacer"></span>
         <button type="button" class="config-button" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span data-i18n="nav.settings">Paramètres</span></button>
       </nav>
@@ -151,6 +153,37 @@
               <div class="actions">
                 <button type="button" id="camskinPreviewBtn" data-i18n="camskin.preview">Ouvrir l’aperçu caméra</button>
               </div>
+            </div>
+          </section>
+
+          <section class="page" data-page="captions">
+            <div class="card-column">
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="captions.listenHeading">Écoute</h3>
+                <p id="captionsStatus" class="integration-status status-line"><span></span></p>
+              </div>
+              <label><span data-i18n="captions.microphone">Micro</span><select id="captionsMic"></select></label>
+              <p id="captionsMicHint" class="field-hint"></p>
+              <label><span data-i18n="captions.language">Langue parlée</span><select id="captionsLanguage"></select></label>
+              <label class="switch-row"><input id="captionsAutoStart" type="checkbox"><span class="switch-label-text" data-i18n="captions.autoStart">Sous-titrer mes lives : démarrer et arrêter avec la diffusion OBS</span></label>
+              <label class="switch-row"><input id="captionsNative" type="checkbox"><span class="switch-label-text" data-i18n="captions.nativeCaptions">Envoyer aussi aux sous-titres du lecteur (Twitch, YouTube) par OBS</span></label>
+              <label class="switch-row"><input id="captionsKeepText" type="checkbox"><span class="switch-label-text" data-i18n="captions.keepText">Garder le texte dans le journal de la séance</span></label>
+              <p id="captionsMessage" class="field-hint error" role="status"></p>
+              <div class="actions">
+                <button type="button" id="captionsSessionsBtn" data-i18n="captions.openSessions">Dossier des séances</button>
+                <button type="button" id="captionsToggleBtn" class="primary" data-i18n="captions.start">Démarrer</button>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3 data-i18n="captions.measuresHeading">Mesures</h3></div>
+              <ul id="captionsMeasures" class="lamp-list"></ul>
+            </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3 data-i18n="captions.textHeading">Texte reconnu</h3></div>
+              <ul id="captionsFinals" class="captions-finals"></ul>
+              <p id="captionsPartial" class="captions-partial"></p>
             </div>
           </section>
 

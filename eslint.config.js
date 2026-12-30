@@ -37,7 +37,7 @@ export default [
     // src/**, scripts/*.mjs, desktop/main.js, desktop/config-store.js : vrais
     // modules ES Node (type: module dans package.json), imports explicites,
     // no-undef est fiable ici.
-    files: ['src/**/*.js', 'scripts/**/*.mjs', 'desktop/main.js', 'desktop/config-store.js', 'tests/**/*.js'],
+    files: ['src/**/*.js', 'scripts/**/*.mjs', 'desktop/main.js', 'desktop/config-store.js', 'desktop/captions-controller.js', 'tests/**/*.js'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',
@@ -48,7 +48,7 @@ export default [
   },
   {
     // preload.cjs : contexte Electron isolé, forcé en CommonJS (extension .cjs).
-    files: ['desktop/preload.cjs'],
+    files: ['desktop/preload.cjs', 'desktop/captions/capture-preload.cjs'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'commonjs',
@@ -92,5 +92,37 @@ export default [
       sourceType: 'module',
       globals: { ...globals.browser },
     },
+  },
+  {
+    // Fenêtre cachée de capture du micro des sous-titres : page et worklet audio, sans bundler.
+    files: ['desktop/captions/capture.js', 'desktop/captions/worklet.js'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: { ...globals.browser, ...globals.audioWorklet },
+    },
+    plugins: { sonarjs, 'no-unsanitized': noUnsanitized },
+    rules: { ...bugRiskRules, ...noUnsanitizedRules },
+  },
+  {
+    // POC des sous-titres (poc/captions) : paquet à part, non livré.
+    files: ['poc/**/*.js', 'poc/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: { ...globals.node },
+    },
+    plugins: { sonarjs },
+    rules: bugRiskRules,
+  },
+  {
+    files: ['poc/**/*.cjs'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'commonjs',
+      globals: { ...globals.node },
+    },
+    plugins: { sonarjs },
+    rules: bugRiskRules,
   },
 ];

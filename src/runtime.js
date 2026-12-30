@@ -32,10 +32,20 @@ function createDevicesIntegrationIfEnabled(config) {
   return { integration: createDevicesIntegration(deviceHub, tokenStore), deviceHub };
 }
 
-export function startCompanion(config, { onCloudStatus, onIntegrationStatus, onLocalServerError } = {}) {
+export function startCompanion(config, { onCloudStatus, onIntegrationStatus, onLocalServerError, onEvent } = {}) {
   const registry = createIntegrationRegistry();
   const cloudLink = createCloudLink(config.cloud, registry, { onCloudStatus });
-  registerIntegrations(registry, config, { emitEvent: (event) => cloudLink.sendEvent(event) });
+  // `onEvent` : l'hôte (application de bureau) voit passer les events remontés à Klixa, par
+  // exemple le début de la diffusion OBS, sans pouvoir les retenir.
+  const emitEvent = (event) => {
+    cloudLink.sendEvent(event);
+    try {
+      onEvent?.(event);
+    } catch (err) {
+      log.error('Erreur onEvent', err?.message || String(err));
+    }
+  };
+  registerIntegrations(registry, config, { emitEvent });
   const { integration: devicesIntegration, deviceHub } = createDevicesIntegrationIfEnabled(config);
   if (devicesIntegration) {
     try {
@@ -83,7 +93,7 @@ export function startCompanion(config, { onCloudStatus, onIntegrationStatus, onL
       return reconfigureQueue.run(async () => {
         if (stopping) throw new Error('Runtime arrêté : reconfiguration impossible');
         await registry.unregister(id);
-        registerIntegration(registry, id, nextConfig, { emitEvent: (event) => cloudLink.sendEvent(event) });
+        registerIntegration(registry, id, nextConfig, { emitEvent });
         if (onIntegrationStatus) onIntegrationStatus(await registry.healthcheck());
       });
     },

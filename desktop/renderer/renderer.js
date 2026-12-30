@@ -56,6 +56,19 @@ const camskinPort = document.querySelector('#camskinPort');
 const camskinUrl = document.querySelector('#camskinUrl');
 const camskinCopyBtn = document.querySelector('#camskinCopyBtn');
 const camskinPreviewBtn = document.querySelector('#camskinPreviewBtn');
+const captionsStatus = document.querySelector('#captionsStatus');
+const captionsMic = document.querySelector('#captionsMic');
+const captionsMicHint = document.querySelector('#captionsMicHint');
+const captionsLanguage = document.querySelector('#captionsLanguage');
+const captionsKeepText = document.querySelector('#captionsKeepText');
+const captionsAutoStart = document.querySelector('#captionsAutoStart');
+const captionsNative = document.querySelector('#captionsNative');
+const captionsMessage = document.querySelector('#captionsMessage');
+const captionsToggleBtn = document.querySelector('#captionsToggleBtn');
+const captionsSessionsBtn = document.querySelector('#captionsSessionsBtn');
+const captionsFinals = document.querySelector('#captionsFinals');
+const captionsPartial = document.querySelector('#captionsPartial');
+const captionsMeasures = document.querySelector('#captionsMeasures');
 const integrationStatusEls = new Map(
   [...document.querySelectorAll('.integration-status[data-integration]')].map((el) => [el.dataset.integration, el])
 );
@@ -138,7 +151,7 @@ function setActivePage(id) {
 //  - 'premium'  : connecte mais fonctionnalite non incluse dans le plan de l'espace.
 const LOCK_EXEMPT_PAGES = new Set(['connexion', 'settings']);
 // Page -> cle de fonctionnalite du plan (`describePlanFeatures` cote cloud).
-const FEATURE_PAGES = { devices: 'devices', camskin: 'camskin' };
+const FEATURE_PAGES = { devices: 'devices', camskin: 'camskin', captions: 'captions' };
 
 for (const [pid, btn] of navButtons) {
   btn.addEventListener('click', () => { setActivePage(pid); applyPageLocks(); });
@@ -232,6 +245,7 @@ function renderNavStates() {
     navButtons.get(id).dataset.state = entry ? activeState : 'off';
   }
   navButtons.get('devices').dataset.state = lastConnectedDevices.length > 0 ? 'ok' : 'off';
+  navButtons.get('captions').dataset.state = captionsNavState();
 }
 
 // Vignette d'une ligne de liste : icône du sprite (index.html) sur un aplat de famille.
@@ -750,6 +764,154 @@ devicesConnectedPoll.unref?.();
 refreshDeviceTokens();
 refreshConnectedDevices();
 
+// ── Sous-titres en direct (page d'essai) : le processus principal tient l'état (modèle, moteur,
+// micro) et le pousse ici ; cette page ne fait que l'afficher et envoyer les choix du streamer.
+const CAPTIONS_KEPT_FINALS = 6;
+let captionsState = null;
+let captionsBusy = false;
+
+function captionsNavState() {
+  if (captionsState?.phase === 'listening') return 'ok';
+  return captionsState?.phase === 'error' ? 'error' : 'off';
+}
+
+function captionsNumber(value, digits = 0) {
+  return Number(value || 0).toLocaleString(getLanguage(), { maximumFractionDigits: digits, minimumFractionDigits: digits });
+}
+
+function captionsStatusText(state) {
+  if (state.phase === 'downloading') return t('captions.status.downloading', { percent: Math.round((state.progress || 0) * 100) });
+  if (state.phase === 'idle' && !state.modelsReady) return t('captions.status.modelMissing', { size: state.modelsMb });
+  if (state.phase === 'listening' && state.paused) return t('captions.status.paused');
+  return t(`captions.status.${state.phase}`);
+}
+
+// Ce que « Automatique » ouvrira : le micro d'OBS s'il est sur ce PC, sinon celui du système.
+function captionsMicHintText(state) {
+  if (state.microphone.source === 'chosen') return '';
+  if (state.microphone.source === 'obs') return t('captions.micFromObs', { label: state.microphone.label });
+  const obsDevice = state.obsMicrophone?.deviceName;
+  return obsDevice ? t('captions.micObsMissing', { label: obsDevice }) : t('captions.micSystem');
+}
+
+function renderCaptionsMeasures(stats) {
+  const rows = stats ? [
+    ['median', t('captions.secondsValue', { value: captionsNumber(stats.latencyMedianMs / 1000, 1) })],
+    ['p90', t('captions.secondsValue', { value: captionsNumber(stats.latencyP90Ms / 1000, 1) })],
+    ['cpu', t('captions.cpuValue', { value: captionsNumber(stats.cpuPercentOfOneCore) })],
+    ['memory', t('captions.memoryValue', { value: captionsNumber(stats.memoryMb) })],
+    ['sentences', captionsNumber(stats.segments)]
+  ] : [];
+  captionsMeasures.replaceChildren(...rows.map(([key, value]) => {
+    const li = document.createElement('li');
+    li.className = 'lamp-row';
+    const line = document.createElement('div');
+    line.className = 'lamp-line';
+    const label = document.createElement('span');
+    label.className = 'lamp-label';
+    label.textContent = t(`captions.measures.${key}`);
+    const meta = document.createElement('span');
+    meta.className = 'lamp-meta';
+    meta.textContent = value;
+    line.append(label, meta);
+    li.appendChild(line);
+    return li;
+  }));
+  captionsMeasures.closest('.card').hidden = rows.length === 0;
+}
+
+function renderCaptions() {
+  const state = captionsState;
+  if (!state) return;
+  const active = state.phase !== 'idle' && state.phase !== 'error';
+  const listening = state.phase === 'listening' && !state.paused;
+  const stateClass = listening ? 'ok' : state.phase === 'error' ? 'error' : '';
+  renderStatusLine(captionsStatus, stateClass, captionsStatusText(state));
+  captionsMessage.textContent = state.phase === 'error' ? state.error : '';
+
+  const chosenId = state.microphone.source === 'chosen' ? state.microphone.deviceId : '';
+  // Liste refaite seulement si elle a changé : l'état arrive chaque seconde pendant l'écoute, et
+  // refaire les options refermerait la liste sous le curseur.
+  const micSignature = JSON.stringify([getLanguage(), state.microphones]);
+  if (captionsMic.dataset.signature !== micSignature) {
+    captionsMic.dataset.signature = micSignature;
+    captionsMic.replaceChildren(
+      new Option(t('captions.microphoneAuto'), ''),
+      ...state.microphones.map((device) => new Option(device.label, device.deviceId))
+    );
+  }
+  if (captionsMic.value !== chosenId) captionsMic.value = chosenId;
+  captionsMicHint.textContent = captionsMicHintText(state);
+
+  if (captionsLanguage.options.length !== state.languages.length) {
+    captionsLanguage.replaceChildren(...state.languages.map((code) => new Option(t(`captions.languages.${code}`), code)));
+  }
+  if (captionsLanguage.value !== state.language) captionsLanguage.value = state.language;
+  // La langue est donnée au moteur au démarrage : pas de changement en cours d'écoute.
+  captionsLanguage.disabled = active;
+  captionsKeepText.checked = state.keepText;
+  captionsKeepText.disabled = active;
+  captionsAutoStart.checked = state.autoStart;
+  captionsNative.checked = state.nativeCaptions;
+
+  captionsToggleBtn.textContent = t(active ? 'captions.stop' : 'captions.start');
+  captionsToggleBtn.classList.toggle('primary', !active);
+  captionsToggleBtn.disabled = captionsBusy || state.phase === 'stopping';
+  if (!captionsFinals.children.length && !captionsPartial.textContent) captionsPartial.textContent = t('captions.noText');
+  renderCaptionsMeasures(state.stats);
+  renderNavStates();
+}
+
+function applyCaptionsState(state) {
+  captionsState = state;
+  renderCaptions();
+}
+
+function renderCaptionEvent(captionEvent) {
+  if (captionEvent.type === 'Captions.Partial') {
+    captionsPartial.textContent = captionEvent.text;
+    return;
+  }
+  const li = document.createElement('li');
+  li.textContent = captionEvent.text;
+  captionsFinals.appendChild(li);
+  while (captionsFinals.children.length > CAPTIONS_KEPT_FINALS) captionsFinals.firstElementChild.remove();
+  captionsPartial.textContent = '';
+}
+
+async function captionsCall(action) {
+  captionsBusy = true;
+  renderCaptions();
+  try {
+    applyCaptionsState(await action());
+  } catch (error) {
+    captionsMessage.textContent = ipcErrorMessage(error);
+  } finally {
+    captionsBusy = false;
+    renderCaptions();
+  }
+}
+
+captionsToggleBtn.addEventListener('click', () => {
+  const active = captionsState && captionsState.phase !== 'idle' && captionsState.phase !== 'error';
+  if (!active) {
+    captionsFinals.replaceChildren();
+    captionsPartial.textContent = '';
+  }
+  captionsCall(() => (active ? window.klixa.captionsStop() : window.klixa.captionsStart()));
+});
+captionsMic.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ microphoneId: captionsMic.value })));
+captionsLanguage.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ language: captionsLanguage.value })));
+captionsKeepText.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ keepText: captionsKeepText.checked })));
+captionsAutoStart.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ autoStart: captionsAutoStart.checked })));
+captionsNative.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ nativeCaptions: captionsNative.checked })));
+captionsSessionsBtn.addEventListener('click', () => window.klixa.captionsOpenSessions());
+// Micros du PC et micro d'OBS relus à chaque visite de la page (un micro a pu être branché).
+navButtons.get('captions').addEventListener('click', () => window.klixa.captionsRefresh().then(applyCaptionsState, () => {}));
+window.klixa.onCaptionsState(applyCaptionsState);
+window.klixa.onCaptionsEvent(renderCaptionEvent);
+window.klixa.captionsState().then(applyCaptionsState, () => {});
+
 // Statut connecte/deconnecte en direct par integration (OBS, Streamer.bot, fumee),
 // pousse par polling depuis le process main (cf. onIntegrationStatus). Absence de
 // cle = integration desactivee dans la config ; lastIntegrationStatus null = pas
@@ -923,6 +1085,7 @@ function applyLanguage(lang) {
   renderHueUi();
   renderDeviceTokens();
   renderConnectedDevices();
+  renderCaptions();
   if (lastUpdateState) renderUpdateStatus(lastUpdateState);
   if (!pairingActive) pairBtn.textContent = t('connexion.pairButton');
 }

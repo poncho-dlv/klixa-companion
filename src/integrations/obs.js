@@ -5,7 +5,9 @@ import { userError } from '../public-error.js';
 import { positiveOr } from '../bounds.js';
 import { optionalString, requiredString } from '../payload.js';
 import { createRegieCommands } from './obs-regie.js';
+import { obsMicrophoneDevice, pickObsMicrophoneInput } from '../captions/microphone.js';
 import { createAudioMeter } from './obs-audio.js';
+import { createMicrophoneWatch } from './obs-microphone.js';
 
 const log = createLogger('obs');
 
@@ -265,6 +267,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       bumpRevision();
       log.info('Connecté à OBS', { url });
       audioMeter.connected();
+      microphoneWatch.connected();
     } catch (err) {
       connected = false;
       if (!loggedOffline) {
@@ -278,6 +281,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   obs.on('ConnectionClosed', () => {
     connected = false;
     audioMeter.disconnected();
+    microphoneWatch.disconnected();
     if (!stopped) {
       if (!loggedOffline) {
         loggedOffline = true;
@@ -508,6 +512,34 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     return buildSceneItems({ sceneName, canvas, items: sceneItems, inputs }, overlayBase);
   }
 
+  // obs.get-microphone — premier micro réglé dans OBS, pour le choix par défaut du micro des
+  // sous-titres. Réservé au compagnon lui-même (portée locale) : le nom d'un périphérique du PC
+  // n'a rien à faire dans le cloud.
+  async function getMicrophone() {
+    if (!connected) throw userError(t('errors.obsNotConnected'));
+
+    const [special, { inputs }] = await Promise.all([call('GetSpecialInputs'), call('GetInputList')]);
+    const inputName = pickObsMicrophoneInput(special, inputs);
+    if (!inputName) return { inputName: '', deviceName: '', isDefault: false, muted: false };
+    const [{ inputSettings }, { propertyItems }] = await Promise.all([
+      call('GetInputSettings', { inputName }),
+      call('GetInputPropertiesListPropertyItems', { inputName, propertyName: 'device_id' })
+    ]);
+    const { inputMuted } = await call('GetInputMute', { inputName });
+    return { inputName, ...obsMicrophoneDevice(inputSettings, propertyItems), muted: inputMuted === true };
+  }
+
+  // obs.send-caption — sous-titre natif (CEA-608) incrusté par OBS dans le flux diffusé : c'est lui
+  // que le bouton « CC » du lecteur Twitch ou YouTube affiche. Réservé au compagnon lui-même.
+  // OBS refuse hors diffusion.
+  async function sendCaption(payload = {}) {
+    if (!connected) throw userError(t('errors.obsNotConnected'));
+
+    const captionText = requiredString(payload, 'text', t('errors.obsMissingCaptionText'));
+    await call('SendStreamCaption', { captionText });
+    return { sent: true };
+  }
+
   async function healthcheck() {
     if (!connected) throw userError(t('errors.obsNotConnected'));
     return { url, connected };
@@ -515,6 +547,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
 
   const regieCommands = createRegieCommands({ call, isConnected: () => connected, getRevision, overlayIdFromUrl });
   // Fonction déclarée plus haut que son appel : `connect()` ne tourne qu'après `start()`.
+  const microphoneWatch = createMicrophoneWatch({ obs, call, onState: obsConfig.onMicrophoneState });
   const audioMeter = createAudioMeter({ obs, call, isConnected: () => connected, baseSubscriptions: BASE_SUBSCRIPTIONS, emitEvent });
 
   return {
@@ -528,8 +561,11 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       'obs.set-scene': setScene,
       'obs.get-sources': getSources,
       'obs.get-source-filters': getSourceFilters,
-      'obs.set-source-filter-enabled': setSourceFilterEnabled
+      'obs.set-source-filter-enabled': setSourceFilterEnabled,
+      'obs.get-microphone': getMicrophone,
+      'obs.send-caption': sendCaption
     },
+    commandScopes: { 'obs.get-microphone': 'local', 'obs.send-caption': 'local' },
     healthcheck,
     // Appelé par le registre une fois l'intégration acceptée (jamais à la construction).
     start() { connect(); },

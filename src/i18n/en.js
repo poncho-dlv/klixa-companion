@@ -39,6 +39,7 @@ export default {
     integrationsGroup: 'Integrations',
     devices: 'LAN devices',
     camskin: 'Camera skins',
+    captions: 'Captions',
     settings: 'Settings',
     premiumBadge: 'Premium'
   },
@@ -53,6 +54,7 @@ export default {
     hue: { title: 'Philips Hue', description: 'Pair the bridge, choose the lights to use with Klixa and enable Hue.' },
     devices: { title: 'LAN devices', description: 'Third-party scripts and devices (Raspberry Pi, ESP...) connected to the companion.' },
     camskin: { title: 'Camera skins', description: 'Frog, cat, flowers… on your camera, triggered from Klixa.' },
+    captions: { title: 'Live captions', description: 'What you say into the microphone, written live on your stream. The audio never leaves this PC, only the text goes to Klixa.' },
     settings: { title: 'Settings', description: 'General companion settings.' }
   },
   connexion: {
@@ -87,6 +89,52 @@ export default {
     previewHeading: 'Preview',
     preview: 'Open camera preview',
     previewTitle: 'Klixa — Camera preview'
+  },
+  captions: {
+    listenHeading: 'Listening',
+    textHeading: 'Recognized text',
+    measuresHeading: 'Measurements',
+    microphone: 'Microphone',
+    microphoneAuto: 'Automatic',
+    language: 'Spoken language',
+    keepText: 'Keep the text in the session log',
+    autoStart: 'Caption my streams: start and stop with the OBS stream',
+    nativeCaptions: 'Also send to the player captions (Twitch, YouTube) through OBS',
+    start: 'Start',
+    stop: 'Stop',
+    openSessions: 'Sessions folder',
+    micFromObs: 'OBS microphone: %label%',
+    micObsMissing: 'The OBS microphone (%label%) is not on this PC: system default microphone',
+    micSystem: 'System default microphone',
+    noText: 'Nothing yet.',
+    languages: { fr: 'Français', en: 'English', es: 'Español', de: 'Deutsch' },
+    status: {
+      idle: 'Stopped',
+      modelMissing: 'Stopped, model to download on first start (%size% MB)',
+      downloading: 'Downloading the model: %percent%%',
+      loading: 'Loading the model…',
+      listening: 'Listening',
+      paused: 'Paused: microphone muted in OBS',
+      stopping: 'Stopping…',
+      error: 'Error'
+    },
+    measures: {
+      median: 'Median delay',
+      p90: 'Delay, 9 times out of 10 under',
+      cpu: 'Processor',
+      memory: 'Memory',
+      sentences: 'Sentences'
+    },
+    secondsValue: '%value% s',
+    cpuValue: '%value%% of one core',
+    memoryValue: '%value% MB',
+    errors: {
+      captureTimeout: 'Microphone capture is not responding',
+      microphone: 'Microphone unavailable: %message%',
+      engineStopped: 'The captions engine stopped (code %code%)',
+      engineTimeout: 'The captions engine is not responding',
+      stopped: 'Captions stopped'
+    }
   },
   hue: {
     enable: 'Enable Hue',
@@ -227,6 +275,7 @@ export default {
     obsMissingSceneName: 'sceneName missing',
     obsMissingSourceName: 'sourceName missing',
     obsMissingFilterName: 'filterName missing',
+    obsMissingCaptionText: 'Missing caption text',
     obsMissingInputName: 'inputName missing',
     obsInvalidVolume: 'Invalid volume',
     obsSourceNotInScene: 'Source "%source%" is not in scene "%scene%"',

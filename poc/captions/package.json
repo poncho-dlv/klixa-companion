@@ -1,0 +1,16 @@
+{
+  "name": "klixa-companion-poc-captions",
+  "version": "0.0.0",
+  "private": true,
+  "description": "POC des sous-titres en direct (lot 0) : reconnaissance et traduction locales. Isolé du compagnon, non livré.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "models": "node models.mjs",
+    "bench": "node bench.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@browsermt/bergamot-translator": "0.4.9"
+  }
+}
