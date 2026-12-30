@@ -343,3 +343,36 @@ test('OBS : la construction n’ouvre aucune connexion, start() la lance', async
     await fake.close();
   }
 });
+
+test('OBS : obs.get-microphone rend le périphérique du premier micro, pour le compagnon seulement', async () => {
+  const fake = await createFakeObs({
+    GetSpecialInputs: { desktop1: 'Audio du bureau', mic1: 'Mic/Aux', mic2: null },
+    GetInputList: { inputs: [{ inputName: 'Mic/Aux', inputKind: 'wasapi_input_capture' }] },
+    GetInputSettings: ({ inputName }) => ({ inputSettings: inputName === 'Mic/Aux' ? { device_id: '{0.0.1}.{abc}' } : {} }),
+    GetInputPropertiesListPropertyItems: { propertyItems: [
+      { itemName: 'Par défaut', itemValue: 'default' },
+      { itemName: 'Microphone (RODE NT-USB)', itemValue: '{0.0.1}.{abc}' }
+    ] }
+  });
+  const obs = await connectedObs(fake);
+  try {
+    assert.deepEqual(await obs.commands['obs.get-microphone']({}), { inputName: 'Mic/Aux', deviceName: 'Microphone (RODE NT-USB)', isDefault: false });
+    assert.deepEqual(fake.requests.find((request) => request.type === 'GetInputPropertiesListPropertyItems').data, { inputName: 'Mic/Aux', propertyName: 'device_id' });
+    // Le nom d'un périphérique du PC ne part pas dans le cloud.
+    assert.equal(obs.commandScopes['obs.get-microphone'], 'local');
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});
+
+test('OBS : obs.get-microphone sans aucun micro dans OBS', async () => {
+  const fake = await createFakeObs({ GetSpecialInputs: {}, GetInputList: { inputs: [{ inputName: 'Jeu', inputKind: 'game_capture' }] } });
+  const obs = await connectedObs(fake);
+  try {
+    assert.deepEqual(await obs.commands['obs.get-microphone']({}), { inputName: '', deviceName: '', isDefault: false });
+  } finally {
+    obs.stop();
+    await fake.close();
+  }
+});

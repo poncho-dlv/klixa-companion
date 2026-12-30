@@ -63,7 +63,7 @@ class LocalBacking extends TranslatorBacking {
 /**
  * @param {object} options
  * @param {string[][]} options.pairs paires installées (`[['fr', 'en'], …]`)
- * @returns {import('./contracts.js').Translator}
+ * @returns {import('../../../src/captions/contracts.js').Translator}
  */
 export function createBergamotTranslator({ pairs }) {
   let failure = null;

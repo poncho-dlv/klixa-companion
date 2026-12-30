@@ -7,3 +7,11 @@ the origin of the software.
 
 The desktop window embeds the Rubik font (desktop/renderer/assets/fonts), licensed
 under the SIL Open Font License 1.1 (see OFL.txt in the same folder).
+
+Live captions (src/captions) run on sherpa-onnx (Apache License 2.0, k2-fsa) and
+ONNX Runtime (MIT License, Microsoft), bundled with the application. On first use
+the application downloads two models to the user's computer:
+- Parakeet TDT 0.6b v3 by NVIDIA, licensed under CC BY 4.0
+  (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), converted to ONNX and
+  quantized by the sherpa-onnx project;
+- Silero VAD by the Silero team, MIT License (https://github.com/snakers4/silero-vad).

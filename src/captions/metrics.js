@@ -1,4 +1,4 @@
-// Résumé des mesures d'une session (pur) : ce que le lot 0 doit trancher, c'est la charge du PC,
+// Résumé des mesures d'une séance (pur) : ce qu'il faut trancher, c'est la charge du PC,
 // le retard des sous-titres et la tenue en temps réel.
 
 /** Valeur au rang donné (0 à 1) d'une liste de nombres ; 0 si la liste est vide. */
@@ -9,7 +9,7 @@ export function quantile(values, rank) {
 }
 
 /**
- * @param {object[]} measures une entrée par segment terminé (pipeline.js, `onMeasure`)
+ * @param {object[]} measures une entrée par segment terminé (texte définitif d'une brique de reconnaissance)
  * @param {object} run
  * @param {number} run.wallMs durée réelle de la session
  * @param {number} run.cpuMs temps processeur consommé par le processus

@@ -8,12 +8,12 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { decodeWav } from './lib/audio-utils.js';
-import { SAMPLE_RATE } from './lib/contracts.js';
-import { summarize } from './lib/metrics.js';
+import { decodeWav } from '../../src/captions/audio-utils.js';
+import { SAMPLE_RATE } from '../../src/captions/contracts.js';
+import { summarize } from '../../src/captions/metrics.js';
 import { directPairs, LANGUAGES, recognitionPaths } from './lib/model-store.js';
 import { createCaptionPipeline } from './lib/pipeline.js';
-import { createSherpaRecognizer } from './lib/recognizer-sherpa.js';
+import { createSherpaRecognizer } from '../../src/captions/recognizer-sherpa.js';
 import { createBergamotTranslator } from './lib/translator-bergamot.js';
 
 const CHUNK_MS = 100;

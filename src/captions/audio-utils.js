@@ -1,4 +1,4 @@
-// Outils audio purs du POC : découpe en fenêtres, heure d'arrivée des échantillons, lecture de WAV.
+// Outils audio purs des sous-titres : découpe en fenêtres, heure d'arrivée des échantillons, lecture de WAV.
 import { SAMPLE_RATE } from './contracts.js';
 
 /**

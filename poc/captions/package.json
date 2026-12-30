@@ -8,15 +8,9 @@
   "scripts": {
     "models": "node models.mjs",
     "bench": "node bench.mjs",
-    "mic": "electron mic/main.mjs",
-    "mic:self-test": "electron mic/main.mjs --self-test",
     "test": "node --test"
   },
   "dependencies": {
-    "@browsermt/bergamot-translator": "0.4.9",
-    "sherpa-onnx-node": "2.0.4"
-  },
-  "devDependencies": {
-    "electron": "42.11.18"
+    "@browsermt/bergamot-translator": "0.4.9"
   }
 }

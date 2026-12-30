@@ -39,6 +39,7 @@ export default {
     integrationsGroup: 'Intégrations',
     devices: 'Appareils LAN',
     camskin: 'Skins caméra',
+    captions: 'Sous-titres',
     settings: 'Paramètres',
     premiumBadge: 'Premium'
   },
@@ -53,6 +54,7 @@ export default {
     hue: { title: 'Philips Hue', description: 'Appaire le bridge, choisis les lampes à utiliser avec Klixa et active Hue.' },
     devices: { title: 'Appareils LAN', description: 'Scripts et appareils tiers (Raspberry Pi, ESP...) connectés au compagnon.' },
     camskin: { title: 'Skins caméra', description: 'Grenouille, chat, fleurs… sur ta caméra, déclenchés depuis Klixa.' },
+    captions: { title: 'Sous-titres en direct', description: 'Ce que tu dis au micro, écrit en direct. Le son ne quitte pas ce PC.' },
     settings: { title: 'Paramètres', description: 'Réglages généraux du compagnon.' }
   },
   connexion: {
@@ -87,6 +89,49 @@ export default {
     previewHeading: 'Aperçu',
     preview: 'Ouvrir l’aperçu caméra',
     previewTitle: 'Klixa — Aperçu caméra'
+  },
+  captions: {
+    listenHeading: 'Écoute',
+    textHeading: 'Texte reconnu',
+    measuresHeading: 'Mesures',
+    microphone: 'Micro',
+    microphoneAuto: 'Automatique',
+    language: 'Langue parlée',
+    keepText: 'Garder le texte dans le journal de la séance',
+    start: 'Démarrer',
+    stop: 'Arrêter',
+    openSessions: 'Dossier des séances',
+    micFromObs: 'Micro d’OBS : %label%',
+    micObsMissing: 'Le micro d’OBS (%label%) n’est pas sur ce PC : micro par défaut du système',
+    micSystem: 'Micro par défaut du système',
+    noText: 'Rien pour l’instant.',
+    languages: { fr: 'Français', en: 'English', es: 'Español', de: 'Deutsch' },
+    status: {
+      idle: 'Arrêté',
+      modelMissing: 'Arrêté, modèle à télécharger au premier démarrage (%size% Mo)',
+      downloading: 'Téléchargement du modèle : %percent% %',
+      loading: 'Chargement du modèle…',
+      listening: 'En écoute',
+      stopping: 'Arrêt…',
+      error: 'Erreur'
+    },
+    measures: {
+      median: 'Retard médian',
+      p90: 'Retard, 9 fois sur 10 sous',
+      cpu: 'Processeur',
+      memory: 'Mémoire',
+      sentences: 'Phrases'
+    },
+    secondsValue: '%value% s',
+    cpuValue: '%value% % d’un cœur',
+    memoryValue: '%value% Mo',
+    errors: {
+      captureTimeout: 'La capture du micro ne répond pas',
+      microphone: 'Micro inaccessible : %message%',
+      engineStopped: 'Le moteur des sous-titres s’est arrêté (code %code%)',
+      engineTimeout: 'Le moteur des sous-titres ne répond pas',
+      stopped: 'Sous-titres arrêtés'
+    }
   },
   hue: {
     enable: 'Activer Hue',

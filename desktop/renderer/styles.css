@@ -210,6 +210,12 @@ select option{background:var(--bg-surface);color:var(--text)}
 .camskin-figure{display:flex;align-items:center;justify-content:center;height:176px;border-radius:var(--r-md);background:var(--bg-muted);color:var(--text-muted)}
 .camskin-figure .icon{width:72px;height:72px;stroke-width:1.4}
 
+/* ── Sous-titres ────────────────────────────────── */
+.captions-finals{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;font-size:16px}
+.captions-finals:empty{display:none}
+.captions-partial{min-height:1.4em;color:var(--text-muted);font-size:16px}
+#captionsMeasures .lamp-line{min-height:40px}
+
 /* ── Assistant Hue ──────────────────────────────── */
 .wizard{max-width:620px}
 .wizard .card-head{flex-wrap:wrap}

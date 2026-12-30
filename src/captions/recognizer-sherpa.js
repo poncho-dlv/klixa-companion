@@ -1,4 +1,4 @@
-// Briques de reconnaissance du POC : sherpa-onnx (Apache-2.0), détecteur de voix Silero (MIT) et,
+// Briques de reconnaissance : sherpa-onnx (Apache-2.0), détecteur de voix Silero (MIT) et,
 // au choix, Parakeet TDT v3 ou Canary 180m flash (NVIDIA, CC-BY-4.0). Aucun des deux ne décode au
 // fil de l'eau : le découpage et les partiels viennent de speech-segmenter.js.
 import { createRequire } from 'node:module';
@@ -6,7 +6,8 @@ import { SAMPLE_RATE } from './contracts.js';
 import { createSpeechSegmenter } from './speech-segmenter.js';
 
 // sherpa-onnx-node est un module CommonJS avec un addon natif.
-const sherpa = createRequire(import.meta.url)('sherpa-onnx-node');
+const require = createRequire(import.meta.url);
+const sherpa = require('sherpa-onnx-node');
 
 const VAD_WINDOW = 512;
 // Silence ajouté par sherpa-onnx après chaque segment donné à Whisper, en trames de 10 ms ; -1
@@ -55,10 +56,10 @@ function createSileroDetector(modelPath, maxSegmentSeconds) {
  * - Parakeet TDT v3 (CC-BY-4.0) : 25 langues, devine la langue lui-même, on ne peut pas l'imposer.
  * - Canary 180m flash (CC-BY-4.0) : français, anglais, espagnol, allemand, langue imposée.
  * - Whisper small et large-v3-turbo (OpenAI, MIT) : une centaine de langues, langue imposée.
- * @param {ReturnType<import('./model-store.js').recognitionPaths>} paths
+ * @param {import('./model-catalog.js').RecognitionPaths} paths
  * @param {string} language langue parlée
  */
-export function sherpaModelConfig(paths, language, { whisperTailPaddings = WHISPER_TAIL_PADDINGS } = {}) {
+function sherpaModelConfig(paths, language, { whisperTailPaddings = WHISPER_TAIL_PADDINGS } = {}) {
   if (paths.model === 'canary') {
     return {
       id: 'canary-180m-flash-int8',
@@ -80,7 +81,7 @@ export function sherpaModelConfig(paths, language, { whisperTailPaddings = WHISP
 
 /**
  * @param {object} options
- * @param {ReturnType<import('./model-store.js').recognitionPaths>} options.paths
+ * @param {import('./model-catalog.js').RecognitionPaths} options.paths
  * @param {string} options.language langue parlée
  * @param {number} [options.threads] cœurs donnés au modèle
  * @param {number} [options.partialIntervalMs]

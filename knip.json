@@ -5,6 +5,10 @@
     "desktop/renderer/renderer.js",
     "desktop/renderer/theme.js",
     "desktop/preload.cjs",
+    "desktop/captions/capture.js",
+    "desktop/captions/worklet.js",
+    "desktop/captions/capture-preload.cjs",
+    "src/captions/engine.js",
     "src/integrations/camskin/web/overlay.js",
     "src/integrations/camskin/web/tracker.js",
     "src/integrations/camskin/web/pose-worker.js"

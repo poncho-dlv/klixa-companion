@@ -1,45 +1,43 @@
 # POC des sous-titres en direct (lot 0)
 
-Essai de la reconnaissance et de la traduction locales, avant tout branchement dans le compagnon. Paquet à part, non livré : rien ici n'est chargé par l'application. Le plan complet est dans `docs/sous-titres-plan.md` du dépôt Klixa (branche `poc/sous-titres`).
+Banc d'essai de la reconnaissance et de la traduction locales. Paquet à part, non livré. Le plan complet est dans `docs/sous-titres-plan.md` du dépôt Klixa (branche `poc/sous-titres`).
 
-Ce POC doit trancher trois questions : la machine du streamer suit-elle, avec quel retard, et pour quelle qualité.
+La reconnaissance vit maintenant dans le compagnon lui-même (`src/captions/`), avec une page d'essai « Sous-titres ». Ce dossier garde le banc de mesure sur fichier et la traduction, qui n'est pas encore branchée dans le compagnon.
 
-## Lancer
+## Essayer au micro, en live
+
+Dans le compagnon (`npm run desktop` à la racine, ou une version installée de cette branche), page « Sous-titres » :
+
+1. Choisir le micro. « Automatique » prend le premier micro réglé dans OBS s'il est branché sur ce PC, sinon le micro par défaut du système.
+2. Cliquer sur Démarrer. Au premier démarrage, le modèle est téléchargé (environ 670 Mo) dans le dossier de données du compagnon.
+3. Parler normalement pendant le live, puis cliquer sur Arrêter.
+
+Chaque séance écrit un journal dans le dossier ouvert par « Dossier des séances » : une ligne par phrase (retard, durée du calcul, et le texte si l'option est cochée), la charge du moteur toutes les dix secondes, et un résumé à l'arrêt. Regarder aussi les images par seconde du jeu et les images perdues d'OBS, avec et sans les sous-titres.
+
+À juger à la relecture : les noms propres, les mots de jeu, les phrases coupées trop tôt ou trop tard.
+
+## Banc sur fichier
 
 ```bash
+npm install             # à la racine du dépôt, puis dans poc/captions
 cd poc/captions
-npm install
 npm run models          # télécharge les modèles dans models/ (environ 3 Go avec les quatre briques)
-npm run mic             # fenêtre d'essai au micro
 npm run bench -- --all  # mesure sur les quatre voix d'essai livrées avec le modèle
-npm test
 ```
 
-`npm run mic:self-test` rejoue la chaîne entière sans micro : la voix française du modèle sert de faux micro, et la commande réussit si un sous-titre traduit sort.
-
-Autres options du banc : `--lang fr --to en,es fichier.wav`, `--threads 2`, `--partial 400`, `--repeat 6`, `--fast`, `--quiet`.
-
-## Ce qu'il faut mesurer en vrai
-
-Les mesures ci-dessous viennent d'une machine au repos. Il manque l'essentiel : un vrai live.
-
-1. Lancer `npm run mic` pendant un live avec un jeu qui charge la machine.
-2. Parler normalement une dizaine de minutes, puis cliquer sur Arrêter.
-3. Les mesures sont écrites dans `sessions/`, sans le texte des sous-titres. Regarder aussi les images par seconde du jeu et les images perdues d'OBS, avec et sans les sous-titres.
-
-À juger à l'oreille : les noms propres, les mots de jeu, les phrases coupées trop tôt ou trop tard.
+Options du banc : `--lang fr --to en,es fichier.wav`, `--model parakeet|canary|whisper-small|whisper-turbo`, `--threads 2`, `--partial 400`, `--max 6`, `--repeat 6`, `--fast`, `--quiet`. Les tests tournent avec ceux du compagnon (`npm test` à la racine).
 
 ## Briques
 
 | Rôle | Brique | Fichier |
 | --- | --- | --- |
-| Détection de voix | Silero VAD, par sherpa-onnx | `lib/recognizer-sherpa.js` |
-| Reconnaissance | Parakeet TDT v3 int8, par sherpa-onnx, sur le processeur | `lib/recognizer-sherpa.js` |
-| Découpage et partiels | maison, sans dépendance | `lib/speech-segmenter.js` |
+| Détection de voix | Silero VAD, par sherpa-onnx | `src/captions/recognizer-sherpa.js` |
+| Reconnaissance | Parakeet TDT v3 int8, par sherpa-onnx, sur le processeur | `src/captions/recognizer-sherpa.js` |
+| Découpage et partiels | maison, sans dépendance | `src/captions/speech-segmenter.js` |
 | Traduction | Bergamot en WASM, modèles de Mozilla | `lib/translator-bergamot.js` |
-| Assemblage et contrat | `Captions.Partial`, `Captions.Final` | `lib/pipeline.js`, `lib/contracts.js` |
+| Assemblage et contrat | `Captions.Partial`, `Captions.Final` | `lib/pipeline.js`, `src/captions/contracts.js` |
 
-Une brique se remplace en respectant son contrat (`lib/contracts.js`). Parakeet ne décode pas au fil de l'eau : le segment en cours est re-décodé en entier à chaque partiel.
+Une brique se remplace en respectant son contrat (`src/captions/contracts.js`). Parakeet ne décode pas au fil de l'eau : le segment en cours est re-décodé en entier à chaque partiel.
 
 ## Résultats du 2026-12-29
 
@@ -147,7 +145,7 @@ Cause trouvée sur le même extrait : la durée du son donné d'un coup au modè
 - Les sorties anglaises sont des traductions du français : un comportement appris, qu'aucun réglage de sherpa-onnx n'interdit.
 - Sans effet : donner la phrase précédente en contexte. Instable : ajouter du silence avant et après (change le texte de la majorité des phrases, en vide quelques-unes).
 
-Remède, dans `lib/speech-segmenter.js` : un plafond de 6 s par segment. Une prise de parole qui le dépasse est coupée sans attendre le silence, au dixième de seconde le plus calme. Plafonds essayés : 4 et 5 s abîment le texte, 6 s est le meilleur des trois (`--max` dans le banc).
+Remède, dans `src/captions/speech-segmenter.js` : un plafond de 6 s par segment. Une prise de parole qui le dépasse est coupée sans attendre le silence, au dixième de seconde le plus calme. Plafonds essayés : 4 et 5 s abîment le texte, 6 s est le meilleur des trois (`--max` dans le banc).
 
 Même extrait rejoué en entier avec le plafond :
 

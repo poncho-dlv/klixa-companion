@@ -5,6 +5,9 @@
     "tests/**",
     "scripts/**",
     "desktop/renderer/**",
+    "desktop/captions/**",
+    "src/captions/engine.js",
+    "src/captions/recognizer-sherpa.js",
     "poc/**",
     "node_modules/**"
   ],

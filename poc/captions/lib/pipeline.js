@@ -1,14 +1,14 @@
 // Assemble une brique de reconnaissance et une brique de traduction, et sort les events du
 // contrat (`Captions.Partial`, `Captions.Final`). Ne connaît aucune brique en particulier.
-import { finalEvent, partialEvent } from './contracts.js';
+import { finalEvent, partialEvent } from '../../../src/captions/contracts.js';
 
 /**
  * @param {object} options
- * @param {(handlers: { onPartial: Function, onFinal: Function }) => Promise<import('./contracts.js').Recognizer>} options.createRecognizer
- * @param {import('./contracts.js').Translator|null} options.translator
+ * @param {(handlers: { onPartial: Function, onFinal: Function }) => Promise<import('../../../src/captions/contracts.js').Recognizer>} options.createRecognizer
+ * @param {import('../../../src/captions/contracts.js').Translator|null} options.translator
  * @param {string} options.spokenLanguage
  * @param {string[]} options.targetLanguages langues affichées
- * @param {(event: import('./contracts.js').CaptionEvent) => void} options.onEvent
+ * @param {(event: import('../../../src/captions/contracts.js').CaptionEvent) => void} options.onEvent
  * @param {(measure: object) => void} [options.onMeasure] mesures d'un segment terminé
  * @param {() => number} [options.now]
  */

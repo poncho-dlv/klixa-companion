@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { concatSamples, createArrivalClock, createWindower, decodeWav, quietestCut, resampleLinear } from '../lib/audio-utils.js';
-import { quantile, summarize } from '../lib/metrics.js';
+import { concatSamples, createArrivalClock, createWindower, decodeWav, quietestCut, resampleLinear } from '../../../src/captions/audio-utils.js';
+import { quantile, summarize } from '../../../src/captions/metrics.js';
 import { directPairs } from '../lib/model-store.js';
 import { translationRoute } from '../lib/translation-route.js';
 

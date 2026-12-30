@@ -12,6 +12,7 @@ import { normalizeLightIds } from '../src/integrations/light-utils.js';
 import { isLoopbackHost } from '../src/local-server.js';
 import { createSerialQueue } from '../src/serial-queue.js';
 import { ConfigStore } from './config-store.js';
+import { createCaptionsController } from './captions-controller.js';
 import {
   buildElevatedLauncherCommand,
   buildFirewallRemovalScript,
@@ -31,7 +32,7 @@ import { UPDATE_PUBLIC_KEY } from './update-public-key.js';
 import { createLogger, setLogFile } from '../src/logger.js';
 import { t, setLanguage, resolveLanguage } from '../src/i18n/core.js';
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } = electron;
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, utilityProcess } = electron;
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER_FILE = path.join(directory, 'renderer', 'index.html');
 const logDir = path.join(app.getPath('userData'), 'logs');
@@ -72,6 +73,8 @@ let integrationStatus = {};
 // appliquer (autoUpdater.quitAndInstall), propose via un bouton plutot que d'attendre
 // une fermeture complete (l'app reste en tray, un `quit` reel peut se faire attendre).
 let updateState = { phase: 'idle' };
+// Sous-titres en direct (page d'essai) : créé une fois la config lisible, cf. createCaptions().
+let captions = null;
 
 function trayImage() {
   return nativeImage.createFromPath(path.join(directory, 'icon.ico')).resize({ width: 16, height: 16 });
@@ -159,6 +162,47 @@ function openCameraPreview() {
   const preview = ensureTrackerWindow();
   preview.show();
   preview.focus();
+}
+
+// --- Sous-titres en direct -----------------------------------------------------------------
+// Réglages gardés dans la config locale, hors du gros formulaire (comme la langue) : les changer
+// ne redémarre pas le runtime.
+function loadCaptionsPrefs() {
+  const values = store.load();
+  return {
+    microphoneId: String(values.CAPTIONS_MIC_ID || ''),
+    microphoneLabel: String(values.CAPTIONS_MIC_LABEL || ''),
+    language: String(values.CAPTIONS_LANGUAGE || resolveLanguage(values.LANGUAGE)),
+    // Essai du lot 0 : le texte reconnu est gardé par défaut dans le journal de la séance, sur ce
+    // PC seulement, pour juger la qualité après un live. À repasser en « non » avant toute sortie.
+    keepText: values.CAPTIONS_KEEP_TEXT !== false
+  };
+}
+
+function saveCaptionsPrefs(prefs) {
+  store.save({
+    ...store.load(),
+    CAPTIONS_MIC_ID: prefs.microphoneId,
+    CAPTIONS_MIC_LABEL: prefs.microphoneLabel,
+    CAPTIONS_LANGUAGE: prefs.language,
+    CAPTIONS_KEEP_TEXT: prefs.keepText
+  });
+}
+
+function createCaptions() {
+  const captionsDir = path.join(app.getPath('userData'), 'captions');
+  return createCaptionsController({
+    electron: { BrowserWindow, ipcMain, utilityProcess },
+    modelsDir: path.join(captionsDir, 'models'),
+    sessionsDir: path.join(captionsDir, 'sessions'),
+    loadPrefs: loadCaptionsPrefs,
+    savePrefs: saveCaptionsPrefs,
+    // OBS absent, désactivé ou non connecté : pas de micro d'OBS, on retombe sur celui du système.
+    getObsMicrophone: async () => (runtime ? runtime.dispatch('obs.get-microphone', {}) : null),
+    onState: (state) => window?.webContents.send('captions:state', state),
+    onEvent: (event) => window?.webContents.send('captions:event', event),
+    log: createLogger('captions')
+  });
 }
 
 function createWindow() {
@@ -621,6 +665,12 @@ function registerIpc() {
     return publicConfig(next);
   }));
   handle('camskin:preview', () => openCameraPreview());
+  handle('captions:state', () => captions.getState());
+  handle('captions:refresh', () => captions.refresh());
+  handle('captions:set-prefs', (_event, prefs) => captions.setPrefs(prefs));
+  handle('captions:start', () => captions.start());
+  handle('captions:stop', () => captions.stop());
+  handle('captions:open-sessions', () => shell.openPath(captions.getState().sessionsDir));
   handle('update:status', () => updateState);
   handle('update:install', () => {
     const { autoUpdater } = electronUpdaterPkg;
@@ -823,11 +873,17 @@ app.whenReady().then(async () => {
   store = new ConfigStore(app.getPath('userData'));
   // Seule la page locale des skins camera peut utiliser la camera (le reste de l'app n'en a
   // aucun besoin) : on remplace l'autorisation implicite d'Electron par une liste blanche.
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
-    callback(permission === 'media' && isCamskinOrigin(details.requestingUrl));
+  // La fenêtre de capture des sous-titres, elle, n'a droit qu'au micro.
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (permission !== 'media') { callback(false); return; }
+    if (captions?.isCaptureContents(contents)) {
+      callback((details.mediaTypes || []).every((type) => type === 'audio'));
+      return;
+    }
+    callback(isCamskinOrigin(details.requestingUrl));
   });
-  session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) => {
-    return permission === 'media' && isCamskinOrigin(origin);
+  session.defaultSession.setPermissionCheckHandler((contents, permission, origin) => {
+    return permission === 'media' && (isCamskinOrigin(origin) || Boolean(captions?.isCaptureContents(contents)));
   });
   // Langue résolue une fois au démarrage (réglage explicite en config, sinon locale
   // système via Intl, cf. src/i18n/core.js) — reappliquée par le handler IPC
@@ -835,6 +891,7 @@ app.whenReady().then(async () => {
   const initialConfig = loadConfigAtStartup();
   if (!initialConfig) return;
   setLanguage(resolveLanguage(initialConfig.LANGUAGE));
+  captions = createCaptions();
   createWindow();
   tray = new Tray(trayImage());
   applyTrayLanguage();
@@ -892,4 +949,4 @@ function loadConfigAtStartup() {
 app.on('second-instance', showWindow);
 app.on('window-all-closed', () => {});
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => { stopPairingPoll(); runtime?.stop(); });
+app.on('will-quit', () => { stopPairingPoll(); captions?.dispose(); runtime?.stop(); });

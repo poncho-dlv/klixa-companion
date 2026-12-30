@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCaptionPipeline } from '../lib/pipeline.js';
-import { createSpeechSegmenter } from '../lib/speech-segmenter.js';
+import { createSpeechSegmenter } from '../../../src/captions/speech-segmenter.js';
 
 const WINDOW = 4;
 
