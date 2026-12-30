@@ -15,21 +15,41 @@ export const MODELS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 
 const SHERPA_RELEASES = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
 const PARAKEET_NAME = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8';
+
+// Modèles de reconnaissance du POC : dossier de l'archive et préfixe de ses fichiers.
+const RECOGNITION = {
+  parakeet: { archive: PARAKEET_NAME, prefix: '', label: 'Parakeet TDT v3 (488 Mo)' },
+  canary: { archive: 'sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8', prefix: '', label: 'Canary 180m flash (154 Mo)' },
+  'whisper-small': { archive: 'sherpa-onnx-whisper-small', prefix: 'small-', label: 'Whisper small (639 Mo)' },
+  'whisper-turbo': { archive: 'sherpa-onnx-whisper-turbo', prefix: 'turbo-', label: 'Whisper large-v3-turbo (564 Mo)' }
+};
+
+/** Briques de reconnaissance du POC. */
+export const RECOGNITION_MODELS = Object.keys(RECOGNITION);
 const MOZILLA_REGISTRY = 'https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json';
 
 /** Langues de Klixa (shared/js/languages.js du dépôt Klixa). */
 export const LANGUAGES = ['fr', 'en', 'es', 'de'];
 
-/** Fichiers du modèle de reconnaissance et du détecteur de voix. */
-export function recognitionPaths() {
-  const dir = path.join(MODELS_DIR, PARAKEET_NAME);
+/**
+ * Fichiers d'un modèle de reconnaissance et du détecteur de voix.
+ * @param {string} [model] une des clés de RECOGNITION_MODELS
+ */
+export function recognitionPaths(model = 'parakeet') {
+  const entry = RECOGNITION[model];
+  if (!entry) throw new Error(`Modèle de reconnaissance inconnu : ${model}`);
+  const dir = path.join(MODELS_DIR, entry.archive);
+  const file = (name) => path.join(dir, `${entry.prefix}${name}`);
   return {
+    model,
     dir,
-    encoder: path.join(dir, 'encoder.int8.onnx'),
-    decoder: path.join(dir, 'decoder.int8.onnx'),
-    joiner: path.join(dir, 'joiner.int8.onnx'),
-    tokens: path.join(dir, 'tokens.txt'),
-    testWavs: path.join(dir, 'test_wavs'),
+    encoder: file('encoder.int8.onnx'),
+    decoder: file('decoder.int8.onnx'),
+    // Parakeet seulement : les autres n'ont pas de troisième réseau.
+    joiner: file('joiner.int8.onnx'),
+    tokens: file('tokens.txt'),
+    // Voix d'essai dans les quatre langues, livrées avec Parakeet.
+    testWavs: path.join(MODELS_DIR, PARAKEET_NAME, 'test_wavs'),
     vad: path.join(MODELS_DIR, 'silero_vad.onnx')
   };
 }
@@ -74,10 +94,21 @@ async function download(url, target, log) {
 function extractTarBz2(archive, cwd) {
   return new Promise((resolve, reject) => {
     // `tar` est fourni par Windows 10 et suivants (bsdtar) comme par Linux et macOS.
-    const child = spawn('tar', ['-xjf', archive], { cwd, stdio: 'inherit' });
+    // Nom relatif : le tar de GNU (Git Bash) prend un chemin « D:\… » pour une machine distante.
+    const child = spawn('tar', ['-xjf', path.relative(cwd, archive)], { cwd, stdio: 'inherit' });
     child.on('error', reject);
     child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`tar a échoué (code ${code})`))));
   });
+}
+
+async function installArchive(model, log) {
+  const { archive: name, label } = RECOGNITION[model];
+  if (existsSync(recognitionPaths(model).tokens)) return;
+  log(`${label}…`);
+  const archive = path.join(MODELS_DIR, `${name}.tar.bz2`);
+  log(`  sha256 ${await download(`${SHERPA_RELEASES}/${name}.tar.bz2`, archive, log)}`);
+  await extractTarBz2(archive, MODELS_DIR);
+  await rm(archive);
 }
 
 async function installRecognition(log) {
@@ -86,13 +117,7 @@ async function installRecognition(log) {
     log('Détecteur de voix Silero…');
     log(`  sha256 ${await download(`${SHERPA_RELEASES}/silero_vad.onnx`, paths.vad, log)}`);
   }
-  if (!existsSync(paths.encoder)) {
-    log('Parakeet TDT v3 (488 Mo)…');
-    const archive = path.join(MODELS_DIR, `${PARAKEET_NAME}.tar.bz2`);
-    log(`  sha256 ${await download(`${SHERPA_RELEASES}/${PARAKEET_NAME}.tar.bz2`, archive, log)}`);
-    await extractTarBz2(archive, MODELS_DIR);
-    await rm(archive);
-  }
+  for (const model of RECOGNITION_MODELS) await installArchive(model, log);
 }
 
 function pickRelease(entry) {

@@ -29,7 +29,7 @@ async function start(config) {
   const measures = [];
   const translator = createBergamotTranslator({ pairs: directPairs() });
   const pipeline = await createCaptionPipeline({
-    createRecognizer: (handlers) => createSherpaRecognizer({ paths: recognitionPaths(), threads: config.threads || 2, partialIntervalMs: config.partialIntervalMs || 400, ...handlers }),
+    createRecognizer: (handlers) => createSherpaRecognizer({ paths: recognitionPaths(config.model), language: config.spokenLanguage, threads: config.threads || 2, partialIntervalMs: config.partialIntervalMs || 400, ...handlers }),
     translator,
     spokenLanguage: config.spokenLanguage,
     targetLanguages: config.targetLanguages,

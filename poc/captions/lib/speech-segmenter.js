@@ -3,7 +3,8 @@
 // entier quand le silence le ferme. Ce module ne connaît ni sherpa-onnx ni aucun modèle : on lui
 // donne un détecteur et une fonction de décodage, ce qui le rend testable et réutilisable par
 // toute brique qui ne sait pas décoder au fil de l'eau.
-import { concatSamples, createArrivalClock, createWindower, samplesToMs } from './audio-utils.js';
+import { concatSamples, createArrivalClock, createWindower, quietestCut, samplesToMs } from './audio-utils.js';
+import { SAMPLE_RATE } from './contracts.js';
 
 /**
  * @typedef {object} VoiceDetector
@@ -22,9 +23,18 @@ import { concatSamples, createArrivalClock, createWindower, samplesToMs } from '
  * @param {(final: import('./contracts.js').RecognizedFinal) => void} [options.onFinal]
  * @param {number} [options.partialIntervalMs] écart minimal entre deux partiels
  * @param {number} [options.preRollWindows] fenêtres gardées avant le début de la parole
+ * @param {number} [options.maxSegmentSeconds] plafond d'un segment donné au décodage
+ * @param {number} [options.minPartSeconds] plus petit morceau laissé de chaque côté d'une coupe
  * @param {() => number} [options.now]
  */
-export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, partialIntervalMs = 400, preRollWindows = 10, now = () => performance.now() }) {
+export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, partialIntervalMs = 400, preRollWindows = 10, maxSegmentSeconds = 6, minPartSeconds = 2, now = () => performance.now() }) {
+  // Plafond de durée : mesuré sur un vrai live, Parakeet TDT v3 se met à traduire vers l'anglais
+  // quand on lui donne un son long (0 % des sons de 3 s, 8 % à 7 s, 18 % à 10 s), version
+  // compressée ou non. Une prise de parole qui dépasse le plafond est donc coupée sans attendre
+  // le silence, au creux le plus calme. Le texte arrive aussi plus tôt, et un partiel ne
+  // re-décode jamais plus que le plafond.
+  const maxSegmentSamples = Math.round(maxSegmentSeconds * SAMPLE_RATE);
+  const minPartSamples = Math.round(minPartSeconds * SAMPLE_RATE);
   const windower = createWindower(detector.windowSize);
   const clock = createArrivalClock();
   let fed = 0;
@@ -34,6 +44,9 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
   let lastPartialAt = 0;
   /** Fenêtres du segment en cours (ou l'amorce gardée pendant le silence). */
   let live = [];
+  let liveSamples = 0;
+  /** Position du flux jusqu'où la prise de parole en cours est déjà partie au décodage. */
+  let consumedUntil = 0;
   let pendingJobs = 0;
   let chain = Promise.resolve();
 
@@ -74,12 +87,33 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
     });
   }
 
+  function resetLive(windows = []) {
+    live = windows;
+    liveSamples = windows.reduce((sum, window) => sum + window.length, 0);
+  }
+
+  // Prise de parole trop longue : son début part tout de suite, la suite devient un nouveau segment.
+  function cutLongSpeech() {
+    const buffer = concatSamples(live);
+    const cut = quietestCut(buffer, minPartSamples, maxSegmentSamples);
+    const start = fed - buffer.length;
+    queueFinal(segmentId, { start, samples: buffer.slice(0, cut) });
+    consumedUntil = start + cut;
+    segmentId += 1;
+    lastPartialAt = now();
+    resetLive([buffer.slice(cut)]);
+  }
+
   function drainClosedSegments() {
     for (const segment of detector.takeSegments()) {
+      const end = segment.start + segment.samples.length;
+      // Ce qui reste du segment après les coupes déjà parties.
+      const skip = Math.max(0, consumedUntil - segment.start);
       if (!speaking) segmentId += 1;
-      queueFinal(segmentId, segment);
+      if (end - segment.start > skip) queueFinal(segmentId, { start: segment.start + skip, samples: skip ? segment.samples.slice(skip) : segment.samples });
       speaking = false;
-      live = [];
+      consumedUntil = 0;
+      resetLive();
     }
   }
 
@@ -90,16 +124,18 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
         detector.accept(window);
         fed += window.length;
         live.push(window);
+        liveSamples += window.length;
         if (!speaking) {
           if (detector.isSpeaking()) {
             speaking = true;
             segmentId += 1;
             lastPartialAt = now();
           } else if (live.length > preRollWindows) {
-            live = live.slice(-preRollWindows);
+            resetLive(live.slice(-preRollWindows));
           }
         }
         drainClosedSegments();
+        if (speaking && liveSamples > maxSegmentSamples) cutLongSpeech();
       }
       clock.mark(fed, now());
       // Pas de partiel tant qu'un calcul attend : on affichera un texte plus frais au tour suivant.

@@ -187,3 +187,55 @@ test('sans brique de traduction, seul le texte d\'origine sort', async () => {
   await pipeline.flush();
   assert.deepEqual(events[0].translations, { es: 'hola' });
 });
+
+test('une prise de parole trop longue est coupée sans attendre le silence', async () => {
+  let time = 0;
+  const finals = [];
+  const decoded = [];
+  const segmenter = createSpeechSegmenter({
+    detector: fakeDetector(),
+    async decode(samples) {
+      decoded.push(samples.length);
+      return `texte de ${samples.length}`;
+    },
+    onFinal: (final) => finals.push(final),
+    partialIntervalMs: 1_000_000,
+    preRollWindows: 1,
+    // Plafond de 32 échantillons, morceaux d'au moins 8 : trop court pour chercher un creux,
+    // la coupe tombe au milieu des bornes, à 20.
+    maxSegmentSeconds: 32 / 16000,
+    minPartSeconds: 8 / 16000,
+    now: () => time
+  });
+  segmenter.pushAudio(speech(10));
+  // Le début est déjà parti alors que la parole continue.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(decoded, [20]);
+  time += 100;
+  segmenter.pushAudio(silence(1));
+  await segmenter.flush();
+  assert.deepEqual(finals.map((final) => [final.segmentId, final.text]), [[1, 'texte de 20'], [2, 'texte de 20']]);
+  // Les deux morceaux se suivent sans trou ni recouvrement : 40 échantillons en tout.
+  assert.deepEqual(decoded, [20, 20]);
+  assert.equal(finals[1].startMs, Math.round((20 / 16000) * 1000));
+});
+
+test('après une coupe, la prise de parole suivante repart entière', async () => {
+  const finals = [];
+  const segmenter = createSpeechSegmenter({
+    detector: fakeDetector(),
+    decode: async (samples) => `texte de ${samples.length}`,
+    onFinal: (final) => finals.push(final),
+    partialIntervalMs: 1_000_000,
+    preRollWindows: 1,
+    maxSegmentSeconds: 32 / 16000,
+    minPartSeconds: 8 / 16000,
+    now: () => 0
+  });
+  segmenter.pushAudio(speech(10));
+  segmenter.pushAudio(silence(2));
+  segmenter.pushAudio(speech(3));
+  segmenter.pushAudio(silence(1));
+  await segmenter.flush();
+  assert.deepEqual(finals.map((final) => [final.segmentId, final.text]), [[1, 'texte de 20'], [2, 'texte de 20'], [3, 'texte de 12']]);
+});

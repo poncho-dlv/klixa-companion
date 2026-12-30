@@ -39,6 +39,33 @@ export function concatSamples(chunks) {
 }
 
 /**
+ * Où couper un son trop long : au milieu du dixième de seconde le plus calme entre deux bornes,
+ * donc de préférence dans une respiration plutôt qu'au milieu d'un mot.
+ * @param {Float32Array} samples
+ * @param {number} from première position permise
+ * @param {number} to dernière position permise
+ * @param {number} [sampleRate]
+ * @returns {number} position de coupe, entre `from` et `to`
+ */
+export function quietestCut(samples, from, to, sampleRate = SAMPLE_RATE) {
+  const frame = Math.round(sampleRate / 10);
+  const step = Math.round(sampleRate / 100);
+  const last = Math.min(to, samples.length) - frame;
+  if (last <= from) return Math.max(0, Math.min(samples.length, Math.round((from + to) / 2)));
+  let best = from;
+  let bestEnergy = Infinity;
+  for (let offset = from; offset <= last; offset += step) {
+    let energy = 0;
+    for (let index = offset; index < offset + frame; index++) energy += samples[index] * samples[index];
+    if (energy < bestEnergy) {
+      bestEnergy = energy;
+      best = offset;
+    }
+  }
+  return best + Math.round(frame / 2);
+}
+
+/**
  * Retient à quelle heure chaque position du flux est arrivée, pour mesurer le retard d'un texte
  * sur la parole. Garde une minute de repères.
  */

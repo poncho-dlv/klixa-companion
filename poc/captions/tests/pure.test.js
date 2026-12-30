@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { concatSamples, createArrivalClock, createWindower, decodeWav, resampleLinear } from '../lib/audio-utils.js';
+import { concatSamples, createArrivalClock, createWindower, decodeWav, quietestCut, resampleLinear } from '../lib/audio-utils.js';
 import { quantile, summarize } from '../lib/metrics.js';
 import { directPairs } from '../lib/model-store.js';
 import { translationRoute } from '../lib/translation-route.js';
@@ -96,4 +96,21 @@ test('quantile et summarize résument une session', () => {
   assert.equal(summary.translateMedianMs, 30);
   assert.equal(summary.cpuPercentOfMachine, 5);
   assert.equal(summary.cpuPercentOfOneCore, 50);
+});
+
+test('quietestCut coupe au milieu du passage le plus calme', () => {
+  // Une seconde de son fort avec un creux de 200 ms à partir de 0,5 s (fréquence 1000 Hz : trames de 100).
+  const samples = new Float32Array(1000).fill(0.5);
+  samples.fill(0, 500, 700);
+  const cut = quietestCut(samples, 100, 900, 1000);
+  assert.ok(cut >= 550 && cut <= 650, `coupe à ${cut}`);
+});
+
+test('quietestCut respecte les bornes et se replie au milieu si la plage est trop courte', () => {
+  const samples = new Float32Array(1000).fill(0.5);
+  samples.fill(0, 0, 100);
+  // Le creux est hors des bornes : la coupe reste dedans.
+  const cut = quietestCut(samples, 300, 800, 1000);
+  assert.ok(cut >= 300 && cut <= 800, `coupe à ${cut}`);
+  assert.equal(quietestCut(new Float32Array(40), 8, 32), 20);
 });
