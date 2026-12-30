@@ -129,6 +129,20 @@ export function isPlausibleBody(body, aspect) {
 const MIN_SHOULDER_SPAN = 0.08;
 const MIN_TORSO_RATIO = 0.7;
 
+// Largeur d'epaules (fraction de la largeur de l'image) pour laquelle les distances du suivi sont reglees.
+const REFERENCE_SPAN = 0.34;
+const BODY_SCALE_RANGE = [0.4, 2];
+/**
+ * Taille de la personne a l'image, 1 pour la largeur d'epaules de reference : les distances qui servent a
+ * reconnaitre une main ou un bras sont multipliees par elle, pour valoir quels que soient la carrure, la
+ * distance a la camera et son objectif. 1 sans epaules visibles. Bornee : de profil, les epaules se confondent.
+ */
+export function bodyScale(points) {
+  const [left, right] = points ? [points[BODY_JOINT.shoulderL], points[BODY_JOINT.shoulderR]] : [];
+  if (!points || left[3] < 0.5 || right[3] < 0.5) return 1;
+  return Math.min(BODY_SCALE_RANGE[1], Math.max(BODY_SCALE_RANGE[0], Math.hypot(left[0] - right[0], left[1] - right[1]) / REFERENCE_SPAN));
+}
+
 /** Nombre de points d'une main (MediaPipe Hand Landmarker) et indices utilises. */
 export const HAND_POINTS = 21;
 const HAND_JOINT = { wrist: 0, thumbTip: 4, indexBase: 5, indexTip: 8, middleBase: 9, middleTip: 12, ringTip: 16, pinkyBase: 17, pinkyTip: 20 };
@@ -183,8 +197,34 @@ export function unproject(x, y, w, h, depth, fovDeg) {
   return [(2 * x - 1) * k * (w / h) * depth, (1 - 2 * y) * k * depth, -depth];
 }
 
+// Bornes de la distance des epaules deduite de leur ecart a l'image (cm).
+const SHOULDER_DEPTH_RANGE = [15, 400];
+
+/**
+ * Distance des epaules a la camera (cm), deduite de leur ecart a l'image : `spanCm` est l'ecart reel des
+ * articulations d'epaule de la personne (mesure tant que sa tete etait suivie). Sert de racine au corps
+ * quand la tete sort du champ : le torse reste a sa place au lieu de disparaitre avec elle.
+ * @param {number[][]} body points valides (voir sanitizeBody)
+ * @param {{ w: number, h: number }} view taille de l'image
+ * @param {number} spanCm ecart reel des articulations d'epaule (cm)
+ * @param {number} [fovDeg] champ vertical de la camera du rendu
+ * @returns {number|null} null si les epaules sont confondues a l'image ou l'ecart inconnu
+ */
+export function shoulderDepth(body, view, spanCm, fovDeg = 63) {
+  if (!(spanCm > 0) || !(view.w > 0) || !(view.h > 0)) return null;
+  const k = Math.tan((fovDeg * Math.PI) / 360);
+  const left = body[BODY_JOINT.shoulderL];
+  const right = body[BODY_JOINT.shoulderR];
+  // Ecart des epaules a la distance 1 (meme projection que `unproject`).
+  const apparent = Math.hypot((left[0] - right[0]) * 2 * k * (view.w / view.h), (left[1] - right[1]) * 2 * k);
+  if (!(apparent > 1e-3)) return null;
+  return Math.min(SHOULDER_DEPTH_RANGE[1], Math.max(SHOULDER_DEPTH_RANGE[0], spanCm / apparent));
+}
+
 const DEFAULT_BODY_PARAMS = {
   fov: 63,
+  // Tete non suivie : la profondeur est rapportee aux epaules (voir solveBody).
+  rootAtShoulders: false,
   depthGain: 0.6,
   maxDepthOffset: 40,
   minVisibility: 0.5,
@@ -194,16 +234,26 @@ const DEFAULT_BODY_PARAMS = {
   // dont la visibilite oscille ferait sauter le membre entre sa position suivie et sa position de repos.
   // Coude : plage basse, car cache par le corps ou la main il garde une position estimee correcte (coude
   // sorti, main cachee : le bras s'ecarte quand meme).
-  elbowVisibility: [0.1, 0.35],
+  // Mesure sur une vraie webcam (bras croises sous l'image) : un coude a 0,2-0,3 de visibilite est
+  // invente et saute de 4 % de la hauteur d'une image a l'autre ; sa confiance oscillait entre 0,07 et 1
+  // et le bras avec. La plage part donc au-dessus.
+  elbowVisibility: [0.35, 0.6],
   limbVisibility: [0.25, 0.5],
   hipVisibility: [0.3, 0.6],
   // Hors de l'image, le modele invente la position : la confiance tombe entre ces deux distances au bord
-  // (en fraction de l'image).
-  offFrame: [0.1, 0.45],
+  // (en fraction de l'image). Plage courte, qui part du bord : mesure sur une vraie webcam, un coude
+  // juste sous l'image (4 % dehors, visibilite 0,3) etait suivi a 90 % alors que sa position inventee
+  // sautait de 6 % de la hauteur d'une image a l'autre, et le bras du modele avec.
+  offFrame: [0, 0.06],
   // Confiance plancher d'un point cache mais dans l'image (main derriere la tete, dans le dos...), atteinte a
   // insideMargin du bord (fraction de l'image) ; au bord meme elle est nulle.
   occludedTrust: 0.85,
   insideMargin: 0.08,
+  // Ce plancher ne vaut que pour un point que le modele situe vraiment : sous cette visibilite il
+  // l'invente. Mesure (bras croises) : des poignets a 0,02-0,05 de visibilite sautaient de 25 a 35 % de
+  // l'image, et des qu'ils retombaient dans l'image le plancher leur rendait 85 % de confiance.
+  // Meme constat pour les coudes jusqu'a 0,33 de visibilite : le plancher ne commence qu'au-dessus.
+  occludedVisibility: [0.35, 0.5],
   // Longueur de la main du squelette. Les points index/auriculaire de la pose sont aux articulations des
   // doigts, pas au bout. Main mesuree : distance poignet -> articulations x knuckleReach (la patte couvre
   // alors la vraie main, quelle que soit sa taille a l'ecran), bornee a [handMin, handMax] x la longueur de
@@ -215,7 +265,13 @@ const DEFAULT_BODY_PARAMS = {
   // Main suivie par le modele des mains (21 points) : longueur = poignet -> base du majeur x palmReach
   // (stable que les doigts soient tendus ou replies) ; handDepthGain dose la profondeur relative des points.
   palmReach: 1.35,
-  handDepthGain: 1,
+  // Mesure sur une vraie webcam : a 1, les doigts pointaient vers la camera sur presque toutes les
+  // images (mediane a 45 degres, main a plat comprise), et une patte aux longues griffes tournee vers
+  // l'objectif parait enorme. La profondeur relative du modele des mains est surestimee : elle est
+  // attenuee, et l'inclinaison de la main vers la camera ou a l'oppose est bornee (handLean : part
+  // maximale de la direction des doigts le long de l'axe de vue, 0.45 ~ 27 degres).
+  handDepthGain: 0.25,
+  handLean: 0.45,
   // Profondeur d'une main suivie, deduite de sa taille a l'ecran : une paume (poignet -> base du majeur)
   // mesure environ palmRatio x l'ecart des articulations d'epaule ; plus elle parait grande, plus elle est
   // pres de la camera. Bien plus fiable que la profondeur du modele du corps. Bornee a
@@ -295,6 +351,16 @@ export function fingerCurls(points) {
   return [thumb, index, middle, [(ring[0] + pinky[0]) / 2, (ring[1] + pinky[1]) / 2]];
 }
 
+// Borne la part d'une direction (unitaire) le long de l'axe de vue (Z) a `maxLean`, en gardant son
+// orientation a l'image. Direction droit vers la camera : `fallback` decide de son orientation a l'image.
+function limitLean(dir, maxLean, fallback) {
+  if (Math.abs(dir[2]) <= maxLean) return dir;
+  const flat = Math.hypot(dir[0], dir[1]);
+  const [fx, fy] = flat > 1e-6 ? [dir[0] / flat, dir[1] / flat] : [fallback[0], fallback[1]];
+  const keep = Math.sqrt(1 - maxLean * maxLean);
+  return normalize([fx * keep, fy * keep, Math.sign(dir[2]) * maxLean], fallback);
+}
+
 /**
  * Pose 3D d'une main suivie, placee a `depth` cm de la camera : poignet, direction des doigts, longueur de
  * paume (cm), direction du pouce (auriculaire -> index, perpendiculaire aux doigts) et repli des doigts.
@@ -305,7 +371,7 @@ function handPose(lm, view, depth, p, fallbackDir, fallbackThumb) {
   const at = (i) => unproject(lm[i][0], lm[i][1], view.w, view.h, Math.max(10, depth + lm[i][2] * span * p.handDepthGain), p.fov);
   const wrist = at(HAND_JOINT.wrist);
   const middle = at(HAND_JOINT.middleBase);
-  const fingers = normalize(sub(middle, wrist), fallbackDir);
+  const fingers = limitLean(normalize(sub(middle, wrist), fallbackDir), p.handLean, fallbackDir);
   const across = sub(at(HAND_JOINT.indexBase), at(HAND_JOINT.pinkyBase));
   return {
     wrist, fingers, palm: length(sub(middle, wrist)), thumb: normalize(sub(across, mul(fingers, dot(across, fingers))), fallbackThumb),
@@ -403,8 +469,12 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
     if (Math.max(-x, x - 1, -y, y - 1) > p.shoulderOutside) return null;
   }
 
-  // Profondeur relative a la tete : moyenne nez/oreilles comme reference (monde en m -> cm).
-  const ref = (body[J.nose][2] + body[J.earL][2] + body[J.earR][2]) / 3;
+  // Profondeur relative a la tete : moyenne nez/oreilles comme reference (monde en m -> cm). Tete non
+  // suivie (`rootAtShoulders`) : nez et oreilles sont inventes par le modele, la reference devient le
+  // milieu des epaules et `headDepth` est alors LEUR distance a la camera (voir shoulderDepth).
+  const ref = p.rootAtShoulders
+    ? (body[J.shoulderL][2] + body[J.shoulderR][2]) / 2
+    : (body[J.nose][2] + body[J.earL][2] + body[J.earR][2]) / 3;
   const point = (i) => {
     const offset = clamp((body[i][2] - ref) * 100 * p.depthGain, -p.maxDepthOffset, p.maxDepthOffset);
     return unproject(body[i][0], body[i][1], view.w, view.h, Math.max(10, headDepth + offset), p.fov);
@@ -427,7 +497,7 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
     // Marge au bord quand le point est dans l'image (> 0) : un point cache par le corps ou la tete a une
     // visibilite quasi nulle, mais sa position estimee reste bonne tant qu'il est dans l'image.
     const inside = Math.min(x, 1 - x, y, 1 - y);
-    const occluded = p.occludedTrust * smoothstep(0, p.insideMargin, inside);
+    const occluded = p.occludedTrust * smoothstep(0, p.insideMargin, inside) * smoothstep(p.occludedVisibility[0], p.occludedVisibility[1], vis(i));
     return Math.max(smoothstep(lo, hi, vis(i)), occluded) * (1 - smoothstep(p.offFrame[0], p.offFrame[1], outside));
   };
 
@@ -461,7 +531,7 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
       const deduced = wristMeasured
         ? mix(hanging, bendElbow(shoulder, wristMeasured, upper, lower, normalize(add(down, mul(outward, 0.6)))), wristWeight)
         : hanging;
-      const elbow = elbowWeight > 0 ? mix(deduced, point(elbowIndex), elbowWeight) : deduced;
+      let elbow = elbowWeight > 0 ? mix(deduced, point(elbowIndex), elbowWeight) : deduced;
       const forearmDir = normalize(sub(elbow, shoulder));
       let wrist = wristMeasured ? mix(add(elbow, mul(forearmDir, lower)), wristMeasured, wristWeight) : add(elbow, mul(forearmDir, lower));
       // Direction de la main : poignet -> milieu index/auriculaire, sinon dans le prolongement de l'avant-bras.
@@ -506,6 +576,11 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
         thumb = tracked.thumb;
         curls = tracked.curls;
         wrist = tracked.wrist;
+        // Coude cache ou douteux : deduit de la vraie main, meme si le poignet du corps est invisible.
+        if (elbowWeight < 1) {
+          const reached = bendElbow(shoulder, wrist, upper, lower, normalize(add(down, mul(outward, 0.6))));
+          elbow = elbowWeight > 0 ? mix(reached, point(elbowIndex), elbowWeight) : reached;
+        }
         handDir = tracked.fingers;
         hand = clamp(tracked.palm * p.palmReach, handBase * p.handMin, handBase * p.handMax);
       }
@@ -530,21 +605,33 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
  * precedent, ou si les membres changent de mode (visible / hors champ), il est repris tel quel.
  */
 const SCALE_SLOWDOWN = 0.15;
-export function blendSkeleton(prev, next, k) {
+// Glissade d'un bras qui change de source (main perdue ou retrouvee, attribution corrigee) : duree (s),
+// constante de temps au depart (s), et ecart du poignet (cm, a l'echelle 1) qui la declenche.
+const GLIDE_SECONDS = 0.45;
+const GLIDE_TAU = 0.13;
+const GLIDE_JUMP = 15;
+/** `dt` (s) : duree de l'image ; 0 desactive la glissade des bras. */
+export function blendSkeleton(prev, next, k, dt = 0) {
   if (!prev || !next) return next;
-  const blend = (a, b) => mix(a, b, k);
+  const mixAll = (a, b) => mix(a, b, k);
   return {
     ...next,
     // La carrure d'une personne ne change pas d'une image a l'autre : echelle lissee bien plus fort (sinon le corps "respire").
     scale: prev.scale + (next.scale - prev.scale) * k * SCALE_SLOWDOWN,
     shoulderWidth: prev.shoulderWidth + (next.shoulderWidth - prev.shoulderWidth) * k * SCALE_SLOWDOWN,
-    shoulderMid: blend(prev.shoulderMid, next.shoulderMid),
-    hipMid: blend(prev.hipMid, next.hipMid),
+    shoulderMid: mixAll(prev.shoulderMid, next.shoulderMid),
+    hipMid: mixAll(prev.hipMid, next.hipMid),
     arms: next.arms.map((arm, i) => {
       const old = prev.arms[i];
+      const switched = Boolean(arm.thumb) !== Boolean(old.thumb) || length(sub(arm.wrist, old.wrist)) > GLIDE_JUMP * next.scale;
+      let glide = Math.max(0, (old.glide ?? 0) - dt / GLIDE_SECONDS);
+      if (dt > 0 && switched && glide === 0) glide = 1;
+      const kArm = glide > 0 ? Math.min(k, 1 - Math.exp(-dt / (GLIDE_TAU * glide))) : k;
+      const blend = (a, b) => mix(a, b, kArm);
       return {
         ...arm,
-        shoulder: blend(old.shoulder, arm.shoulder),
+        glide,
+        shoulder: mixAll(old.shoulder, arm.shoulder),
         elbow: blend(old.elbow, arm.elbow),
         wrist: blend(old.wrist, arm.wrist),
         tip: blend(old.tip, arm.tip),

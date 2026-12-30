@@ -76,6 +76,9 @@ return {
     // Loopback uniquement ; le port est celui de l'URL a coller dans OBS.
     enabled: bool(env.CAMSKIN_ENABLED, true),
     port: portOr(int(env.CAMSKIN_PORT, 4777), 4777),
+    // Sortie « camera virtuelle » : le skin est fondu dans l'image de la camera et publie par le
+    // peripherique « Klixa Camera », au lieu d'etre dessine par l'overlay de la Source navigateur.
+    camera: bool(env.CAMSKIN_CAMERA, false),
   },
   devices: {
     // Appareils LAN génériques (RPi, ESP...) qui se connectent AU compagnon en WS

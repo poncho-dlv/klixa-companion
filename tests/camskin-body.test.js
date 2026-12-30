@@ -106,8 +106,9 @@ test('solveBody : un bras hors champ pend le long du corps', () => {
   near(arm.wrist[0], arm.shoulder[0]);
 });
 
-test('solveBody : coude sorti, main cachee : le coude suit meme avec une visibilite basse', () => {
-  const sk = solveBody(standingBody({ elbowL: [0.85, 0.6, 0, 0.25], wristL: [0.9, 1.6, 0, 0.05], pinkyL: [0.9, 1.7, 0, 0.05], indexL: [0.9, 1.7, 0, 0.05] }), VIEW, 60);
+test('solveBody : coude sorti, main cachee : le coude suit meme avec une visibilite moyenne', () => {
+  // 0,6 : au-dessus de la plage ou le coude est invente (mesure sur une vraie webcam jusqu'a 0,33).
+  const sk = solveBody(standingBody({ elbowL: [0.85, 0.6, 0, 0.6], wristL: [0.9, 1.6, 0, 0.05], pinkyL: [0.9, 1.7, 0, 0.05], indexL: [0.9, 1.7, 0, 0.05] }), VIEW, 60);
   const arm = sk.arms[0];
   assert.equal(arm.hasElbow, true);
   assert.equal(arm.hasWrist, false);
@@ -148,10 +149,23 @@ test('solveBody : shoulderSpread ecarte les epaules autour de leur milieu et gro
 });
 
 test('solveBody : poignet cache mais dans l image (main derriere la tete) : l avant-bras le rejoint', () => {
-  const sk = solveBody(standingBody({ elbowL: [0.8, 0.45, 0, 0.2], wristL: [0.55, 0.3, 0.2, 0.01], pinkyL: [0.53, 0.28, 0.2, 0.01], indexL: [0.53, 0.3, 0.2, 0.01] }), VIEW, 60);
+  // Point cache mais situe par le modele : visibilite faible, pas nulle.
+  const sk = solveBody(standingBody({ elbowL: [0.8, 0.45, 0, 0.5], wristL: [0.55, 0.3, 0.2, 0.45], pinkyL: [0.53, 0.28, 0.2, 0.45], indexL: [0.53, 0.3, 0.2, 0.45] }), VIEW, 60);
   const arm = sk.arms[0];
   assert.ok(arm.wrist[0] < arm.elbow[0], 'le poignet revient vers la tete, il ne prolonge pas le haut du bras');
   assert.ok(arm.wrist[2] < arm.elbow[2], 'et il est plus loin de la camera que le coude');
+});
+
+test('solveBody : poignet invente (visibilite quasi nulle) ignore meme dans l image, le bras pend', () => {
+  // Bras croises sous l'image sur une vraie webcam : le modele place par moments le poignet dans
+  // l'image, a 0,02 de visibilite. Le bras ne doit pas sauter vers ce point.
+  const hanging = solveBody(standingBody({ elbowL: [0.7, 1.2, 0, 0.05], wristL: [0.7, 1.5, 0, 0.02], pinkyL: [0.7, 1.55, 0, 0.02], indexL: [0.7, 1.55, 0, 0.02] }), VIEW, 60);
+  const invented = solveBody(standingBody({ elbowL: [0.7, 1.2, 0, 0.05], wristL: [0.4, 0.5, 0, 0.02], pinkyL: [0.38, 0.5, 0, 0.02], indexL: [0.38, 0.48, 0, 0.02] }), VIEW, 60);
+  nearVec(invented.arms[0].wrist, hanging.arms[0].wrist);
+  assert.equal(invented.arms[0].hasWrist, false);
+  // Coude a 0,25 de visibilite : invente lui aussi (mesure : il saute de 4 % de la hauteur par image).
+  const elbow = solveBody(standingBody({ elbowL: [0.9, 0.8, 0, 0.25], wristL: [0.7, 1.5, 0, 0.02], pinkyL: [0.7, 1.55, 0, 0.02], indexL: [0.7, 1.55, 0, 0.02] }), VIEW, 60);
+  nearVec(elbow.arms[0].elbow, hanging.arms[0].elbow);
 });
 
 test('solveBody : la profondeur du corps suit la pose monde, bornee', () => {

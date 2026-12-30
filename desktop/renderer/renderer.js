@@ -1098,7 +1098,10 @@ function setForm(config) {
   configLoaded = true;
   for (const field of form.elements) {
     if (!field.name) continue;
-    if (field.type === 'checkbox') field.checked = config[field.name] !== false && config[field.name] !== 'false';
+    // Une case est cochée tant que la config ne dit pas non ; `data-default-off` inverse la règle
+    // pour un réglage désactivé par défaut (absent de la config = décoché).
+    if (field.type === 'checkbox' && field.dataset.defaultOff !== undefined) field.checked = config[field.name] === true || config[field.name] === 'true';
+    else if (field.type === 'checkbox') field.checked = config[field.name] !== false && config[field.name] !== 'false';
     else if (config[field.name] !== undefined) field.value = config[field.name];
   }
   autoLaunch.checked = Boolean(config.AUTO_LAUNCH);

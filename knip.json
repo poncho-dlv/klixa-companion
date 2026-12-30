@@ -8,6 +8,7 @@
     "desktop/captions/capture.js",
     "desktop/captions/worklet.js",
     "desktop/captions/capture-preload.cjs",
+    "desktop/camskin/camera-preload.cjs",
     "src/captions/engine.js",
     "src/integrations/camskin/web/overlay.js",
     "src/integrations/camskin/web/tracker.js",

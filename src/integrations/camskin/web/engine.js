@@ -2,7 +2,9 @@
 // camera virtuelle). Il transforme une image video en un "visage" normalise (position,
 // taille, inclinaison, ouverture de la bouche...) que les skins savent dessiner.
 import { FaceLandmarker, PoseLandmarker, FilesetResolver } from '/vendor/vision_bundle.mjs';
-import { BODY_LANDMARKS, BODY_JOINT, createBodyFilter, isPlausibleBody } from './body-rig.js';
+import { BODY_LANDMARKS, BODY_JOINT, bodyScale, createBodyFilter, isPlausibleBody } from './body-rig.js';
+import { assignHands } from './hand-assign.js';
+import { createHandHold } from './hand-hold.js';
 
 // Index des landmarks MediaPipe utilises (maillage de 478 points).
 const L = { eyeA: 33, eyeB: 263, nose: 1, mouthTop: 13, mouthBottom: 14 };
@@ -15,6 +17,18 @@ const round4 = (n) => Math.round(n * 10000) / 10000;
 
 // Blendshapes sous ce seuil omis de la trame (l'overlay les traite comme 0) : allege le flux.
 const BLEND_MIN = 0.01;
+
+/**
+ * Trame sans visage : les champs du visage sont neutres, `handsOnly` dit au rendu que la tete n'est
+ * pas suivie (il dessine ce que le corps et les mains permettent : torse si les epaules sont la,
+ * sinon les seules pattes).
+ */
+export function handsOnlyFrame(w, h) {
+  return {
+    w, h, cx: 0, cy: 0, u: 0, angle: 0, jaw: 0, nose: { x: 0, y: 0 }, mouth: { x: 0, y: 0 }, look: { x: 0, y: 0 }, oval: [],
+    blend: {}, lip: 0, lost: true, handsOnly: true
+  };
+}
 
 async function createLandmarker() {
   const fileset = await FilesetResolver.forVisionTasks('/vendor/wasm');
@@ -48,12 +62,12 @@ const POSE_WIDTH = 640;
 // Prediction du corps : retard maximal compense (s) et part de ce retard rattrapee (1 = tout, moins = plus prudent
 // a l'arret d'un geste).
 const MAX_LEAD = 0.08;
-// Une main detectee est rattachee au poignet du corps le plus proche, a moins de cette distance (fraction de l'image).
-const HAND_MATCH = 0.15;
 // Visage perdu : ecart maximal entre l'ancien visage et la tete vue par le modele du corps, en ecarts des yeux
 // (~ une largeur de tete et demie). Au-dela, le skin disparait.
 const LOST_HEAD_RADIUS = 3;
 const LEAD_GAIN = 0.85;
+// Main maintenue a moins de cette distance (fraction de l'image) de la main suivie de l'autre bras : la meme.
+const HELD_SAME = 0.05;
 // Repli (pose dans le fil principal) : marge par image pour le rendu 3D et l'envoi de la trame.
 const RENDER_MS = 4;
 const clampInt = (n, min, max) => Math.min(max, Math.max(min, n));
@@ -88,6 +102,16 @@ export async function createFaceEngine() {
   // Mains : [gauche, droite] de la personne, 21 points filtres chacune (profondeur relative moins bruitee que celle du corps).
   const handFilters = [0, 1].map(() => createBodyFilter({ zMinCutoff: 1, zBeta: 8 }));
   let lastHands = null;
+  // Poignet de chaque main a la mesure precedente ([gauche, droite]) : voir assignHands.
+  let handWrists = [null, null];
+  // Maintien d'une main dont le suivi decroche (voir hand-hold.js) ; `handHeld` : bras actuellement maintenus.
+  const handHold = createHandHold();
+  const handHeld = [false, false];
+  function forgetHeldHands() {
+    handHold.reset();
+    handHeld.fill(false);
+    handWrists = [null, null];
+  }
 
   function fallbackInline(reason) {
     console.warn('Pose : worker indisponible, repli dans le fil principal', reason);
@@ -111,47 +135,48 @@ export async function createFaceEngine() {
     if (points) bodyFilter.filter(points, mediaTime);
     else bodyFilter.reset();
     // Les mains sont suivies meme sans corps (main seule dans le champ).
-    matchHands(points, hands, mediaTime);
+    matchHands(points, hands, mediaTime, aspect);
     bodyAt = mediaTime;
     lastBody = bodyNow(mediaTime);
   }
 
   // Rattache chaque main detectee a un bras : celui dont le poignet (modele du corps) est le plus proche ;
   // a defaut (pas de corps, poignet trop loin), le cote annonce par le modele des mains. Puis filtre ses points.
-  function matchHands(points, hands, mediaTime) {
-    const slots = [null, null];
-    const unmatched = [];
-    for (const hand of hands ?? []) {
-      let best = -1;
-      let bestDistance = HAND_MATCH;
-      if (points) {
-        [BODY_JOINT.wristL, BODY_JOINT.wristR].forEach((joint, slot) => {
-          const distance = Math.hypot(points[joint][0] - hand.lm[0][0], points[joint][1] - hand.lm[0][1]);
-          if (!slots[slot] && distance < bestDistance) {
-            bestDistance = distance;
-            best = slot;
-          }
-        });
-      }
-      if (best >= 0) slots[best] = hand.lm;
-      else unmatched.push(hand);
-    }
-    for (const hand of unmatched) {
-      const slot = slots[hand.side] ? 1 - hand.side : hand.side;
-      if (!slots[slot]) slots[slot] = hand.lm;
-    }
+  function matchHands(points, hands, mediaTime, aspect) {
+    const slots = assignHands(hands ?? [], points, handWrists, undefined, aspect);
+    // Une main maintenue a l'endroit exact ou l'autre bras en suit une : c'est la meme, mal attribuee avant.
     slots.forEach((lm, slot) => {
-      if (lm) handFilters[slot].filter(lm.map(([x, y, z]) => [x, y, z, 1]), mediaTime);
-      else handFilters[slot].reset();
+      const ghost = lm ? null : handHold.wrist(slot, points);
+      const other = slots[1 - slot];
+      if (ghost && other && Math.hypot(ghost[0] - other[0][0], ghost[1] - other[0][1]) < HELD_SAME * bodyScale(points)) handHold.release(slot);
     });
+    slots.forEach((lm, slot) => {
+      if (lm) {
+        handFilters[slot].filter(lm.map(([x, y, z]) => [x, y, z, 1]), mediaTime);
+        handHold.track(slot, lm[0], points, mediaTime);
+        handHeld[slot] = false;
+      } else if (handHold.keeps(slot, points, mediaTime)) {
+        // Suivi decroche : la main garde sa derniere position (voir hand-hold.js), le filtre n'est pas vide.
+        handHeld[slot] = true;
+      } else {
+        handFilters[slot].reset();
+        handHeld[slot] = false;
+      }
+    });
+    // Une main maintenue reste le repere de continuite de son bras : au retour du suivi elle le retrouve.
+    handWrists = slots.map((lm, slot) => (lm ? [lm[0][0], lm[0][1]] : handHold.wrist(slot, points)));
   }
 
   // Corps a l'instant de l'image courante : la derniere mesure, extrapolee de son retard (borne).
   function bodyNow(mediaTime) {
     const lead = Math.min(MAX_LEAD, Math.max(0, mediaTime - bodyAt)) * LEAD_GAIN;
-    const hands = handFilters.map((f) => f.predict(lead)?.map(([x, y, z]) => [round4(x), round4(y), round4(z)]) ?? null);
-    lastHands = hands.some(Boolean) ? hands : null;
     const points = bodyFilter.predict(lead);
+    const hands = handFilters.map((f, slot) => {
+      // Main maintenue : pas d'extrapolation, et elle suit le deplacement des epaules.
+      const [dx, dy] = handHeld[slot] ? handHold.shift(slot, points) : [0, 0];
+      return f.predict(handHeld[slot] ? 0 : lead)?.map(([x, y, z]) => [round4(x + dx), round4(y + dy), round4(z)]) ?? null;
+    });
+    lastHands = hands.some(Boolean) ? hands : null;
     return points ? points.map(([x, y, z, v]) => [round4(x), round4(y), round4(z), Math.round(v * 100) / 100]) : null;
   }
 
@@ -281,6 +306,7 @@ export async function createFaceEngine() {
     lastHands = null;
     bodyFilter.reset();
     handFilters.forEach((f) => f.reset());
+    forgetHeldHands();
   }
 
   // Visage perdu : la tete vue par le modele du corps (nez) est-elle encore la ou etait le visage ? Sinon la
@@ -291,13 +317,6 @@ export async function createFaceEngine() {
     return nose[3] >= 0.3 && distance < lastFace.u * LOST_HEAD_RADIUS;
   }
 
-  // Trame sans visage : les champs du visage sont neutres, `handsOnly` dit au rendu de ne dessiner que les mains.
-  function handsOnlyFrame(w, h) {
-    return {
-      w, h, cx: 0, cy: 0, u: 0, angle: 0, jaw: 0, nose: { x: 0, y: 0 }, mouth: { x: 0, y: 0 }, look: { x: 0, y: 0 }, oval: [],
-      blend: {}, lip: 0, lost: true, handsOnly: true
-    };
-  }
 
   // Ajoute le corps et les mains a une trame de visage.
   function withBodyData(face) {
@@ -319,14 +338,19 @@ export async function createFaceEngine() {
       lastHands = null;
       bodyFilter.reset();
       handFilters.forEach((f) => f.reset());
+    forgetHeldHands();
     },
-    detect(video, withLandmarks = false, withBody = false) {
+    /**
+     * `source` : image figee de la video a analyser (camera virtuelle : la meme image sert au suivi
+     * et a la composition) ; par defaut la video elle-meme.
+     */
+    detect(video, withLandmarks = false, withBody = false, source = video) {
       const w = video.videoWidth;
       const h = video.videoHeight;
       if (lastMediaTime >= 0 && video.currentTime > lastMediaTime) track('frame', (video.currentTime - lastMediaTime) * 1000);
       lastMediaTime = video.currentTime;
       const faceStart = performance.now();
-      const res = landmarker.detectForVideo(video, faceStart);
+      const res = landmarker.detectForVideo(source, faceStart);
       track('face', performance.now() - faceStart);
       const lms = res.faceLandmarks?.[0];
       refreshBody(video, withBody);

@@ -116,23 +116,43 @@ function destroyTrackerWindow() {
   trackerWindow = null;
 }
 
+// Sortie « caméra virtuelle » (réglage CAMSKIN_CAMERA) : la fenêtre de suivi pousse l'image
+// composée vers le périphérique « Klixa Camera ». Le préchargement charge la DLL du périphérique,
+// ce qu'un bac à sable interdit : la fenêtre n'est sortie du bac à sable que dans ce mode, et la
+// page reste isolée (contextIsolation), elle ne reçoit que `window.klixaCamera`.
+let camskinCamera = false;
+let trackerWindowCamera = false;
+
+function cameraDllPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'klixa-camera', 'klixa-camera.dll')
+    : path.join(directory, '..', 'native', 'klixa-camera', 'dist', 'klixa-camera.dll');
+}
+
+function trackerWebPreferences() {
+  const base = { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false };
+  if (!camskinCamera) return base;
+  return {
+    ...base,
+    sandbox: false,
+    preload: path.join(directory, 'camskin', 'camera-preload.cjs'),
+    additionalArguments: [`--klixa-camera-dll=${cameraDllPath()}`]
+  };
+}
+
 function ensureTrackerWindow() {
   if (trackerWindow && !trackerWindow.isDestroyed()) {
-    if (trackerWindowPort === camskinPort) return trackerWindow;
+    if (trackerWindowPort === camskinPort && trackerWindowCamera === camskinCamera) return trackerWindow;
     destroyTrackerWindow();
   }
   trackerWindowPort = camskinPort;
+  trackerWindowCamera = camskinCamera;
   const created = new BrowserWindow({
     width: 960,
     height: 600,
     title: t('camskin.previewTitle'),
     show: false,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false
-    }
+    webPreferences: trackerWebPreferences()
   });
   trackerWindow = created;
   created.setMenuBarVisibility(false);
@@ -398,7 +418,8 @@ function buildRuntimeConfig(values) {
   camskinPort = runtimeConfig.camskin.port;
   // Port changé : l'ancienne fenêtre (même ouverte en aperçu) tourne à vide sur l'ancien
   // serveur avec la caméra ouverte. Elle sera recréée au prochain besoin.
-  if (trackerWindowPort !== null && trackerWindowPort !== camskinPort) destroyTrackerWindow();
+  camskinCamera = runtimeConfig.camskin.camera;
+  if (trackerWindowPort !== null && (trackerWindowPort !== camskinPort || trackerWindowCamera !== camskinCamera)) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
   runtimeConfig.captions = { backend: captionsBackend };
   runtimeConfig.obs.onMicrophoneState = onObsMicrophoneState;

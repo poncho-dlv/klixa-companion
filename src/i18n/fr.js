@@ -84,6 +84,7 @@ export default {
   camskin: {
     enable: 'Activer les skins caméra',
     obsUrl: 'URL de la Source navigateur OBS',
+    camera: 'Sortir sur la caméra virtuelle Klixa Camera',
     copyUrl: 'Copier l’URL',
     copied: 'Copié',
     previewHeading: 'Aperçu',

@@ -48,11 +48,12 @@ export default [
   },
   {
     // preload.cjs : contexte Electron isolé, forcé en CommonJS (extension .cjs).
-    files: ['desktop/preload.cjs', 'desktop/captions/capture-preload.cjs'],
+    files: ['desktop/preload.cjs', 'desktop/captions/capture-preload.cjs', 'desktop/camskin/*.cjs'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'commonjs',
-      globals: { ...globals.node },
+      // `window` : le préchargement de la fenêtre de suivi s'abonne à la fermeture de la page.
+      globals: { ...globals.node, window: 'readonly' },
     },
     plugins: { sonarjs },
     rules: bugRiskRules,

@@ -28,6 +28,7 @@
     "@streamerbot/client": "^1.12.2",
     "dotenv": "^16.4.5",
     "electron-updater": "^6.6.2",
+    "koffi": "2.16.4",
     "obs-websocket-js": "^5.0.8",
     "sherpa-onnx-node": "2.0.4",
     "three": "0.187.0",
@@ -64,7 +65,8 @@
     },
     "asarUnpack": [
       "node_modules/sherpa-onnx-node/**",
-      "node_modules/sherpa-onnx-win-x64/**"
+      "node_modules/sherpa-onnx-win-x64/**",
+      "node_modules/koffi/**"
     ],
     "electronFuses": {
       "runAsNode": false,
@@ -97,6 +99,10 @@
       "deleteAppDataOnUninstall": false
     },
     "extraResources": [
+      {
+        "from": "native/klixa-camera/dist/klixa-camera.dll",
+        "to": "klixa-camera/klixa-camera.dll"
+      },
       {
         "from": "node_modules/three/examples/jsm/loaders/GLTFLoader.js",
         "to": "three-addons/loaders/GLTFLoader.js"

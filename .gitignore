@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 coverage/
 .jscpd/
+native/klixa-camera/dist/
+native/klixa-camera/**/x64/

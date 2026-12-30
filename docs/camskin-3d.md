@@ -61,6 +61,55 @@ Fenêtre de suivi (`tracker.html`), skin 3D actif : panneau « Calibrage 3D » (
 navigateur pour l'aperçu ; **« Copier le manifeste »** produit le JSON à coller dans
 `manifest.json` pour que l'overlay OBS les utilise aussi.
 
+## Sortie « caméra virtuelle » et effacement de la silhouette
+
+Réglage `CAMSKIN_CAMERA` (page « Skins caméra », désactivé par défaut). Au lieu d'envoyer des
+nombres à l'overlay de la Source navigateur, la fenêtre de suivi compose elle-même l'image et la
+pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS lit comme une webcam.
+
+- **Une seule image** : la caméra est figée (`VideoFrame`) avant le suivi ; le suivi, la silhouette
+  et la composition portent sur cette même image. Le skin ne peut plus être en retard sur la
+  personne.
+- **Effacement** (`silhouette.js`, `compositor.js`) : le modèle « selfie » de MediaPipe donne le
+  masque de la personne, remplacée par le **décor vide**, une photo prise une fois depuis la fenêtre
+  de suivi (« Photographier le décor vide », compte à rebours de 5 s pour sortir du champ). Le
+  décor est gardé par la page ; il est ignoré si la caméra change de format d'image. Caméra et
+  éclairage doivent rester fixes : sinon le décor ne colle plus et il faut le reprendre.
+- **Cache de tête coupé** quand la personne est effacée (`setOutput({ occlusion: false })`) : il n'y
+  a plus de tête réelle derrière laquelle cacher le modèle. Les modèles pensés comme un masque
+  posé sur la personne peuvent alors montrer des vides (arrière de la tête, jointures du corps).
+- **Définition** : celle de l'image de la caméra (1080p demandé, 720p si la caméra n'a pas mieux),
+  largeur et hauteur multiples de 4. Le skin est rendu à cette définition même fenêtre cachée.
+- **Pont** : `desktop/camskin/camera-preload.cjs` pose `window.klixaCamera` (`send`, `stop`) ; la
+  fenêtre de suivi sort du bac à sable dans ce mode seulement, la page reste isolée. Dans ce mode
+  l'overlay ne reçoit plus les visages (le skin serait dessiné deux fois).
+- **Diagnostic** : la ligne d'état de la fenêtre de suivi donne la durée du calcul de la silhouette
+  et le nombre d'images envoyées par seconde.
+
+- **Modes d'effacement** (`ERASE_MODES`) : `plate`, le décor figé, par défaut (la photo remplace toute
+  l'image, jamais de morceau de la personne) ; `mask`, le décor en direct (seule la silhouette est
+  remplacée) ; `off`.
+
+### Bras, mains et torse
+
+- **Attribution des mains** (`hand-assign.js`) : poignet du corps bien vu, puis veto anatomique (bras
+  croisés), continuité, épaule la plus proche, côté annoncé. Une main ne sert qu'un bras.
+- **Suivi qui décroche** (`hand-hold.js`) : la main garde sa position jusqu'à 2 s, puis le bras glisse
+  vers le repos (`blendSkeleton`).
+- **Points cachés** : le modèle du corps les invente ; sous 0,35 de visibilité ils ne comptent pas.
+- **Tête hors champ** : le torse devient la racine (`shoulderDepth`) ; debout, sans épaules, il est
+  retrouvé par différence avec le décor (`plate-silhouette.js`).
+- **Toute personne, tout modèle** : les distances de reconnaissance des mains sont rapportées à la
+  largeur d'épaules (`bodyScale`) et ce qui est propre à un modèle reste dans son manifeste. Vérifier
+  tout changement sur le dragon ET la grenouille.
+- **Diagnostic** : case « Points » (tracés, vue de la caméra, « Enregistrer 10 s de suivi »).
+
+Essayé avec une vraie webcam (1080p) et lu par OBS, sur une seule personne. Reste à faire :
+enregistrement du périphérique depuis l'application, affichage automatique de la source dans OBS
+pendant un skin, compilation de la DLL dans la CI (sans elle, l'application empaquetée n'a pas la
+caméra virtuelle), essais avec d'autres personnes. Défauts connus : une patte s'enfouit dans l'autre
+bras quand ils sont croisés, elle peut se retourner paume/dos quand la main est vue par la tranche.
+
 ## Budget de performance (Source navigateur OBS)
 
 ~10 à 30 k triangles, textures ≤ 1024 px, un seul matériau si possible. Le skin est rendu à la taille réellement
