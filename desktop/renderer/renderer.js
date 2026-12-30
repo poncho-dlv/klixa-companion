@@ -61,6 +61,7 @@ const captionsMic = document.querySelector('#captionsMic');
 const captionsMicHint = document.querySelector('#captionsMicHint');
 const captionsLanguage = document.querySelector('#captionsLanguage');
 const captionsKeepText = document.querySelector('#captionsKeepText');
+const captionsAutoStart = document.querySelector('#captionsAutoStart');
 const captionsMessage = document.querySelector('#captionsMessage');
 const captionsToggleBtn = document.querySelector('#captionsToggleBtn');
 const captionsSessionsBtn = document.querySelector('#captionsSessionsBtn');
@@ -149,7 +150,7 @@ function setActivePage(id) {
 //  - 'premium'  : connecte mais fonctionnalite non incluse dans le plan de l'espace.
 const LOCK_EXEMPT_PAGES = new Set(['connexion', 'settings']);
 // Page -> cle de fonctionnalite du plan (`describePlanFeatures` cote cloud).
-const FEATURE_PAGES = { devices: 'devices', camskin: 'camskin' };
+const FEATURE_PAGES = { devices: 'devices', camskin: 'camskin', captions: 'captions' };
 
 for (const [pid, btn] of navButtons) {
   btn.addEventListener('click', () => { setActivePage(pid); applyPageLocks(); });
@@ -847,6 +848,7 @@ function renderCaptions() {
   captionsLanguage.disabled = active;
   captionsKeepText.checked = state.keepText;
   captionsKeepText.disabled = active;
+  captionsAutoStart.checked = state.autoStart;
 
   captionsToggleBtn.textContent = t(active ? 'captions.stop' : 'captions.start');
   captionsToggleBtn.classList.toggle('primary', !active);
@@ -897,6 +899,7 @@ captionsToggleBtn.addEventListener('click', () => {
 captionsMic.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ microphoneId: captionsMic.value })));
 captionsLanguage.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ language: captionsLanguage.value })));
 captionsKeepText.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ keepText: captionsKeepText.checked })));
+captionsAutoStart.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ autoStart: captionsAutoStart.checked })));
 captionsSessionsBtn.addEventListener('click', () => window.klixa.captionsOpenSessions());
 // Micros du PC et micro d'OBS relus à chaque visite de la page (un micro a pu être branché).
 navButtons.get('captions').addEventListener('click', () => window.klixa.captionsRefresh().then(applyCaptionsState, () => {}));

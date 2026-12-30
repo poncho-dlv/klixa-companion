@@ -1,7 +1,7 @@
 // Sous-titres en direct, côté processus principal : télécharge le modèle, lance le moteur dans un
-// processus à part, ouvre le micro dans une fenêtre cachée et relaie le texte à la fenêtre du
-// compagnon. Rien ne part vers Klixa pour l'instant : c'est la page d'essai du lot 0
-// (docs/sous-titres-plan.md du dépôt Klixa). Le son ne quitte jamais ce PC.
+// processus à part, ouvre le micro dans une fenêtre cachée et rend le texte à qui l'écoute (la
+// fenêtre du compagnon, et l'intégration `captions` qui le remonte à Klixa). Le son ne quitte
+// jamais ce PC.
 import { appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ const MODELS_MB = Math.round(MODEL_FILES.reduce((sum, file) => sum + file.bytes,
  * @param {{ BrowserWindow: any, ipcMain: any, utilityProcess: any }} options.electron
  * @param {string} options.modelsDir
  * @param {string} options.sessionsDir
- * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean }} options.loadPrefs
+ * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean }} options.loadPrefs
  * @param {(prefs: object) => void} options.savePrefs
  * @param {() => Promise<{ inputName: string, deviceName: string, isDefault: boolean }|null>} options.getObsMicrophone
  * @param {(state: object) => void} options.onState
@@ -78,6 +78,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
       languages: SPOKEN_LANGUAGES,
       language: stored.language,
       keepText: stored.keepText,
+      autoStart: stored.autoStart,
       microphones,
       microphone: currentMicrophone(),
       obsMicrophone,
@@ -327,6 +328,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, loa
     }
     if (SPOKEN_LANGUAGES.includes(next.language)) updated.language = next.language;
     if (typeof next.keepText === 'boolean') updated.keepText = next.keepText;
+    if (typeof next.autoStart === 'boolean') updated.autoStart = next.autoStart;
     savePrefs(updated);
     const after = currentMicrophone();
     if (state.phase === 'listening' && after.deviceId !== before.deviceId) {

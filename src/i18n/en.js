@@ -54,7 +54,7 @@ export default {
     hue: { title: 'Philips Hue', description: 'Pair the bridge, choose the lights to use with Klixa and enable Hue.' },
     devices: { title: 'LAN devices', description: 'Third-party scripts and devices (Raspberry Pi, ESP...) connected to the companion.' },
     camskin: { title: 'Camera skins', description: 'Frog, cat, flowers… on your camera, triggered from Klixa.' },
-    captions: { title: 'Live captions', description: 'What you say into the microphone, written live. The audio never leaves this PC.' },
+    captions: { title: 'Live captions', description: 'What you say into the microphone, written live on your stream. The audio never leaves this PC, only the text goes to Klixa.' },
     settings: { title: 'Settings', description: 'General companion settings.' }
   },
   connexion: {
@@ -98,6 +98,7 @@ export default {
     microphoneAuto: 'Automatic',
     language: 'Spoken language',
     keepText: 'Keep the text in the session log',
+    autoStart: 'Start with the OBS stream',
     start: 'Start',
     stop: 'Stop',
     openSessions: 'Sessions folder',

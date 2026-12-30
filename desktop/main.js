@@ -73,8 +73,12 @@ let integrationStatus = {};
 // appliquer (autoUpdater.quitAndInstall), propose via un bouton plutot que d'attendre
 // une fermeture complete (l'app reste en tray, un `quit` reel peut se faire attendre).
 let updateState = { phase: 'idle' };
-// Sous-titres en direct (page d'essai) : créé une fois la config lisible, cf. createCaptions().
+// Sous-titres en direct : créé une fois la config lisible, cf. createCaptions().
 let captions = null;
+// Qui écoute les sous-titres en plus de la fenêtre : l'intégration `captions` du runtime courant.
+const captionsSubscribers = new Set();
+// Vrai quand l'écoute en cours a été lancée par le début de la diffusion : elle s'arrête avec elle.
+let captionsAutoStarted = false;
 
 function trayImage() {
   return nativeImage.createFromPath(path.join(directory, 'icon.ico')).resize({ width: 16, height: 16 });
@@ -173,9 +177,9 @@ function loadCaptionsPrefs() {
     microphoneId: String(values.CAPTIONS_MIC_ID || ''),
     microphoneLabel: String(values.CAPTIONS_MIC_LABEL || ''),
     language: String(values.CAPTIONS_LANGUAGE || resolveLanguage(values.LANGUAGE)),
-    // Essai du lot 0 : le texte reconnu est gardé par défaut dans le journal de la séance, sur ce
-    // PC seulement, pour juger la qualité après un live. À repasser en « non » avant toute sortie.
-    keepText: values.CAPTIONS_KEEP_TEXT !== false
+    // Le texte reconnu n'est écrit dans le journal de la séance que si le streamer le demande.
+    keepText: values.CAPTIONS_KEEP_TEXT === true,
+    autoStart: values.CAPTIONS_AUTO_START === true
   };
 }
 
@@ -185,7 +189,8 @@ function saveCaptionsPrefs(prefs) {
     CAPTIONS_MIC_ID: prefs.microphoneId,
     CAPTIONS_MIC_LABEL: prefs.microphoneLabel,
     CAPTIONS_LANGUAGE: prefs.language,
-    CAPTIONS_KEEP_TEXT: prefs.keepText
+    CAPTIONS_KEEP_TEXT: prefs.keepText,
+    CAPTIONS_AUTO_START: prefs.autoStart
   });
 }
 
@@ -199,10 +204,60 @@ function createCaptions() {
     savePrefs: saveCaptionsPrefs,
     // OBS absent, désactivé ou non connecté : pas de micro d'OBS, on retombe sur celui du système.
     getObsMicrophone: async () => (runtime ? runtime.dispatch('obs.get-microphone', {}) : null),
-    onState: (state) => window?.webContents.send('captions:state', state),
-    onEvent: (event) => window?.webContents.send('captions:event', event),
+    onState(state) {
+      window?.webContents.send('captions:state', state);
+      for (const subscriber of captionsSubscribers) subscriber.onState(state);
+    },
+    onEvent(event) {
+      window?.webContents.send('captions:event', event);
+      for (const subscriber of captionsSubscribers) subscriber.onEvent(event);
+    },
     log: createLogger('captions')
   });
+}
+
+// Ce que l'intégration `captions` du runtime voit des sous-titres (src/integrations/captions.js).
+const captionsBackend = {
+  getState: () => captions.getState(),
+  subscribe(listeners) {
+    captionsSubscribers.add(listeners);
+    return () => captionsSubscribers.delete(listeners);
+  }
+};
+
+// Les sous-titres font partie du plan de l'espace : sans liaison à Klixa ou sans la
+// fonctionnalité, on n'ouvre pas le micro (le serveur ne relaierait de toute façon rien).
+function captionsAllowed() {
+  return cloudStatus.connected === true && cloudStatus.features?.captions === true;
+}
+
+function captionsIdle() {
+  const phase = captions?.getState().phase;
+  return phase === 'idle' || phase === 'error';
+}
+
+// « Démarrer avec la diffusion » : l'écoute part quand OBS commence à diffuser, et s'arrête avec.
+async function autoStartCaptions() {
+  if (!captions || !loadCaptionsPrefs().autoStart || !captionsAllowed() || !captionsIdle()) return;
+  captionsAutoStarted = true;
+  await captions.start();
+}
+
+function onRuntimeEvent(payload) {
+  if (payload?.event?.source !== 'Obs') return;
+  if (payload.event.type === 'StreamingStarted') {
+    autoStartCaptions().catch((error) => log.warn('Démarrage automatique des sous-titres impossible', error.message));
+  } else if (payload.event.type === 'StreamingStopped' && captionsAutoStarted) {
+    captionsAutoStarted = false;
+    captions.stop().catch((error) => log.warn('Arrêt automatique des sous-titres impossible', error.message));
+  }
+}
+
+// Compagnon lancé (ou relié) alors que la diffusion est déjà en cours : pas d'event à attendre.
+async function autoStartCaptionsIfStreaming() {
+  if (!runtime || !loadCaptionsPrefs().autoStart || !captionsAllowed() || !captionsIdle()) return;
+  const status = await runtime.dispatch('obs.get-regie-status', {});
+  if (status?.health?.active === true) await autoStartCaptions();
 }
 
 function createWindow() {
@@ -248,11 +303,14 @@ function updateStatus(next) {
 
 function updateCloudStatus(next) {
   const wasOutdated = cloudStatus.companionOutdated === true;
+  const couldCaption = captionsAllowed();
   cloudStatus = { connected: false, features: {}, ...next };
   window?.webContents.send('cloud:status', cloudStatus);
   // Le cloud refuse cette version (fermeture 4426) : on cherche la mise à jour tout de
   // suite plutôt qu'au prochain check horaire ; le téléchargement et le prompt suivent.
   if (cloudStatus.companionOutdated === true && !wasOutdated) triggerUpdateCheck?.();
+  // OBS absent ou non connecté : rien à faire, le début de la diffusion préviendra.
+  if (!couldCaption && captionsAllowed()) autoStartCaptionsIfStreaming().catch(() => {});
 }
 
 function updateIntegrationStatus(next) {
@@ -302,6 +360,7 @@ function buildRuntimeConfig(values) {
   // serveur avec la caméra ouverte. Elle sera recréée au prochain besoin.
   if (trackerWindowPort !== null && trackerWindowPort !== camskinPort) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
+  runtimeConfig.captions = { backend: captionsBackend };
   return runtimeConfig;
 }
 
@@ -330,6 +389,7 @@ async function restartRuntime(values) {
       {
         onCloudStatus: updateCloudStatus,
         onIntegrationStatus: updateIntegrationStatus,
+        onEvent: onRuntimeEvent,
         // Port local déjà pris : le compagnon reste ouvert (liaison cloud intacte), mais
         // le streamer doit savoir que les appareils LAN ne peuvent pas se connecter.
         onLocalServerError: (error, { port }) => {
@@ -668,8 +728,15 @@ function registerIpc() {
   handle('captions:state', () => captions.getState());
   handle('captions:refresh', () => captions.refresh());
   handle('captions:set-prefs', (_event, prefs) => captions.setPrefs(prefs));
-  handle('captions:start', () => captions.start());
-  handle('captions:stop', () => captions.stop());
+  handle('captions:start', () => {
+    if (!captionsAllowed()) throw new Error(t('lock.premium'));
+    captionsAutoStarted = false;
+    return captions.start();
+  });
+  handle('captions:stop', () => {
+    captionsAutoStarted = false;
+    return captions.stop();
+  });
   handle('captions:open-sessions', () => shell.openPath(captions.getState().sessionsDir));
   handle('update:status', () => updateState);
   handle('update:install', () => {
