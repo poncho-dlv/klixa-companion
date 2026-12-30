@@ -8,7 +8,7 @@
 /**
  * Ce que l'application de bureau fournit.
  * @typedef {object} CaptionsBackend
- * @property {() => { phase: string, language: string, paused?: boolean, error?: string }} getState
+ * @property {() => { phase: string, language: string, paused?: boolean, nativeCaptions?: boolean, error?: string }} getState
  * @property {(listeners: { onEvent: Function, onState: Function }) => (() => void)} subscribe
  */
 
@@ -20,6 +20,8 @@ export function publicCaptionsState(state) {
     language: String(state?.language || ''),
     // Micro coupé dans OBS : l'écoute est en pause, rien n'est capté.
     paused: phase === 'listening' && state?.paused === true,
+    // Sous-titres natifs envoyés à OBS : Klixa règle alors les lives YouTube pour qu'ils les lisent.
+    nativeCaptions: state?.nativeCaptions === true,
     error: phase === 'error' ? String(state?.error || '') : ''
   };
 }
