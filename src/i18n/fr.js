@@ -106,6 +106,12 @@ export default {
     micFromObs: 'Micro d’OBS : %label%',
     micObsMissing: 'Le micro d’OBS (%label%) n’est pas sur ce PC : micro par défaut du système',
     micSystem: 'Micro par défaut du système',
+    obsSource: 'Pause quand cette source d’OBS est coupée',
+    obsSourceAuto: 'Automatique',
+    obsSourceNone: 'Aucune',
+    obsFollowed: 'Source suivie : %name%',
+    obsNoMatch: 'Ce micro n’est pas dans OBS : pas de pause',
+    obsUnavailable: 'OBS non connecté : pas de pause',
     noText: 'Rien pour l’instant.',
     languages: { fr: 'Français', en: 'English', es: 'Español', de: 'Deutsch' },
     status: {
@@ -114,7 +120,7 @@ export default {
       downloading: 'Téléchargement du modèle : %percent% %',
       loading: 'Chargement du modèle…',
       listening: 'En écoute',
-      paused: 'En pause : micro coupé dans OBS',
+      paused: 'En pause : source coupée dans OBS',
       stopping: 'Arrêt…',
       error: 'Erreur'
     },

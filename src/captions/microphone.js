@@ -14,11 +14,25 @@ const ALIAS_DEVICE_IDS = new Set(['default', 'communications']);
  * @returns {string} nom de la source, vide s'il n'y en a pas
  */
 export function pickObsMicrophoneInput(special = {}, inputs = []) {
+  return listObsMicrophoneInputs(special, inputs)[0] || '';
+}
+
+/**
+ * Tous les micros d'OBS, dans l'ordre : ceux des réglages audio (« Micro/Aux » et suivants), puis
+ * les sources de capture d'entrée audio.
+ * @param {object} [special] réponse de GetSpecialInputs
+ * @param {object[]} [inputs] réponse de GetInputList
+ * @returns {string[]} noms des sources, sans doublon
+ */
+export function listObsMicrophoneInputs(special = {}, inputs = []) {
+  const names = [];
   for (const key of ['mic1', 'mic2', 'mic3', 'mic4']) {
-    if (typeof special?.[key] === 'string' && special[key]) return special[key];
+    if (typeof special?.[key] === 'string' && special[key]) names.push(special[key]);
   }
-  const found = (Array.isArray(inputs) ? inputs : []).find((input) => OBS_MIC_KINDS.has(input?.inputKind) && input?.inputName);
-  return found ? String(found.inputName) : '';
+  for (const input of Array.isArray(inputs) ? inputs : []) {
+    if (OBS_MIC_KINDS.has(input?.inputKind) && input?.inputName) names.push(String(input.inputName));
+  }
+  return [...new Set(names)];
 }
 
 /**
@@ -78,4 +92,29 @@ export function resolveMicrophone({ devices, chosen = {}, obs = null }) {
     if (found) return { ...found, source: 'obs' };
   }
   return { deviceId: '', label: '', source: 'system' };
+}
+
+/** Choix « source OBS à suivre » : la trouver seul, ou n'en suivre aucune. */
+export const OBS_SOURCE_AUTO = 'auto';
+export const OBS_SOURCE_NONE = 'none';
+
+/**
+ * Source d'OBS dont la coupure met les sous-titres en pause (pur). Un micro qui n'est pas dans OBS
+ * n'est jamais mis en pause : le streamer le coupe ailleurs.
+ * @param {object} options
+ * @param {string} [options.choice] `auto`, `none` ou le nom d'une source d'OBS
+ * @param {{ label: string, source: string }} options.microphone micro ouvert par le compagnon
+ * @param {{ inputName: string, deviceName?: string, isDefault?: boolean }[]} options.obsMicrophones
+ * @returns {string} nom de la source suivie, vide s'il n'y en a pas
+ */
+export function resolveFollowedInput({ choice = OBS_SOURCE_AUTO, microphone, obsMicrophones }) {
+  const list = Array.isArray(obsMicrophones) ? obsMicrophones : [];
+  if (choice === OBS_SOURCE_NONE) return '';
+  if (choice && choice !== OBS_SOURCE_AUTO) return list.some((entry) => entry.inputName === choice) ? choice : '';
+  // Automatique : la source d'OBS branchée sur le même périphérique que le compagnon.
+  if (!microphone) return '';
+  if (microphone.source === 'system') return list.find((entry) => entry.isDefault)?.inputName || '';
+  const wanted = comparableLabel(microphone.label);
+  if (!wanted) return '';
+  return list.find((entry) => !entry.isDefault && comparableLabel(entry.deviceName) === wanted)?.inputName || '';
 }

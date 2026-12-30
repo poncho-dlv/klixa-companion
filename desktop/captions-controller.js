@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODEL_FILES, SPOKEN_LANGUAGES, recognitionPaths } from '../src/captions/model-catalog.js';
 import { ensureModels, missingModelFiles } from '../src/captions/model-download.js';
-import { realMicrophones, resolveMicrophone } from '../src/captions/microphone.js';
+import { OBS_SOURCE_AUTO, OBS_SOURCE_NONE, realMicrophones, resolveFollowedInput, resolveMicrophone } from '../src/captions/microphone.js';
 import { createWaiters } from '../src/captions/waiters.js';
 import { t } from '../src/i18n/core.js';
 
@@ -37,15 +37,15 @@ const MODELS_MB = Math.round(MODEL_FILES.reduce((sum, file) => sum + file.bytes,
  * @param {string} options.modelsDir
  * @param {string} options.sessionsDir mesures de chaque séance, sans le texte
  * @param {string} options.transcriptsDir transcriptions, si le streamer les demande
- * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean, nativeCaptions: boolean }} options.loadPrefs
+ * @param {() => { microphoneId: string, microphoneLabel: string, language: string, keepText: boolean, autoStart: boolean, nativeCaptions: boolean, obsSource: string }} options.loadPrefs
  * @param {(prefs: object) => void} options.savePrefs
- * @param {() => Promise<{ inputName: string, deviceName: string, isDefault: boolean, muted: boolean }|null>} options.getObsMicrophone
+ * @param {() => Promise<{ inputName: string, deviceName: string, isDefault: boolean, muted: boolean }[]>} options.getObsMicrophones micros d'OBS, vide s'il n'est pas joignable
  * @param {(text: string) => Promise<unknown>} options.sendNativeCaption sous-titre natif par OBS (Twitch, YouTube)
  * @param {(state: object) => void} options.onState
  * @param {(event: import('../src/captions/contracts.js').CaptionEvent) => void} options.onEvent
  * @param {{ info: Function, warn: Function, error: Function }} options.log
  */
-export function createCaptionsController({ electron, modelsDir, sessionsDir, transcriptsDir, loadPrefs, savePrefs, getObsMicrophone, sendNativeCaption, onState, onEvent, log }) {
+export function createCaptionsController({ electron, modelsDir, sessionsDir, transcriptsDir, loadPrefs, savePrefs, getObsMicrophones, sendNativeCaption, onState, onEvent, log }) {
   const { BrowserWindow, ipcMain, utilityProcess } = electron;
   const waiters = createWaiters();
   let captureWindow = null;
@@ -56,9 +56,11 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
   let runId = 0;
   let session = null;
   let microphones = [];
-  let obsMicrophone = null;
-  // Micro coupé dans OBS : rien n'est capté tant qu'il l'est (vie privée). Tenu à jour par
-  // setMicrophoneMuted, même hors écoute, pour qu'un démarrage micro coupé n'ouvre rien.
+  /** Micros d'OBS (premier = celui des réglages audio), et coupure de chacun tenue à jour par OBS. */
+  let obsMicrophones = [];
+  let obsMutes = {};
+  // Source d'OBS suivie coupée : rien n'est capté tant qu'elle l'est (vie privée). Tenu à jour
+  // même hors écoute (syncMute), pour qu'un démarrage micro coupé n'ouvre rien.
   let muted = false;
   // Ouvertures et fermetures du micro l'une après l'autre.
   let captureChain = Promise.resolve();
@@ -81,7 +83,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
 
   function currentMicrophone() {
     const stored = prefs();
-    return resolveMicrophone({ devices: microphones, chosen: { deviceId: stored.microphoneId, label: stored.microphoneLabel }, obs: obsMicrophone });
+    return resolveMicrophone({ devices: microphones, chosen: { deviceId: stored.microphoneId, label: stored.microphoneLabel }, obs: obsMicrophones[0] || null });
   }
 
   /** État complet, tel que la fenêtre l'affiche. */
@@ -96,7 +98,10 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
       nativeCaptions: stored.nativeCaptions,
       microphones,
       microphone: currentMicrophone(),
-      obsMicrophone,
+      obsMicrophone: obsMicrophones[0] || null,
+      obsSources: obsMicrophones.map((entry) => entry.inputName),
+      obsSource: stored.obsSource,
+      followedSource: followedInput(),
       modelsMb: MODELS_MB,
       transcriptsDir
     };
@@ -256,10 +261,38 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
     return captureChain;
   }
 
-  /** Le streamer a coupé ou rouvert son micro dans OBS. */
-  function setMicrophoneMuted(next) {
-    muted = next === true;
+  // Source d'OBS dont la coupure met en pause : celle choisie, sinon celle branchée sur le même
+  // périphérique que le micro du compagnon. Aucune si ce micro n'est pas dans OBS.
+  function followedInput() {
+    return resolveFollowedInput({ choice: prefs().obsSource, microphone: currentMicrophone(), obsMicrophones });
+  }
+
+  // À rappeler dès que change la source suivie, son état, le micro ou le choix du streamer.
+  function syncMute() {
+    const followed = followedInput();
+    muted = Boolean(followed) && obsMutes[followed] === true;
     if (state.phase === 'listening') applyMute(runId);
+  }
+
+  /** OBS annonce l'état de ses micros (coupés ou non), ou qu'il n'est plus joignable. */
+  function setObsMicrophoneState(next) {
+    obsMutes = next?.connected ? { ...next.mutes } : {};
+    if (!next?.connected) obsMicrophones = [];
+    syncMute();
+    onState(getState());
+    // Micro ajouté, retiré ou renommé dans OBS (ou OBS revenu) : la liste, avec les périphériques, est relue.
+    const known = obsMicrophones.map((entry) => entry.inputName).sort().join('\n');
+    if (next?.connected && Object.keys(next.mutes).sort().join('\n') !== known) {
+      reloadObsMicrophones().then(() => onState(getState()), () => {});
+    }
+  }
+
+  async function reloadObsMicrophones() {
+    const list = await getObsMicrophones().catch(() => []);
+    obsMicrophones = Array.isArray(list) ? list.filter((entry) => entry?.inputName) : [];
+    // Lecture fraîche : elle complète ce qu'OBS a déjà annoncé.
+    for (const entry of obsMicrophones) obsMutes[entry.inputName] = entry.muted === true;
+    syncMute();
   }
 
   // --- Moteur ----------------------------------------------------------------------------------
@@ -305,12 +338,11 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
 
   /** Relit les micros du PC, le micro d'OBS et la présence du modèle. */
   async function refresh() {
-    const [, obs, missing] = await Promise.all([
+    const [, , missing] = await Promise.all([
       commandCapture({ type: 'list' }, 'capture:devices').catch((error) => { log.warn('Liste des micros illisible', error.message); }),
-      getObsMicrophone().catch(() => null),
+      reloadObsMicrophones(),
       missingModelFiles(modelsDir, MODEL_FILES)
     ]);
-    obsMicrophone = obs?.inputName ? obs : null;
     releaseCaptureIfIdle();
     setState({ modelsReady: missing.length === 0 });
     return getState();
@@ -361,8 +393,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
       await refresh();
       if (id !== runId) return getState();
       const microphone = currentMicrophone();
-      // Micro déjà coupé dans OBS : on démarre en pause, sans l'ouvrir.
-      if (obsMicrophone) muted = obsMicrophone.muted === true;
+      // Source suivie déjà coupée dans OBS : on démarre en pause, sans ouvrir le micro.
       const label = muted ? '' : await commandCapture({ type: 'start', deviceId: microphone.deviceId }, 'capture:started');
       if (id !== runId) return getState();
       session = openSession(recognizer, label || microphone.label);
@@ -412,6 +443,10 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
     if (typeof next.keepText === 'boolean') updated.keepText = next.keepText;
     if (typeof next.autoStart === 'boolean') updated.autoStart = next.autoStart;
     if (typeof next.nativeCaptions === 'boolean') updated.nativeCaptions = next.nativeCaptions;
+    if (typeof next.obsSource === 'string') {
+      const known = next.obsSource === OBS_SOURCE_NONE || obsMicrophones.some((entry) => entry.inputName === next.obsSource);
+      updated.obsSource = known ? next.obsSource : OBS_SOURCE_AUTO;
+    }
     savePrefs(updated);
     if (updated.autoStart && !stored.autoStart) void prepare();
     const after = currentMicrophone();
@@ -423,6 +458,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
         await fail(error);
       }
     }
+    syncMute();
     onState(getState());
     return getState();
   }
@@ -433,7 +469,7 @@ export function createCaptionsController({ electron, modelsDir, sessionsDir, tra
     setPrefs,
     start,
     stop,
-    setMicrophoneMuted,
+    setObsMicrophoneState,
     /** Vrai pour la fenêtre de capture : la seule à qui le micro est accordé. */
     isCaptureContents: (contents) => Boolean(contents) && Boolean(captureWindow) && !captureWindow.isDestroyed() && contents === captureWindow.webContents,
     /** À la fermeture de l'application. */

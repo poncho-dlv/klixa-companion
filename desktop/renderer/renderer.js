@@ -59,6 +59,8 @@ const camskinPreviewBtn = document.querySelector('#camskinPreviewBtn');
 const captionsStatus = document.querySelector('#captionsStatus');
 const captionsMic = document.querySelector('#captionsMic');
 const captionsMicHint = document.querySelector('#captionsMicHint');
+const captionsObsSource = document.querySelector('#captionsObsSource');
+const captionsObsHint = document.querySelector('#captionsObsHint');
 const captionsLanguage = document.querySelector('#captionsLanguage');
 const captionsKeepText = document.querySelector('#captionsKeepText');
 const captionsAutoStart = document.querySelector('#captionsAutoStart');
@@ -794,6 +796,29 @@ function captionsMicHintText(state) {
   return obsDevice ? t('captions.micObsMissing', { label: obsDevice }) : t('captions.micSystem');
 }
 
+// Source d'OBS suivie pour la pause : dit laquelle « Automatique » a trouvée, ou qu'il n'y en a pas.
+function captionsObsHintText(state) {
+  if (state.obsSource !== 'auto') return '';
+  if (!state.obsSources.length) return t('captions.obsUnavailable');
+  return state.followedSource ? t('captions.obsFollowed', { name: state.followedSource }) : t('captions.obsNoMatch');
+}
+
+function renderCaptionsObsSource(state) {
+  const signature = JSON.stringify([getLanguage(), state.obsSources]);
+  if (captionsObsSource.dataset.signature !== signature) {
+    captionsObsSource.dataset.signature = signature;
+    captionsObsSource.replaceChildren(
+      new Option(t('captions.obsSourceAuto'), 'auto'),
+      new Option(t('captions.obsSourceNone'), 'none'),
+      ...state.obsSources.map((name) => new Option(name, name))
+    );
+  }
+  // Source choisie puis retirée d'OBS : affichée comme « Automatique », le choix reste enregistré.
+  const shown = [...captionsObsSource.options].some((option) => option.value === state.obsSource) ? state.obsSource : 'auto';
+  if (captionsObsSource.value !== shown) captionsObsSource.value = shown;
+  captionsObsHint.textContent = captionsObsHintText(state);
+}
+
 function renderCaptionsMeasures(stats) {
   const rows = stats ? [
     ['median', t('captions.secondsValue', { value: captionsNumber(stats.latencyMedianMs / 1000, 1) })],
@@ -842,6 +867,7 @@ function renderCaptions() {
   }
   if (captionsMic.value !== chosenId) captionsMic.value = chosenId;
   captionsMicHint.textContent = captionsMicHintText(state);
+  renderCaptionsObsSource(state);
 
   if (captionsLanguage.options.length !== state.languages.length) {
     captionsLanguage.replaceChildren(...state.languages.map((code) => new Option(t(`captions.languages.${code}`), code)));
@@ -908,6 +934,7 @@ function saveCaptionsPref(prefs) {
 }
 captionsMic.addEventListener('change', () => saveCaptionsPref({ microphoneId: captionsMic.value }));
 captionsLanguage.addEventListener('change', () => saveCaptionsPref({ language: captionsLanguage.value }));
+captionsObsSource.addEventListener('change', () => saveCaptionsPref({ obsSource: captionsObsSource.value }));
 captionsKeepText.addEventListener('change', () => saveCaptionsPref({ keepText: captionsKeepText.checked }));
 captionsAutoStart.addEventListener('change', () => saveCaptionsPref({ autoStart: captionsAutoStart.checked }));
 captionsNative.addEventListener('change', () => saveCaptionsPref({ nativeCaptions: captionsNative.checked }));
