@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { writeFile, unlink } from 'node:fs/promises';
+import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import { randomUUID, randomBytes } from 'node:crypto';
 import electron from 'electron';
@@ -177,7 +177,7 @@ function loadCaptionsPrefs() {
     microphoneId: String(values.CAPTIONS_MIC_ID || ''),
     microphoneLabel: String(values.CAPTIONS_MIC_LABEL || ''),
     language: String(values.CAPTIONS_LANGUAGE || resolveLanguage(values.LANGUAGE)),
-    // Le texte reconnu n'est écrit dans le journal de la séance que si le streamer le demande.
+    // Le texte reconnu n'est écrit sur le disque (transcription) que si le streamer le demande.
     keepText: values.CAPTIONS_KEEP_TEXT === true,
     autoStart: values.CAPTIONS_AUTO_START === true,
     nativeCaptions: values.CAPTIONS_NATIVE === true
@@ -202,6 +202,7 @@ function createCaptions() {
     electron: { BrowserWindow, ipcMain, utilityProcess },
     modelsDir: path.join(captionsDir, 'models'),
     sessionsDir: path.join(captionsDir, 'sessions'),
+    transcriptsDir: path.join(captionsDir, 'transcriptions'),
     loadPrefs: loadCaptionsPrefs,
     savePrefs: saveCaptionsPrefs,
     // OBS absent, désactivé ou non connecté : pas de micro d'OBS, on retombe sur celui du système.
@@ -755,7 +756,11 @@ function registerIpc() {
     captionsAutoStarted = false;
     return captions.stop();
   });
-  handle('captions:open-sessions', () => shell.openPath(captions.getState().sessionsDir));
+  handle('captions:open-transcripts', async () => {
+    const dir = captions.getState().transcriptsDir;
+    await mkdir(dir, { recursive: true });
+    return shell.openPath(dir);
+  });
   handle('update:status', () => updateState);
   handle('update:install', () => {
     const { autoUpdater } = electronUpdaterPkg;

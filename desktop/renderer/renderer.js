@@ -855,6 +855,7 @@ function renderCaptions() {
   captionsNative.checked = state.nativeCaptions;
 
   captionsToggleBtn.textContent = t(active ? 'captions.stop' : 'captions.start');
+  captionsSessionsBtn.hidden = !state.keepText;
   captionsToggleBtn.classList.toggle('primary', !active);
   captionsToggleBtn.disabled = captionsBusy || state.phase === 'stopping';
   if (!captionsFinals.children.length && !captionsPartial.textContent) captionsPartial.textContent = t('captions.noText');
@@ -900,12 +901,17 @@ captionsToggleBtn.addEventListener('click', () => {
   }
   captionsCall(() => (active ? window.klixa.captionsStop() : window.klixa.captionsStart()));
 });
-captionsMic.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ microphoneId: captionsMic.value })));
-captionsLanguage.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ language: captionsLanguage.value })));
-captionsKeepText.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ keepText: captionsKeepText.checked })));
-captionsAutoStart.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ autoStart: captionsAutoStart.checked })));
-captionsNative.addEventListener('change', () => captionsCall(() => window.klixa.captionsSetPrefs({ nativeCaptions: captionsNative.checked })));
-captionsSessionsBtn.addEventListener('click', () => window.klixa.captionsOpenSessions());
+// La valeur choisie est lue AVANT captionsCall : son premier rendu remet chaque champ à la valeur
+// enregistrée, et le choix du streamer serait perdu avant d'être envoyé.
+function saveCaptionsPref(prefs) {
+  captionsCall(() => window.klixa.captionsSetPrefs(prefs));
+}
+captionsMic.addEventListener('change', () => saveCaptionsPref({ microphoneId: captionsMic.value }));
+captionsLanguage.addEventListener('change', () => saveCaptionsPref({ language: captionsLanguage.value }));
+captionsKeepText.addEventListener('change', () => saveCaptionsPref({ keepText: captionsKeepText.checked }));
+captionsAutoStart.addEventListener('change', () => saveCaptionsPref({ autoStart: captionsAutoStart.checked }));
+captionsNative.addEventListener('change', () => saveCaptionsPref({ nativeCaptions: captionsNative.checked }));
+captionsSessionsBtn.addEventListener('click', () => window.klixa.captionsOpenTranscripts());
 // Micros du PC et micro d'OBS relus à chaque visite de la page (un micro a pu être branché).
 navButtons.get('captions').addEventListener('click', () => window.klixa.captionsRefresh().then(applyCaptionsState, () => {}));
 window.klixa.onCaptionsState(applyCaptionsState);
