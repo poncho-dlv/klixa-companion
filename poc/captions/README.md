@@ -162,6 +162,24 @@ Le retard le plus long monte parce qu'il est compté depuis la fin de chaque mor
 
 Réserve : un seul extrait, voix et jeu mélangés. Le seuil pourrait bouger avec un micro seul. Canary reste une voie de secours possible, non nécessaire sur cet extrait.
 
+### Hésitations et découpage haché (2026-12-30)
+
+Sur le même extrait, 14 phrases sur 146 n'étaient qu'une hésitation ou un mot avalé (« Uh », « Euh », « U ») et 35 faisaient trois mots ou moins, souvent les morceaux d'une même phrase.
+
+- **Hésitations seules** : un texte qui n'est qu'une hésitation n'est pas affiché (`src/captions/caption-text.js`). Celles au milieu d'une phrase sont gardées (décision de Poncho) : 14 phrases de l'extrait en contiennent encore une.
+- **Coupe forcée par le plafond de 6 s** : le premier morceau ne prend plus le point ajouté par le modèle, le second ne prend pas de majuscule.
+- **Silence qui ferme une phrase** : 0,6 s au lieu de 0,5 s (`--silence` dans le banc).
+
+| Silence | Phrases | Trois mots ou moins | Bascules en anglais |
+| --- | --- | --- | --- |
+| 0,5 s | 139 | 30 | 0 |
+| 0,6 s | 130 | 21 | 0 |
+| 0,7 s | 126 | 20 | 1 |
+| 0,8 s | 120 | 19 | 1 |
+| 1,0 s | 120 | 18 | 1 |
+
+Tableau relevé avec les hésitations retirées partout ; avec la règle retenue (seules), 0,6 s donne 130 phrases dont 20 de trois mots ou moins, et aucune bascule. À partir de 0,7 s les segments s'allongent assez pour qu'une phrase rebascule en anglais ; un plafond à 5,5 s ne l'évite pas. À 0,6 s et à vitesse réelle : retard médian du texte définitif 0,7 s (0,6 s avant), 1,4 s neuf fois sur dix (0,9 s avant), 173 % d'un cœur. Le texte partiel, lui, garde son rythme. Un seul extrait, en français.
+
 ### Ce qui n'est pas mesuré
 
 - La charge et le retard pendant un jeu, avec OBS qui encode.

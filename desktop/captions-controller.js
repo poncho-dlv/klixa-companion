@@ -17,8 +17,9 @@ const CAPTURE_FILE = path.join(directory, 'captions', 'capture.html');
 const CAPTURE_PRELOAD = path.join(directory, 'captions', 'capture-preload.cjs');
 
 // Réglages de la brique, mesurés sur un live enregistré (poc/captions/README.md) : 2 cœurs, un
-// texte partiel toutes les 400 ms, segments plafonnés à 6 s (au-delà Parakeet bascule en anglais).
-const ENGINE_SETTINGS = Object.freeze({ threads: 2, partialIntervalMs: 400, maxSegmentSeconds: 6 });
+// texte partiel toutes les 400 ms, segments plafonnés à 6 s (au-delà Parakeet bascule en anglais),
+// phrase fermée après 0,6 s de silence.
+const ENGINE_SETTINGS = Object.freeze({ threads: 2, partialIntervalMs: 400, maxSegmentSeconds: 6, minSilenceSeconds: 0.6 });
 const CAPTURE_TIMEOUT_MS = 10_000;
 const ENGINE_READY_TIMEOUT_MS = 60_000;
 const ENGINE_STOP_TIMEOUT_MS = 10_000;

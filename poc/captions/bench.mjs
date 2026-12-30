@@ -2,7 +2,7 @@
 // affiche les sous-titres puis les mesures.
 //   node bench.mjs --lang fr --to en,es chemin/vers/voix.wav
 //   node bench.mjs --all            les quatre voix d'essai livrées avec le modèle
-// Options : --max 6 (plafond d'un segment, en secondes), --model parakeet|canary, --threads 2, --partial 400 (ms entre deux partiels), --repeat 1 (passages du fichier),
+// Options : --max 6 (plafond d'un segment, en secondes), --silence 0.6 (silence qui ferme une phrase, en secondes), --model parakeet|canary, --threads 2, --partial 400 (ms entre deux partiels), --repeat 1 (passages du fichier),
 // --fast (sans attendre), --quiet
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -19,12 +19,12 @@ import { createBergamotTranslator } from './lib/translator-bergamot.js';
 const CHUNK_MS = 100;
 
 function parseArgs(argv) {
-  const options = { files: [], model: 'parakeet', lang: 'fr', to: null, threads: 2, partial: 400, max: 6, repeat: 1, fast: false, quiet: false, all: false };
+  const options = { files: [], model: 'parakeet', lang: 'fr', to: null, threads: 2, partial: 400, max: 6, silence: 0.6, repeat: 1, fast: false, quiet: false, all: false };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === '--fast' || arg === '--quiet' || arg === '--all') options[arg.slice(2)] = true;
     else if (arg === '--lang' || arg === '--to' || arg === '--model') options[arg.slice(2)] = argv[++index];
-    else if (arg === '--threads' || arg === '--partial' || arg === '--repeat' || arg === '--tail' || arg === '--max') options[arg.slice(2)] = Number(argv[++index]);
+    else if (arg === '--threads' || arg === '--partial' || arg === '--repeat' || arg === '--tail' || arg === '--max' || arg === '--silence') options[arg.slice(2)] = Number(argv[++index]);
     else options.files.push(arg);
   }
   return options;
@@ -45,7 +45,7 @@ async function runFile({ file, language, targets, options, translator }) {
   const measures = [];
   const loadStartedAt = performance.now();
   const pipeline = await createCaptionPipeline({
-    createRecognizer: (handlers) => createSherpaRecognizer({ paths: recognitionPaths(options.model), language, whisperTailPaddings: options.tail, maxSegmentSeconds: options.max, threads: options.threads, partialIntervalMs: options.partial, ...handlers }),
+    createRecognizer: (handlers) => createSherpaRecognizer({ paths: recognitionPaths(options.model), language, whisperTailPaddings: options.tail, maxSegmentSeconds: options.max, minSilenceSeconds: options.silence, threads: options.threads, partialIntervalMs: options.partial, ...handlers }),
     translator,
     spokenLanguage: language,
     targetLanguages: targets,
