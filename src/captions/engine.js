@@ -1,7 +1,8 @@
 // Moteur des sous-titres, lancé dans un processus à part (utilityProcess d'Electron) : la
 // reconnaissance ne bloque ni la fenêtre ni le reste du compagnon, et une panne reste ici.
-// Messages reçus : start, audio, flush, stop. Messages émis : ready, event, measure, stats, flushed, stopped, error.
+// Messages reçus : start, audio, flush, stop. Messages émis : ready, event, measure, stats, levels, flushed, stopped, error.
 import os from 'node:os';
+import { createLevelMeter } from './caption-words.js';
 import { finalEvent, partialEvent } from './contracts.js';
 import { summarize } from './metrics.js';
 import { createSherpaRecognizer } from './recognizer-sherpa.js';
@@ -36,14 +37,22 @@ async function start(config) {
     minSilenceSeconds: config.minSilenceSeconds,
     onPartial: (partial) => send({ type: 'event', event: partialEvent(partial.segmentId, language, partial.text) }),
     onFinal(final) {
-      send({ type: 'event', event: finalEvent(final.segmentId, language, final.text, {}) });
+      const event = finalEvent(final.segmentId, language, final.text, {});
+      // Pour l'outil Clips, si le streamer l'a autorisé : l'heure du début de la phrase et de chaque mot.
+      if (config.clipsData && final.startedAt !== null) {
+        event.at = Math.round(performance.timeOrigin + final.startedAt);
+        event.words = final.words.map((word) => [word.text, word.startMs, word.endMs]);
+      }
+      send({ type: 'event', event });
       // Le texte reste dans l'event : les mesures, elles, ne portent que des nombres.
-      const { text: _text, ...numbers } = final;
+      const { text: _text, words: _words, startedAt: _startedAt, ...numbers } = final;
       measures.push(numbers);
       send({ type: 'measure', measure: numbers });
     }
   });
 
+  // Niveau de la voix, une valeur par seconde, par lots de dix : seulement si le streamer l'a autorisé.
+  const meter = config.clipsData ? createLevelMeter((levels) => send({ type: 'levels', levels })) : null;
   const startedAt = performance.now();
   const cpuAtStart = process.cpuUsage();
   const cores = os.availableParallelism();
@@ -61,17 +70,19 @@ async function start(config) {
     });
     lastCpu = usage;
     lastAt = now;
+    meter?.tick();
   }, STATS_INTERVAL_MS);
 
-  session = { recognizer, measures, startedAt, cpuAtStart, cores, timer };
+  session = { recognizer, measures, startedAt, cpuAtStart, cores, timer, meter };
   send({ type: 'ready', recognizer: recognizer.id });
 }
 
 async function stop() {
   if (!session) return;
-  const { recognizer, measures, startedAt, cpuAtStart, cores, timer } = session;
+  const { recognizer, measures, startedAt, cpuAtStart, cores, timer, meter } = session;
   session = null;
   clearInterval(timer);
+  meter?.flush();
   await recognizer.close();
   const wallMs = performance.now() - startedAt;
   send({
@@ -89,7 +100,10 @@ async function stop() {
 port.on('message', ({ data }) => {
   if (data?.type === 'audio') {
     const samples = toSamples(data.samples);
-    if (samples && session) session.recognizer.pushAudio(samples);
+    if (samples && session) {
+      session.meter?.push(samples);
+      session.recognizer.pushAudio(samples);
+    }
     return;
   }
   // `flush` : micro coupé, la phrase en cours est close sans attendre un silence qui ne viendra pas.

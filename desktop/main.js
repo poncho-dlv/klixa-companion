@@ -181,6 +181,8 @@ function loadCaptionsPrefs() {
     keepText: values.CAPTIONS_KEEP_TEXT === true,
     autoStart: values.CAPTIONS_AUTO_START === true,
     nativeCaptions: values.CAPTIONS_NATIVE === true,
+    // Autorise Klixa à garder le texte et le niveau de la voix pour proposer et sous-titrer des clips.
+    clipsData: values.CAPTIONS_CLIPS === true,
     // Source d'OBS dont la coupure met en pause : `auto`, `none` ou son nom.
     obsSource: String(values.CAPTIONS_OBS_SOURCE || 'auto')
   };
@@ -195,6 +197,7 @@ function saveCaptionsPrefs(prefs) {
     CAPTIONS_KEEP_TEXT: prefs.keepText,
     CAPTIONS_AUTO_START: prefs.autoStart,
     CAPTIONS_NATIVE: prefs.nativeCaptions,
+    CAPTIONS_CLIPS: prefs.clipsData,
     CAPTIONS_OBS_SOURCE: prefs.obsSource
   });
 }
@@ -218,6 +221,9 @@ function createCaptions() {
     onEvent(event) {
       window?.webContents.send('captions:event', event);
       for (const subscriber of captionsSubscribers) subscriber.onEvent(event);
+    },
+    onLevels(levels) {
+      for (const subscriber of captionsSubscribers) subscriber.onLevels?.(levels);
     },
     log: createLogger('captions')
   });
@@ -252,6 +258,8 @@ async function autoStartCaptions() {
 
 function onRuntimeEvent(payload) {
   if (payload?.event?.source !== 'Obs') return;
+  if (payload.event.type === 'StreamingStarted') captions?.setStreamStartedAt(Date.now());
+  if (payload.event.type === 'StreamingStopped') captions?.setStreamStartedAt(null);
   if (payload.event.type === 'StreamingStarted') {
     autoStartCaptions().catch((error) => log.warn('Démarrage automatique des sous-titres impossible', error.message));
   } else if (payload.event.type === 'StreamingStopped' && captionsAutoStarted) {
@@ -267,8 +275,12 @@ function onObsMicrophoneState(state) {
   if (!captions) return;
   captions.setObsMicrophoneState(state);
   if (state.connected) {
+    syncStreamStart().catch(() => {});
     autoStartCaptionsIfStreaming().catch(() => {});
-  } else if (captionsAutoStarted) {
+  } else {
+    captions.setStreamStartedAt(null);
+  }
+  if (!state.connected && captionsAutoStarted) {
     captionsAutoStarted = false;
     captions.stop().catch((error) => log.warn('Arrêt automatique des sous-titres impossible', error.message));
   }
@@ -279,6 +291,13 @@ async function autoStartCaptionsIfStreaming() {
   if (!runtime || !loadCaptionsPrefs().autoStart || !captionsAllowed() || !captionsIdle()) return;
   const status = await runtime.dispatch('obs.get-regie-status', {});
   if (status?.health?.active === true) await autoStartCaptions();
+}
+
+// Début de la diffusion relu dans OBS : le compagnon a pu être lancé en plein live.
+async function syncStreamStart() {
+  if (!runtime || !captions) return;
+  const status = await runtime.dispatch('obs.get-regie-status', {});
+  captions.setStreamStartedAt(status?.health?.active === true ? Date.now() - (Number(status.health.durationMs) || 0) : null);
 }
 
 function createWindow() {

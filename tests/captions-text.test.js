@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanCaptionText } from '../src/captions/caption-text.js';
+import { createLevelMeter, tokensToWords, voiceLevel } from '../src/captions/caption-words.js';
 import { createSpeechSegmenter } from '../src/captions/speech-segmenter.js';
 
 test('une hésitation seule ne fait pas un sous-titre', () => {
@@ -94,4 +95,67 @@ test('le découpage nettoie ses textes : hésitation jetée, coupe forcée recol
   await segmenter.flush();
   assert.deepEqual(finals, ['On va faire un truc qui', 'marche bien.']);
   assert.deepEqual(partials, []);
+});
+
+test('les morceaux de mots du modèle redonnent des mots avec leur heure', () => {
+  const tokens = [' Ne', ' vous', ' dem', 'ande', 'z', ' pas', '.'];
+  const timestamps = [0, 0.16, 0.32, 0.4, 0.56, 0.64, 0.8];
+  const durations = [0.16, 0.16, 0.08, 0.16, 0.08, 0.16, 0.08];
+  assert.deepEqual(tokensToWords(tokens, timestamps, durations), [
+    { text: 'Ne', startMs: 0, endMs: 160 },
+    { text: 'vous', startMs: 160, endMs: 320 },
+    { text: 'demandez', startMs: 320, endMs: 640 },
+    { text: 'pas.', startMs: 640, endMs: 880 }
+  ]);
+  // Sans durées, un mot finit où commence son dernier morceau ; entrées bancales ignorées.
+  assert.deepEqual(tokensToWords([' a', 'b', ' ', ' c'], [1, 1.5, 2, 3]), [{ text: 'ab', startMs: 1000, endMs: 1500 }, { text: 'c', startMs: 3000, endMs: 3000 }]);
+  assert.deepEqual(tokensToWords(null, null), []);
+  assert.deepEqual(tokensToWords([' a', ' b'], [0]), [{ text: 'a', startMs: 0, endMs: 0 }]);
+});
+
+test('le niveau de la voix suit l’échelle du niveau lu dans OBS, et part par lots', () => {
+  assert.equal(voiceLevel(new Float32Array(1600)), 0);
+  assert.equal(voiceLevel(new Float32Array(1600).fill(1)), 60);
+  assert.equal(voiceLevel(new Float32Array(1600).fill(0.1)), 40);
+  assert.equal(voiceLevel(new Float32Array(1600).fill(0.0001)), 0);
+  assert.equal(voiceLevel(null), 0);
+
+  const batches = [];
+  const meter = createLevelMeter((levels) => batches.push(levels), 3);
+  meter.push(new Float32Array(1600).fill(0.01));
+  meter.push(new Float32Array(1600).fill(0.1));
+  meter.tick();
+  meter.tick();
+  meter.push(new Float32Array(1600).fill(1));
+  meter.tick();
+  assert.deepEqual(batches, [[40, 0, 60]]);
+  meter.tick();
+  meter.flush();
+  meter.flush();
+  assert.deepEqual(batches, [[40, 0, 60], [0]]);
+});
+
+test('le texte définitif porte l’heure de ses mots et celle de son début', async () => {
+  const windowSize = 1600;
+  const finals = [];
+  let time = 5000;
+  const segmenter = createSpeechSegmenter({
+    detector: fakeDetector(windowSize),
+    decode: async () => ({ text: 'salut toi.', words: [{ text: 'salut', startMs: 0, endMs: 300 }, { text: 'toi.', startMs: 400, endMs: 600 }] }),
+    onFinal: (final) => finals.push(final),
+    partialIntervalMs: 1_000_000,
+    preRollWindows: 0,
+    now: () => time
+  });
+  segmenter.pushAudio(new Float32Array(windowSize));
+  time = 6000;
+  segmenter.pushAudio(new Float32Array(6 * windowSize).fill(0.5));
+  time = 7000;
+  segmenter.pushAudio(new Float32Array(windowSize));
+  await segmenter.flush();
+  assert.equal(finals.length, 1);
+  assert.equal(finals[0].text, 'Salut toi.');
+  assert.deepEqual(finals[0].words, [{ text: 'salut', startMs: 0, endMs: 300 }, { text: 'toi.', startMs: 400, endMs: 600 }]);
+  // Début du segment arrivé avec le paquet de parole.
+  assert.equal(finals[0].startedAt, 6000);
 });
