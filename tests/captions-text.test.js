@@ -9,13 +9,13 @@ test('une hésitation seule ne fait pas un sous-titre', () => {
   }
 });
 
-test('les hésitations sont retirées du milieu d’une phrase, qui reste ponctuée', () => {
-  assert.equal(cleanCaptionText('Euh de partout.'), 'De partout.');
-  assert.equal(cleanCaptionText('Euh viser euh'), 'Viser');
-  assert.equal(cleanCaptionText('Apprendre un peu euh.'), 'Apprendre un peu.');
-  assert.equal(cleanCaptionText('Si c\'est pas ça, ça va être euh...'), 'Si c\'est pas ça, ça va être...');
-  assert.equal(cleanCaptionText('et éventuellement du coup mettre, euh, un truc'), 'Et éventuellement du coup mettre, un truc');
-  assert.equal(cleanCaptionText('Tu viens, euh?'), 'Tu viens?');
+test('une hésitation au milieu d’une phrase reste : seul le texte qui n’est que ça est jeté', () => {
+  assert.equal(cleanCaptionText('Euh de partout.'), 'Euh de partout.');
+  assert.equal(cleanCaptionText('euh viser euh'), 'Euh viser euh');
+  assert.equal(cleanCaptionText('Apprendre un peu euh.'), 'Apprendre un peu euh.');
+  assert.equal(cleanCaptionText('Si c\'est pas ça, ça va être euh...'), 'Si c\'est pas ça, ça va être euh...');
+  // Un vrai mot qui ressemble à une hésitation n'est jamais retiré d'une phrase.
+  assert.equal(cleanCaptionText('Um die Ecke.'), 'Um die Ecke.');
 });
 
 test('les vrais mots courts restent', () => {
@@ -24,7 +24,7 @@ test('les vrais mots courts restent', () => {
   assert.equal(cleanCaptionText('Ben oui.'), 'Ben oui.');
   assert.equal(cleanCaptionText('Okay.'), 'Okay.');
   assert.equal(cleanCaptionText('Humour noir.'), 'Humour noir.');
-  assert.equal(cleanCaptionText('Um die Ecke.'), 'Die Ecke.', 'limite connue : « um » allemand pris pour une hésitation');
+  assert.equal(cleanCaptionText('  des   espaces  en trop '), 'Des espaces en trop');
 });
 
 test('une phrase coupée par le plafond ne prend ni point au milieu ni majuscule à la reprise', () => {
@@ -68,7 +68,7 @@ function fakeDetector(windowSize) {
 
 test('le découpage nettoie ses textes : hésitation jetée, coupe forcée recollée', async () => {
   const windowSize = 1600;
-  const texts = ['Uh.', 'on va faire un truc qui.', 'marche bien euh.'];
+  const texts = ['Uh.', 'on va faire un truc qui.', 'marche bien.'];
   const finals = [];
   const partials = [];
   let time = 0;
