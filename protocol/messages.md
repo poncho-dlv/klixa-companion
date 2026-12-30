@@ -154,7 +154,7 @@ lente n'en bloque pas une autre. Le serveur abandonne une commande sans `ack` au
 | `camskin.set-skin` | `{ skin, durationMs? }` | Applique un skin caméra (`skin` = id de `camskin.list-skins` ; `''`, `'none'` ou `null` = retirer). `durationMs` : 0/absent = permanent, sinon entier ≤ 3 600 000 (expiration → event `CamSkin.Expired`). Renvoie `{ skin, expiresAt }`. Erreurs `INVALID_SKIN` / `INVALID_DURATION`. |
 | `camskin.status` | `{}` | `{ skin, expiresAt, overlays, trackers, port, url, trackerUrl }` (URLs loopback de l'overlay OBS et de la page de suivi). |
 | `camskin.list-skins` | `{}` | `{ skins: [{ id, label }] }`. |
-| `captions.status` | `{}` | État des sous-titres en direct : `{ phase, language, paused, error }` (`phase` = `idle`, `downloading`, `loading`, `listening`, `stopping` ou `error` ; `paused` = micro coupé dans OBS, rien n'est capté). Présente seulement dans l'application de bureau. Aucune commande ne démarre l'écoute : ouvrir le micro se décide sur le PC du streamer. |
+| `captions.status` | `{}` | État des sous-titres en direct : `{ phase, language, paused, nativeCaptions, error }` (`phase` = `idle`, `downloading`, `loading`, `listening`, `stopping` ou `error` ; `paused` = micro coupé dans OBS, rien n'est capté ; `nativeCaptions` = les sous-titres partent aussi à OBS, Klixa règle alors les lives YouTube programmés pour qu'ils les lisent). Présente seulement dans l'application de bureau. Aucune commande ne démarre l'écoute : ouvrir le micro se décide sur le PC du streamer. |
 
 Commandes OBS : `OBS non connecté` tant que la liaison obs-websocket n'est pas établie.
 Chaque requête vers OBS est bornée à 5 s et échoue aussitôt si OBS ferme la connexion
@@ -167,7 +167,7 @@ est sans effet sur celles déjà à jour.
 
 > Sous-titres en direct, via le message `event` : `Captions.Partial` et `Captions.Final`
 > (`data: { segmentId, language, text }`) portent le texte reconnu au micro, et `Captions.State`
-> (`data: { phase, language, paused, error }`) chaque changement d'état de l'écoute, dont la pause
+> (`data: { phase, language, paused, nativeCaptions, error }`) chaque changement d'état de l'écoute, dont la pause
 > quand le streamer coupe son micro dans OBS (micro fermé, rien n'est capté). Un partiel remplace le
 > précédent du même `segmentId`, le final le clôt ; jusqu'à trois partiels par seconde. **Seul le
 > texte part : le son ne quitte jamais le PC.** Klixa relaie le texte vers l'overlay sans le

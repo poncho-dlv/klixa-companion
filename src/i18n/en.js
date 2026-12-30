@@ -99,7 +99,7 @@ export default {
     language: 'Spoken language',
     keepText: 'Save the transcript',
     autoStart: 'Enable',
-    nativeCaptions: 'Twitch native captions (CC button)',
+    nativeCaptions: 'Twitch and YouTube native captions (CC button)',
     start: 'Try off stream',
     stop: 'Stop',
     openTranscripts: 'Open transcripts',

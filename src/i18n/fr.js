@@ -99,7 +99,7 @@ export default {
     language: 'Langue parlée',
     keepText: 'Enregistrer la transcription',
     autoStart: 'Activer',
-    nativeCaptions: 'Sous-titres natifs de Twitch (bouton CC)',
+    nativeCaptions: 'Sous-titres natifs de Twitch et YouTube (bouton CC)',
     start: 'Essayer hors live',
     stop: 'Arrêter',
     openTranscripts: 'Ouvrir les transcriptions',

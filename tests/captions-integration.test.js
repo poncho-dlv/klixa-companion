@@ -21,11 +21,12 @@ function fakeBackend(state = { phase: 'idle', language: 'fr' }) {
 test('l’état annoncé à Klixa ne porte ni micro ni chemin', () => {
   assert.deepEqual(
     publicCaptionsState({ phase: 'listening', language: 'fr', error: 'ancienne', microphone: { label: 'Micro' }, sessionFile: 'C:/x' }),
-    { phase: 'listening', language: 'fr', paused: false, error: '' }
+    { phase: 'listening', language: 'fr', paused: false, nativeCaptions: false, error: '' }
   );
-  assert.deepEqual(publicCaptionsState({ phase: 'listening', language: 'fr', paused: true }), { phase: 'listening', language: 'fr', paused: true, error: '' });
-  assert.deepEqual(publicCaptionsState({ phase: 'error', language: 'en', paused: true, error: 'Micro inaccessible' }), { phase: 'error', language: 'en', paused: false, error: 'Micro inaccessible' });
-  assert.deepEqual(publicCaptionsState(null), { phase: 'idle', language: '', paused: false, error: '' });
+  assert.deepEqual(publicCaptionsState({ phase: 'listening', language: 'fr', paused: true }), { phase: 'listening', language: 'fr', paused: true, nativeCaptions: false, error: '' });
+  assert.deepEqual(publicCaptionsState({ phase: 'error', language: 'en', paused: true, nativeCaptions: false, error: 'Micro inaccessible' }), { phase: 'error', language: 'en', paused: false, nativeCaptions: false, error: 'Micro inaccessible' });
+  assert.equal(publicCaptionsState({ phase: 'idle', nativeCaptions: true }).nativeCaptions, true);
+  assert.deepEqual(publicCaptionsState(null), { phase: 'idle', language: '', paused: false, nativeCaptions: false, error: '' });
 });
 
 test('le texte et les changements d’état remontent à Klixa', async () => {
@@ -53,7 +54,7 @@ test('le texte et les changements d’état remontent à Klixa', async () => {
   assert.deepEqual(events.map((payload) => [payload.event.type, payload.data.phase, payload.data.paused]), [['State', 'listening', false], ['State', 'listening', true], ['State', 'idle', false]]);
 
   backend.state = { phase: 'listening', language: 'fr' };
-  assert.deepEqual(await integration.commands['captions.status']({}), { phase: 'listening', language: 'fr', paused: false, error: '' });
+  assert.deepEqual(await integration.commands['captions.status']({}), { phase: 'listening', language: 'fr', paused: false, nativeCaptions: false, error: '' });
   assert.deepEqual(await integration.healthcheck(), { phase: 'listening' });
 
   integration.stop();
