@@ -6,6 +6,7 @@ import { positiveOr } from '../bounds.js';
 import { optionalString, requiredString } from '../payload.js';
 import { createRegieCommands } from './obs-regie.js';
 import { obsMicrophoneDevice, pickObsMicrophoneInput } from '../captions/microphone.js';
+import { createAudioMeter } from './obs-audio.js';
 
 const log = createLogger('obs');
 
@@ -115,6 +116,9 @@ export function buildSceneItems({ sceneName, canvas, items, inputs }, overlayBas
 }
 
 const BOUNDS_NONE = 'OBS_BOUNDS_NONE';
+// Events demandés à OBS : SceneItemTransformChanged est un event « haut volume », absent de `All`,
+// à demander explicitement.
+const BASE_SUBSCRIPTIONS = EventSubscription.All | EventSubscription.SceneItemTransformChanged;
 // Délai max d'une requête obs-websocket (le serveur Klixa abandonne la commande à 8 s).
 const REQUEST_TIMEOUT_MS = 5000;
 
@@ -247,10 +251,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
         obs.disconnect().catch(() => {});
         reject(userError(t('errors.obsConnectTimeout')));
       }, 10000);
-      // SceneItemTransformChanged est un event « haut volume » : absent de `All`, à demander explicitement.
-      obs.connect(url, obsConfig.password || undefined, {
-        eventSubscriptions: EventSubscription.All | EventSubscription.SceneItemTransformChanged
-      })
+      obs.connect(url, obsConfig.password || undefined, { eventSubscriptions: BASE_SUBSCRIPTIONS })
         .then(() => { clearTimeout(timer); resolve(); })
         .catch((err) => { clearTimeout(timer); reject(err); });
     });
@@ -264,6 +265,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       loggedOffline = false;
       bumpRevision();
       log.info('Connecté à OBS', { url });
+      audioMeter.connected();
     } catch (err) {
       connected = false;
       if (!loggedOffline) {
@@ -276,6 +278,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
 
   obs.on('ConnectionClosed', () => {
     connected = false;
+    audioMeter.disconnected();
     if (!stopped) {
       if (!loggedOffline) {
         loggedOffline = true;
@@ -528,11 +531,14 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   }
 
   const regieCommands = createRegieCommands({ call, isConnected: () => connected, getRevision, overlayIdFromUrl });
+  // Fonction déclarée plus haut que son appel : `connect()` ne tourne qu'après `start()`.
+  const audioMeter = createAudioMeter({ obs, call, isConnected: () => connected, baseSubscriptions: BASE_SUBSCRIPTIONS, emitEvent });
 
   return {
     id: 'obs',
     commands: {
       ...regieCommands,
+      ...audioMeter.commands,
       'obs.sync-overlay-token': syncOverlayToken,
       'obs.get-scenes': getScenes,
       'obs.get-scene-items': getSceneItems,
@@ -546,6 +552,11 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     healthcheck,
     // Appelé par le registre une fois l'intégration acceptée (jamais à la construction).
     start() { connect(); },
-    stop() { stopped = true; clearTimeout(reconnectTimer); clearTimeout(itemsTimer); obs.disconnect().catch(() => {}); }
+    stop() {
+      stopped = true;
+      clearTimeout(reconnectTimer);
+      clearTimeout(itemsTimer);
+      audioMeter.stop().finally(() => obs.disconnect().catch(() => {}));
+    }
   };
 }
