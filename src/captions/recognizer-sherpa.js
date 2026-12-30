@@ -15,15 +15,17 @@ const VAD_WINDOW = 512;
 // ça ne corrige pas les phrases coupées en plein mot, et 300 ajoute des répétitions.
 const WHISPER_TAIL_PADDINGS = -1;
 
-function createSileroDetector(modelPath, maxSegmentSeconds) {
+function createSileroDetector(modelPath, maxSegmentSeconds, minSilenceSeconds) {
   const vad = new sherpa.Vad({
     sileroVad: {
       model: modelPath,
       threshold: 0.5,
       minSpeechDuration: 0.25,
       // Silence qui ferme un segment : plus court, le texte définitif arrive plus tôt mais une
-      // hésitation coupe la phrase en deux.
-      minSilenceDuration: 0.5,
+      // hésitation coupe la phrase en deux. Mesuré sur un live enregistré : 0,6 s donne un quart de
+      // phrases courtes en moins que 0,5 s ; à 0,7 s et plus, les segments s'allongent assez pour que
+      // Parakeet rebascule en anglais.
+      minSilenceDuration: minSilenceSeconds,
       // Filet seulement : ce réglage ne coupe pas à coup sûr (segments de près de 10 s vus avec 8).
       // Le vrai plafond est tenu par speech-segmenter.js.
       maxSpeechDuration: maxSegmentSeconds + 2,
@@ -86,11 +88,12 @@ function sherpaModelConfig(paths, language, { whisperTailPaddings = WHISPER_TAIL
  * @param {number} [options.threads] cœurs donnés au modèle
  * @param {number} [options.partialIntervalMs]
  * @param {number} [options.maxSegmentSeconds]
+ * @param {number} [options.minSilenceSeconds] silence qui ferme une phrase
  * @param {(partial: import('./contracts.js').RecognizedPartial) => void} [options.onPartial]
  * @param {(final: import('./contracts.js').RecognizedFinal) => void} [options.onFinal]
  * @returns {Promise<import('./contracts.js').Recognizer>}
  */
-export async function createSherpaRecognizer({ paths, language, whisperTailPaddings, threads = 2, partialIntervalMs = 400, maxSegmentSeconds = 6, onPartial, onFinal }) {
+export async function createSherpaRecognizer({ paths, language, whisperTailPaddings, threads = 2, partialIntervalMs = 400, maxSegmentSeconds = 6, minSilenceSeconds = 0.6, onPartial, onFinal }) {
   const model = sherpaModelConfig(paths, language, { whisperTailPaddings });
   const recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
@@ -105,7 +108,7 @@ export async function createSherpaRecognizer({ paths, language, whisperTailPaddi
   }
 
   const segmenter = createSpeechSegmenter({
-    detector: createSileroDetector(paths.vad, maxSegmentSeconds),
+    detector: createSileroDetector(paths.vad, maxSegmentSeconds, minSilenceSeconds),
     decode,
     onPartial,
     onFinal,

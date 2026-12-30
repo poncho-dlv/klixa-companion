@@ -66,7 +66,7 @@ test('un segment donne des partiels puis un texte définitif nettoyé', async ()
   await segmenter.flush();
   assert.equal(finals.length, 1);
   assert.equal(finals[0].segmentId, 1);
-  assert.equal(finals[0].text, 'texte de 8');
+  assert.equal(finals[0].text, 'Texte de 8');
   assert.equal(finals[0].startMs, 1);
   assert.equal(finals[0].decodeMs, 50);
   assert.ok(partials.every((partial) => partial.segmentId === 1));
@@ -91,7 +91,7 @@ test('deux prises de parole portent deux identifiants', async () => {
   segmenter.pushAudio(silence(1));
   await segmenter.flush();
   assert.deepEqual(finals.map((final) => final.segmentId), [1, 2]);
-  assert.deepEqual(finals.map((final) => final.text), ['texte de 8', 'texte de 12']);
+  assert.deepEqual(finals.map((final) => final.text), ['Texte de 8', 'Texte de 12']);
 });
 
 test('un partiel en attente est abandonné quand son segment se ferme', async () => {
@@ -214,7 +214,7 @@ test('une prise de parole trop longue est coupée sans attendre le silence', asy
   time += 100;
   segmenter.pushAudio(silence(1));
   await segmenter.flush();
-  assert.deepEqual(finals.map((final) => [final.segmentId, final.text]), [[1, 'texte de 20'], [2, 'texte de 20']]);
+  assert.deepEqual(finals.map((final) => [final.segmentId, final.text]), [[1, 'Texte de 20'], [2, 'texte de 20']]);
   // Les deux morceaux se suivent sans trou ni recouvrement : 40 échantillons en tout.
   assert.deepEqual(decoded, [20, 20]);
   assert.equal(finals[1].startMs, Math.round((20 / 16000) * 1000));
@@ -237,5 +237,5 @@ test('après une coupe, la prise de parole suivante repart entière', async () =
   segmenter.pushAudio(speech(3));
   segmenter.pushAudio(silence(1));
   await segmenter.flush();
-  assert.deepEqual(finals.map((final) => [final.segmentId, final.text]), [[1, 'texte de 20'], [2, 'texte de 20'], [3, 'texte de 12']]);
+  assert.deepEqual(finals.map((final) => [final.segmentId, final.text]), [[1, 'Texte de 20'], [2, 'texte de 20'], [3, 'Texte de 12']]);
 });

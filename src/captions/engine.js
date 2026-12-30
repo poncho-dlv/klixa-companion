@@ -33,6 +33,7 @@ async function start(config) {
     threads: config.threads,
     partialIntervalMs: config.partialIntervalMs,
     maxSegmentSeconds: config.maxSegmentSeconds,
+    minSilenceSeconds: config.minSilenceSeconds,
     onPartial: (partial) => send({ type: 'event', event: partialEvent(partial.segmentId, language, partial.text) }),
     onFinal(final) {
       send({ type: 'event', event: finalEvent(final.segmentId, language, final.text, {}) });

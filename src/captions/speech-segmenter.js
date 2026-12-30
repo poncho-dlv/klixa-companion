@@ -4,6 +4,7 @@
 // donne un détecteur et une fonction de décodage, ce qui le rend testable et réutilisable par
 // toute brique qui ne sait pas décoder au fil de l'eau.
 import { concatSamples, createArrivalClock, createWindower, quietestCut, samplesToMs } from './audio-utils.js';
+import { cleanCaptionText } from './caption-text.js';
 import { SAMPLE_RATE } from './contracts.js';
 
 /**
@@ -47,6 +48,8 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
   let liveSamples = 0;
   /** Position du flux jusqu'où la prise de parole en cours est déjà partie au décodage. */
   let consumedUntil = 0;
+  /** Le dernier texte définitif s'arrêtait sur une coupe forcée : le suivant en est la suite. */
+  let afterCut = false;
   let pendingJobs = 0;
   let chain = Promise.resolve();
 
@@ -56,12 +59,15 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
     chain = chain.then(job).catch(() => {}).finally(() => { pendingJobs -= 1; });
   }
 
-  function queueFinal(id, segment) {
+  // `continues` : la prise de parole se poursuit dans le segment suivant (coupe forcée par le plafond).
+  function queueFinal(id, segment, { continues = false } = {}) {
     closedSegmentId = id;
     const endSample = segment.start + segment.samples.length;
+    const continuation = afterCut;
+    afterCut = continues;
     enqueue(async () => {
       const startedAt = now();
-      const text = (await decode(segment.samples)).trim();
+      const text = cleanCaptionText(await decode(segment.samples), { continues, continuation });
       const finishedAt = now();
       if (!text) return;
       const arrivedAt = clock.arrivedAt(endSample);
@@ -79,10 +85,12 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
   function queuePartial(id) {
     lastPartialAt = now();
     const samples = concatSamples(live);
+    const continuation = afterCut;
     enqueue(async () => {
       // Le segment a pu se fermer pendant l'attente : son texte définitif arrive, inutile de calculer.
       if (id <= closedSegmentId) return;
-      const text = (await decode(samples)).trim();
+      // Un partiel peut encore s'allonger : pas de point retiré, seulement les hésitations.
+      const text = cleanCaptionText(await decode(samples), { continuation });
       if (text && id > closedSegmentId) onPartial?.({ segmentId: id, text });
     });
   }
@@ -97,7 +105,7 @@ export function createSpeechSegmenter({ detector, decode, onPartial, onFinal, pa
     const buffer = concatSamples(live);
     const cut = quietestCut(buffer, minPartSamples, maxSegmentSamples);
     const start = fed - buffer.length;
-    queueFinal(segmentId, { start, samples: buffer.slice(0, cut) });
+    queueFinal(segmentId, { start, samples: buffer.slice(0, cut) }, { continues: true });
     consumedUntil = start + cut;
     segmentId += 1;
     lastPartialAt = now();
