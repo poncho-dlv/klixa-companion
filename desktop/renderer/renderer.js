@@ -52,15 +52,11 @@ const obsEnabled = document.querySelector('input[name="OBS_ENABLED"]');
 const obsConnectionBtn = document.querySelector('#obsConnectionBtn');
 const streamerbotEnabled = document.querySelector('input[name="SB_ENABLED"]');
 const streamerbotConnectionBtn = document.querySelector('#streamerbotConnectionBtn');
-const camskinPort = document.querySelector('#camskinPort');
-const camskinUrl = document.querySelector('#camskinUrl');
-const camskinUrlRow = document.querySelector('#camskinUrlRow');
-const camskinCamera = document.querySelector('#camskinCamera');
-const camskinCameraHint = document.querySelector('#camskinCameraHint');
-const camskinCopyBtn = document.querySelector('#camskinCopyBtn');
 const camskinPlateBtn = document.querySelector('#camskinPlateBtn');
 const camskinPlateEmpty = document.querySelector('#camskinPlateEmpty');
-const camskinPlateImage = document.querySelector('#camskinPlateImage');
+const camskinImage = document.querySelector('#camskinImage');
+const camskinDevice = document.querySelector('#camskinDevice');
+const camskinDeviceRow = document.querySelector('#camskinDeviceRow');
 const camskinPlateCount = document.querySelector('#camskinPlateCount');
 const camskinPlateStatus = document.querySelector('#camskinPlateStatus');
 const camskinPreviewBtn = document.querySelector('#camskinPreviewBtn');
@@ -1088,41 +1084,80 @@ function renderCloudStatus(cloudStatus) {
   applyPageLocks();
 }
 
-// URL a coller dans la Source navigateur OBS : suit le port saisi (defaut 4777).
-function renderCamskinUrl() {
-  const port = Number.parseInt(camskinPort.value, 10);
-  camskinUrl.value = `http://127.0.0.1:${Number.isInteger(port) && port > 0 ? port : 4777}/`;
-}
-camskinPort.addEventListener('input', renderCamskinUrl);
-// La Source navigateur ne sert que sans la caméra virtuelle.
-function renderCamskinOutput() {
-  camskinCameraHint.hidden = !camskinCamera.checked;
-  camskinUrlRow.hidden = camskinCamera.checked;
-  camskinCopyBtn.hidden = camskinCamera.checked;
-}
-camskinCamera.addEventListener('change', renderCamskinOutput);
-camskinCopyBtn.addEventListener('click', async () => {
-  await navigator.clipboard.writeText(camskinUrl.value);
-  camskinCopyBtn.textContent = t('camskin.copied');
-  setTimeout(() => { camskinCopyBtn.textContent = t('camskin.copyUrl'); }, 1500);
-});
-camskinPreviewBtn.addEventListener('click', () => window.klixa.camskinPreview());
-
-// Photo du décor vide : prise par la fenêtre de suivi après un compte à rebours, montré en grand ici.
+// Aperçu en direct (caméra, ou skin en cours) et photo du décor vide, prise après un compte à rebours.
+const PREVIEW_INTERVAL_MS = 60;
 let platePhase = 'idle'; // idle | opening | countdown | failed
 let plateThumbnail = '';
+let previewOn = false;
+let previewRunning = false;
+let previewImage = '';
+// Caméra prise par un autre logiciel, ou skins désactivés.
+let previewFailed = false;
 function renderPlate() {
-  camskinPlateImage.hidden = !plateThumbnail;
-  camskinPlateEmpty.toggleAttribute('hidden', Boolean(plateThumbnail));
-  if (plateThumbnail) camskinPlateImage.src = plateThumbnail;
+  const busy = platePhase === 'opening' || platePhase === 'countdown';
+  const image = previewOn || busy ? previewImage : plateThumbnail;
+  camskinImage.hidden = !image;
+  camskinPlateEmpty.toggleAttribute('hidden', Boolean(image));
+  if (image) camskinImage.src = image;
   camskinPlateCount.hidden = platePhase !== 'countdown';
-  camskinPlateBtn.disabled = platePhase === 'opening' || platePhase === 'countdown';
+  camskinPlateBtn.disabled = busy;
   camskinPlateBtn.textContent = t(plateThumbnail ? 'camskin.plateRetake' : 'camskin.plateTake');
-  const status = { opening: 'plateOpening', countdown: 'plateLeave', failed: 'plateFailed' }[platePhase]
+  camskinPreviewBtn.disabled = busy;
+  camskinPreviewBtn.textContent = t(previewOn ? 'camskin.previewStop' : 'camskin.previewStart');
+  camskinDeviceRow.hidden = !(previewOn && camskinDevice.options.length > 0);
+  const failed = platePhase === 'failed' || (previewOn && previewFailed);
+  const status = { opening: 'plateOpening', countdown: 'plateLeave', failed: 'plateFailed' }[failed ? 'failed' : platePhase]
     ?? (plateThumbnail ? 'plateHint' : 'plateMissing');
   camskinPlateStatus.textContent = t(`camskin.${status}`);
-  camskinPlateStatus.classList.toggle('error', platePhase === 'failed');
+  camskinPlateStatus.classList.toggle('error', failed);
 }
+
+function renderCameras({ cameras, camera }) {
+  const known = [...camskinDevice.options].map((option) => option.value).join();
+  if (known !== cameras.map(({ id }) => id).join()) {
+    camskinDevice.replaceChildren(...cameras.map(({ id, label }) => new Option(label, id)));
+  }
+  if (document.activeElement !== camskinDevice) camskinDevice.value = camera;
+}
+
+// Images demandées une à une : quitter la page ou fermer la fenêtre arrête l'aperçu et libère la caméra.
+async function runPreview() {
+  if (previewRunning) return;
+  previewRunning = true;
+  const wanted = () => previewOn || platePhase === 'opening' || platePhase === 'countdown';
+  try {
+    while (wanted()) {
+      if (previewOn && (activePage !== 'camskin' || document.hidden)) {
+        previewOn = false;
+        continue;
+      }
+      const frame = await window.klixa.camskinPreview();
+      previewImage = frame.image;
+      previewFailed = frame.failed;
+      renderCameras(frame);
+      renderPlate();
+      await new Promise((resolve) => setTimeout(resolve, PREVIEW_INTERVAL_MS));
+    }
+  } catch {
+    // Fenêtre de suivi fermée (skins désactivés, réglages enregistrés) : l'aperçu s'arrête.
+    if (previewOn) platePhase = 'failed';
+    previewOn = false;
+  }
+  previewRunning = false;
+  previewImage = '';
+  renderPlate();
+}
+
+camskinPreviewBtn.addEventListener('click', () => {
+  previewOn = !previewOn;
+  platePhase = 'idle';
+  renderPlate();
+  runPreview();
+});
+camskinDevice.addEventListener('change', () => {
+  window.klixa.camskinSelectCamera(camskinDevice.value);
+  camskinDevice.blur();
+});
 window.klixa.onCamskinPlateCountdown((left) => {
   platePhase = 'countdown';
   camskinPlateCount.textContent = left;
@@ -1131,9 +1166,14 @@ window.klixa.onCamskinPlateCountdown((left) => {
 camskinPlateBtn.addEventListener('click', async () => {
   platePhase = 'opening';
   renderPlate();
+  runPreview();
   const result = await window.klixa.camskinTakePlate();
   platePhase = result.ok ? 'idle' : 'failed';
-  if (result.ok) plateThumbnail = result.thumbnail;
+  if (result.ok) {
+    plateThumbnail = result.thumbnail;
+    // La photo prise se montre à la place du direct.
+    previewOn = false;
+  }
   renderPlate();
 });
 window.klixa.camskinPlate().then((thumbnail) => {
@@ -1151,8 +1191,6 @@ function setForm(config) {
     else if (config[field.name] !== undefined) field.value = config[field.name];
   }
   autoLaunch.checked = Boolean(config.AUTO_LAUNCH);
-  renderCamskinUrl();
-  renderCamskinOutput();
   languageSelect.value = config.LANGUAGE || 'system';
   renderPairingUi();
   renderHueUi();

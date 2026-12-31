@@ -83,12 +83,9 @@ export default {
   },
   camskin: {
     enable: 'Enable camera skins',
-    obsUrl: 'OBS Browser Source URL',
-    camera: 'Output to the Klixa Camera virtual camera',
     cameraHint: 'In OBS, add a “Video Capture Device” source, pick “Klixa Camera” and place it on top of your camera. The companion shows and hides it along with the skin. If OBS runs as administrator, it won’t show up in the list.',
-    copyUrl: 'Copy URL',
-    copied: 'Copied',
-    plateHeading: 'Empty background',
+    previewHeading: 'Preview',
+    device: 'Camera',
     plateTake: 'Take the photo',
     plateRetake: 'Retake the photo',
     plateMissing: 'No photo yet: without it, you stay visible behind the character.',
@@ -96,8 +93,8 @@ export default {
     plateOpening: 'Opening the camera…',
     plateLeave: 'Step out of the frame.',
     plateFailed: 'Could not take the photo: check that skins are enabled and your camera is free.',
-    preview: 'Open camera preview',
-    previewTitle: 'Klixa — Camera preview'
+    previewStart: 'Show my camera',
+    previewStop: 'Stop preview'
   },
   captions: {
     settingsHeading: 'Settings',
@@ -278,7 +275,6 @@ export default {
     payloadNotObject: 'Invalid command parameters: JSON object expected',
     payloadFieldNotString: 'Invalid parameter %field%: text expected',
     payloadFieldTooLong: 'Parameter %field% too long (%max% characters at most)',
-    camskinPortInvalid: 'Invalid camera skins port',
     camskinUnknownSkin: 'Unknown skin: %skin%',
     camskinInvalidDuration: 'Invalid duration (integer in ms, between 0 and %max%)',
     commandNotAllowed: 'Command reserved to the local companion: %name%',

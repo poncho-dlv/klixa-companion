@@ -63,7 +63,9 @@ navigateur pour l'aperçu ; **« Copier le manifeste »** produit le JSON à col
 
 ## Sortie « caméra virtuelle » et effacement de la silhouette
 
-Réglage `CAMSKIN_CAMERA` (page « Skins caméra », activé par défaut). Au lieu d'envoyer des
+Sortie par défaut (`CAMSKIN_CAMERA=false` revient à la Source navigateur, sans réglage dans l'interface).
+La page « Skins caméra » du compagnon a l'aperçu en direct, le choix de la caméra et la photo du décor ;
+`tracker.html` ouverte dans un navigateur garde les outils de mise au point. Au lieu d'envoyer des
 nombres à l'overlay de la Source navigateur, la fenêtre de suivi compose elle-même l'image et la
 pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS lit comme une webcam.
 

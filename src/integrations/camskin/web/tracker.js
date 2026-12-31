@@ -1,4 +1,5 @@
-// Suivi du visage + apercu. Tourne dans une fenetre du compagnon (cachee ou visible) : c'est
+// Suivi du visage + apercu. Tourne dans une fenetre cachee du compagnon (les reglages de la page ne
+// servent qu'a la mise au point, page ouverte a la main) : c'est
 // elle qui ouvre la camera (webcam, ou "OBS Virtual Camera" pour partager la vraie webcam
 // avec OBS) et envoie les donnees de visage a l'overlay OBS via le serveur local.
 import { createFaceEngine, handsOnlyFrame } from './engine.js';
@@ -56,9 +57,40 @@ $('erase').onchange = (e) => {
   localStorage.setItem(ERASE_KEY, state.erase);
 };
 $('camera-on').onchange = (e) => { state.cameraTest = e.target.checked; };
-// Photo du decor vide, demandee par la page du compagnon (executeJavaScript) : `ready` attend la premiere
-// image de la camera, `capture` photographie et rend le JPEG a garder.
-window.camskinPlate = {
+// Vrai tant que quelqu'un regarde : cette page si elle est visible, sinon l'apercu du compagnon, qui
+// demande ses images une a une (il s'arrete donc tout seul).
+const PREVIEW_WIDTH = 640;
+const PREVIEW_IDLE_MS = 1000;
+let previewUntil = 0;
+const watched = () => !document.hidden || performance.now() < previewUntil;
+
+const previewCanvas = document.createElement('canvas');
+let previewReady = false;
+// Copie de ce qui part vers OBS ; sans skin, la camera telle quelle (le decor fige y montrerait une photo).
+function drawCompanionPreview(composing, layer) {
+  if (performance.now() >= previewUntil) return;
+  previewCanvas.width = PREVIEW_WIDTH;
+  previewCanvas.height = Math.round(PREVIEW_WIDTH * video.videoHeight / video.videoWidth);
+  const context = previewCanvas.getContext('2d');
+  const layers = layer && composing ? [$('stageout')] : [video, layer];
+  for (const source of layers) if (source) context.drawImage(source, 0, 0, previewCanvas.width, previewCanvas.height);
+  previewReady = true;
+}
+
+// Fonctions appelees par la page du compagnon (executeJavaScript). `ready` attend la premiere image de la
+// camera ; `capture` photographie le decor vide et rend le JPEG a garder.
+window.camskin = {
+  preview() {
+    if (!watched()) previewReady = false;
+    previewUntil = performance.now() + PREVIEW_IDLE_MS;
+    return {
+      image: previewReady ? previewCanvas.toDataURL('image/jpeg', 0.7) : '',
+      cameras: [...$('device').options].map(({ value, text }) => ({ id: value, label: text })),
+      camera: $('device').value,
+      failed: Boolean(state.error)
+    };
+  },
+  selectCamera,
   async ready() {
     while (!(cameraReady && video.readyState >= 2 && video.videoWidth > 0)) await new Promise((resolve) => setTimeout(resolve, 100));
   },
@@ -417,9 +449,9 @@ async function ensureCamera() {
 }
 navigator.mediaDevices.addEventListener?.('devicechange', () => { ensureCamera(); });
 
-$('device').onchange = async (e) => {
+async function selectCamera(deviceId) {
   try {
-    const id = await openCamera(e.target.value);
+    const id = await openCamera(deviceId);
     const label = (await listCameras(id)).find((d) => d.deviceId === id)?.label;
     if (label) localStorage.setItem(CAMERA_KEY, label);
     cameraReady = true;
@@ -428,7 +460,8 @@ $('device').onchange = async (e) => {
   } catch (error) {
     state.error = `${error.name} - ${error.message}`;
   }
-};
+}
+$('device').onchange = (e) => selectCamera(e.target.value);
 
 // --- Boucle : suivi + apercu ------------------------------------------------------------
 const stats = { frames: 0, lastLog: performance.now(), inferMs: [], text: '' };
@@ -563,7 +596,7 @@ function info3dText(renderer, skin, face) {
 function render({ face, landmarks, body, hands }, frame, { composing, sending }) {
   const w = video.videoWidth;
   const h = video.videoHeight;
-  const visible = !document.hidden;
+  const visible = watched();
   const skin = state.override || state.serverSkin;
   const erasing = composing && output.willErase(state.erase, w, h);
   let layer = null;
@@ -587,6 +620,7 @@ function render({ face, landmarks, body, hands }, frame, { composing, sending })
   $('stage3d').classList.toggle('composed', composing);
   $('stage3d').classList.toggle('mirror', state.mirror);
   if (!composing) drawPreview(w, h);
+  drawCompanionPreview(composing, layer);
   syncCalibration(skin);
   if (debugCanvas.width !== w || debugCanvas.height !== h) {
     debugCanvas.width = w;
@@ -693,7 +727,7 @@ async function main() {
       }
       // Fenetre cachee sans camera virtuelle (suivi pour l'overlay OBS seulement) : l'apercu n'est
       // vu par personne, on economise le rendu.
-      if (!document.hidden || mode.sending) render(result, frame, mode);
+      if (watched() || mode.sending) render(result, frame, mode);
     } finally {
       if (frame !== video) frame.close();
     }
@@ -705,7 +739,7 @@ async function main() {
     const sending = wanted || performance.now() < sendUntil;
     if (!wanted) skinDrawn = false;
     reportCamera(wanted && output.delivering && (skinDrawn || state.cameraTest));
-    const composing = Boolean(output) && (sending || (state.erase !== 'off' && !document.hidden));
+    const composing = Boolean(output) && (sending || (state.erase !== 'off' && watched()));
     if (wasSending && !sending) output.stop();
     wasSending = sending;
     // L'image precedente est relue AVANT de composer la suivante : sinon sa relecture est encore en
