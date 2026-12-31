@@ -421,6 +421,6 @@ def follow(obj):
 for piece in [warts] + [n for _, n in nostrils]:
     follow(piece)
 
-OUT_DIR = sys.argv[sys.argv.index("--sortie") + 1] if "--sortie" in sys.argv else os.path.join(lib.ROOT, "assets", "camskin", "skins", "frog")
+OUT_DIR = sys.argv[sys.argv.index("--sortie") + 1] if "--sortie" in sys.argv else os.path.join(lib.ROOT, "out", "camskin", "frog")
 lib.export_glb(OUT_DIR, "frog.glb")
 lib.render_previews("frog", lambda deg: lib.set_jaw(rig, deg), jaw_deg=22, dist=95, views=(("face", 0, 0, 0), ("trois-quarts", 38, 8, 0), ("gueule", 12, -8, 24), ("profil", 88, 0, 0)))

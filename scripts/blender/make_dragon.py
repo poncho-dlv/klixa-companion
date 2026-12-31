@@ -543,7 +543,7 @@ for side, nostril in nostrils:
     lib.add_shape_key(nostril, f"noseSneer{'Left' if side > 0 else 'Right'}", lambda p, c=c, side=side: c + (p - c) * 1.5 + Vector((side * 0.3, 1.0, -0.6)))
 
 # `--sortie <dossier>` : essai hors des skins de l'application.
-OUT_DIR = sys.argv[sys.argv.index("--sortie") + 1] if "--sortie" in sys.argv else os.path.join(lib.ROOT, "assets", "camskin", "skins", "dragon")
+OUT_DIR = sys.argv[sys.argv.index("--sortie") + 1] if "--sortie" in sys.argv else os.path.join(lib.ROOT, "out", "camskin", "dragon")
 lib.export_glb(OUT_DIR, "dragon.glb")
 lib.render_previews("dragon", lambda deg: lib.set_jaw(rig, deg), jaw_deg=22, dist=120,
                     views=(("face", 0, 0, 10), ("trois-quarts", 35, 8, 0), ("bouche", 30, 4, 22), ("gueule", 12, -22, 26), ("profil", 85, 0, 12)))

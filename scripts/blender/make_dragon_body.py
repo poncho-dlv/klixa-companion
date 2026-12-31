@@ -21,7 +21,7 @@ import openvdb
 from mathutils import Matrix, Vector
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-SKIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "camskin", "skins", "dragon")
+SKIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "out", "camskin", "dragon")
 OUT = os.path.abspath(ARGS[ARGS.index("--sortie") + 1] if "--sortie" in ARGS else os.path.join(SKIN_DIR, "dragon-body.glb"))
 RENDER = os.path.abspath(ARGS[ARGS.index("--render") + 1]) if "--render" in ARGS else None
 VOXEL = 0.5

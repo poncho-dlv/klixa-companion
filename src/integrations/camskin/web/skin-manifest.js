@@ -112,22 +112,18 @@ function normalizeAvatar(raw) {
   for (const [key, name] of Object.entries(raw.avatar.bones ?? {}).slice(0, 40)) {
     if (typeof name === 'string' && name) bones[key] = name;
   }
-  // Corps dans un fichier a part : `model` du skin reste une tete (expressions, machoire, yeux), fixee dessus.
+  // Mesures de la tete donnees a la main (cornes, long museau) ; sans elles, le moteur les prend sur le modele.
   let head = null;
-  if (raw.avatar.model !== undefined) {
-    if (typeof raw.avatar.model !== 'string' || !/^[\w./-]{1,120}\.(glb|gltf)$/i.test(raw.avatar.model) || raw.avatar.model.includes('..')) {
-      throw new Error('avatar.model invalide (chemin relatif vers un .glb/.gltf attendu)');
-    }
+  if (raw.avatar.head !== undefined && raw.avatar.head !== null) {
     head = {
-      scale: optionalNumber(raw.avatar.head?.scale, 0.01, 0.0001, 10), // unites du corps par cm de la tete
-      at: vec3(raw.avatar.head?.at, [0, 0, 0], 1000), // centre de la tete depuis l'os de la tete (unites du corps)
-      snoutCm: optionalNumber(raw.avatar.head?.snoutCm, 12, 5, 60), // avancee du museau (cm)
-      radiusCm: optionalNumber(raw.avatar.head?.radiusCm, 11, 5, 40), // demi-largeur de la tete, ou se posent les mains (cm)
-      heightCm: optionalNumber(raw.avatar.head?.heightCm, optionalNumber(raw.avatar.head?.radiusCm, 11, 5, 40), 5, 40) // demi-hauteur, pour une tete plus large que haute (cm)
+      scale: optionalNumber(raw.avatar.head.scale, 0.01, 0.0001, 10), // unites du corps par cm de la tete
+      at: vec3(raw.avatar.head.at, [0, 0, 0], 1000), // centre de la tete depuis l'os de la tete (unites du corps)
+      snoutCm: optionalNumber(raw.avatar.head.snoutCm, 12, 5, 60), // avancee du museau (cm)
+      radiusCm: optionalNumber(raw.avatar.head.radiusCm, 11, 5, 40), // demi-largeur de la tete, ou se posent les mains (cm)
+      heightCm: optionalNumber(raw.avatar.head.heightCm, optionalNumber(raw.avatar.head.radiusCm, 11, 5, 40), 5, 40) // demi-hauteur, pour une tete plus large que haute (cm)
     };
   }
   return {
-    model: raw.avatar.model ?? null,
     head,
     bones,
     fit: optionalNumber(raw.avatar.fit, 1, 0.3, 3), // taille du modele par rapport a la carrure de la personne

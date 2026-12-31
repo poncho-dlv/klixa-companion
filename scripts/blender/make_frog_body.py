@@ -19,7 +19,7 @@ from avatar_lib import A, along, capsule, ellipsoid, lerp, norm, noise, smooth  
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.abspath(ARGS[ARGS.index("--sortie") + 1] if "--sortie" in ARGS else os.path.join(HERE, "..", "..", "assets", "camskin", "skins", "frog", "frog-body.glb"))
+OUT = os.path.abspath(ARGS[ARGS.index("--sortie") + 1] if "--sortie" in ARGS else os.path.join(HERE, "..", "..", "out", "camskin", "frog", "frog-body.glb"))
 HEAD_SCALE = 1.3  # comme `avatar.head.scale` du manifeste : tete aussi large que les epaules
 RENDER = os.path.abspath(ARGS[ARGS.index("--render") + 1]) if "--render" in ARGS else None
 

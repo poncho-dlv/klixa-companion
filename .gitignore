@@ -9,3 +9,4 @@ coverage/
 native/klixa-camera/dist/
 native/klixa-camera/**/x64/
 native/klixa-camera/out/
+out/

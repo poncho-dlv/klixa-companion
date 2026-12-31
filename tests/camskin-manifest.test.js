@@ -79,9 +79,14 @@ const readGltf = (skin, file) => {
 
 for (const [skin, extraBones] of [['dragon', ['WingL', 'WingR']], ['frog', []]]) {
   test(`${skin} : squelette humanoïde complet, doigts compris`, () => {
-    const { avatar } = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, skin, 'manifest.json'), 'utf8')));
-    const json = readGltf(skin, avatar.model);
+    const { model, jaw, eyes } = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, skin, 'manifest.json'), 'utf8')));
+    const json = readGltf(skin, model);
     const names = [...new Set(json.skins.flatMap((s) => s.joints))].map((index) => json.nodes[index].name);
+    // La tete est dans le meme fichier : un seul os `Head`, et tout le visage accroche dessous.
+    assert.equal(json.nodes.filter((node) => node.name === 'Head').length, 1);
+    const under = (index) => [json.nodes[index].name, ...(json.nodes[index].children ?? []).flatMap(under)];
+    const face = under(json.nodes.findIndex((node) => node.name === 'Head'));
+    for (const name of [jaw.node, eyes.left, eyes.right]) assert.ok(face.includes(name), name);
     const { missing, spine, fingers } = mapBones(names);
     assert.deepEqual(missing, []);
     assert.equal(spine.length, 3);

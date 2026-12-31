@@ -293,10 +293,13 @@ personne. Remplace `body` (ignore si les deux sont presents). C'est la forme a p
 
 - Le squelette est reconnu par ses noms d'os (Mixamo, Unreal, VRM : `mapBones` dans `avatar-rig.js`) ; `avatar.bones`
   corrige les noms qui ne le sont pas. Os facultatifs : doigts, clavicules, `WingL` / `WingR` (battement `avatar.wings`).
-- `avatar.model` : corps dans un `.glb` a part ; `model` reste une tete habituelle (expressions, machoire, yeux), fixee sur
-  l'os de la tete. `head.scale` = unites du corps par cm de tete, `head.at` = centre du visage depuis l'os, `head.snoutCm` =
-  avancee du museau, `head.radiusCm` = demi-largeur de la tete, la ou se posent les mains, `head.heightCm` = sa demi-hauteur (defaut : `radiusCm`). Sans `avatar.model`, `model`
-  contient tout.
+- Un seul fichier : `model` contient le corps ET la tete avec ses expressions, sa machoire et ses yeux.
+- `avatar.head` (facultatif) : mesures de la tete donnees a la main, quand celles que le moteur prend sur le maillage ne
+  conviennent pas (cornes, long museau). `scale` = unites du modele par cm de tete, `at` = centre du visage depuis l'os de la
+  tete, `snoutCm` = avancee du museau, `radiusCm` = demi-largeur de la tete, la ou se posent les mains, `heightCm` = sa
+  demi-hauteur (defaut : `radiusCm`).
+- Noeud marque `textureOrigin: true` (extras glTF) : origine de la peau procedurale de ce qu'il porte (`Face` du dragon et de
+  la grenouille, dont la tete est modelee dans son propre repere).
 - Le visage au repos est appris pour chaque personne puis retire (`web/expression-rest.js`) : MediaPipe lit souvent des
   sourcils fronces a 30-55 % sur un visage neutre.
 - `fit` : taille du modele par rapport a la personne ; `offset` : decalage (cm) ; `armRadius` : rayon du bras / carrure. `fistBend` : repli des doigts poing ferme (1 ; moins pour de gros doigts, sinon ils traversent la paume).
@@ -312,6 +315,10 @@ d'ecailles de la peau procedurale (ventre et paumes plus lisses), ce n'est pas u
 
 Corps de la grenouille : `make_frog_body.py`, sur les outils communs `avatar_lib.py` (a utiliser pour un nouveau corps) ; ses
 vetements sont des coques decalees du meme champ de distance. Generer la tete (`make_frog.py`) avant le corps.
+
+Les scripts Blender ecrivent la tete et le corps dans `out/camskin/<skin>/` (hors depot). `node scripts/merge-skin.mjs <skin>`
+les reunit ensuite dans `assets/camskin/skins/<skin>/<skin>.glb`, sans toucher aux sommets : la tete est accrochee a l'os
+`Head` du corps, a la place donnee par `avatar.head.at` et `avatar.head.scale`.
 
 ## Corps (torse, cou, bras)
 

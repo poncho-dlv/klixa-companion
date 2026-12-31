@@ -140,11 +140,15 @@ function patchSkinMaterial(material, uniforms) {
 }
 
 // Peau texturee d'un maillage du manifeste : un materiau par maillage, et le decalage
-// d'origine (position dans la scene) garde la texture continue entre les pieces.
+// d'origine (position dans la scene) garde la texture continue entre les pieces. Un noeud marque
+// `textureOrigin` (extras glTF : tete accrochee a un corps) sert d'origine a tout ce qu'il porte.
 function applySkinTexture(entry, node, sceneInverse) {
   const texture = entry.manifest.texture;
   if (!texture || !node.isMesh || !texture.materials.includes(node.material?.name)) return;
-  const offset = new THREE.Vector3().setFromMatrixPosition(sceneInverse.clone().multiply(node.matrixWorld));
+  let origin = node.parent;
+  while (origin && !origin.userData.textureOrigin) origin = origin.parent;
+  const inverse = origin ? origin.matrixWorld.clone().invert() : sceneInverse;
+  const offset = new THREE.Vector3().setFromMatrixPosition(inverse.clone().multiply(node.matrixWorld));
   node.material = node.material.clone();
   patchSkinMaterial(node.material, { ...entry.textureUniforms, uSkinOffset: { value: offset } });
 }
@@ -746,18 +750,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       if (entry.manifest.jaw && !entry.jawNode) console.warn(`Skin ${id} : noeud de machoire "${entry.manifest.jaw.node}" introuvable`);
       entry.jawRest = entry.jawNode?.quaternion.clone() ?? null;
       if (entry.manifest.avatar) {
-        const spec = entry.manifest.avatar;
-        const whole = spec.model ? (await loader.loadAsync(resolveModelUrl(manifestUrl, spec.model))).scene : gltf.scene;
-        if (spec.model) {
-          whole.updateMatrixWorld(true);
-          const bodyInverse = whole.matrixWorld.clone().invert();
-          whole.traverse((node) => applySkinTexture(entry, node, bodyInverse));
-        }
-        entry.avatar = createAvatar(whole, spec);
-        if (spec.model) {
-          applyManifest(entry);
-          entry.avatar.attachHead(entry.root);
-        }
+        entry.avatar = createAvatar(gltf.scene, entry.manifest.avatar);
         entry.root = entry.avatar.group;
       } else {
         applyManifest(entry);

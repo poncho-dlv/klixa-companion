@@ -101,7 +101,7 @@ export function createAvatar(model, spec) {
 
   const measure = measureModel();
   if (spec.head) {
-    // Tete rapportee (voir attachHead) : ses mesures sont celles du repere des skins, en cm.
+    // Mesures du manifeste, dans le repere des tetes de skin (cm) : elles priment sur celles du maillage.
     measure.headOffset.fromArray(spec.head.at);
     measure.headRadius = USER_HEAD_RADIUS * spec.head.scale;
     measure.contactRadius = spec.head.radiusCm * spec.head.scale;
@@ -506,18 +506,6 @@ export function createAvatar(model, spec) {
 
   return {
     group,
-    /** Fixe une tete a part (un skin de tete habituel, en cm) sur l'os de la tete : elle garde ses expressions. */
-    attachHead(root) {
-      const holder = new THREE.Group();
-      const node = bone('head');
-      const back = rest.get(node).world.clone().invert();
-      const scale = node.getWorldScale(new THREE.Vector3()).x / group.scale.x;
-      holder.quaternion.copy(back);
-      holder.position.fromArray(spec.head.at).applyQuaternion(back).divideScalar(scale);
-      holder.scale.setScalar(spec.head.scale / scale);
-      holder.add(root);
-      node.add(holder);
-    },
     /**
      * @param {object} skeleton squelette lisse de la personne (voir solveBody)
      * @param {{ position: THREE.Vector3, quaternion: THREE.Quaternion }} head pose de la tete de la personne
