@@ -53,7 +53,7 @@ export default {
     streamerbot: { title: 'Streamer.bot', description: 'Trigger Streamer.bot actions.' },
     hue: { title: 'Philips Hue', description: 'Pair the bridge, choose the lights to use with Klixa and enable Hue.' },
     devices: { title: 'LAN devices', description: 'Third-party scripts and devices (Raspberry Pi, ESP...) connected to the companion.' },
-    camskin: { title: 'Camera skins', description: 'Frog, cat, flowers… on your camera, triggered from Klixa.' },
+    camskin: { title: 'Camera skins', description: 'Beta. A frog or a dragon in your place on camera, triggered from Klixa.' },
     captions: { title: 'Live captions', description: 'What you say into the microphone, written live on your stream. The audio never leaves this PC, only the text goes to Klixa.' },
     settings: { title: 'Settings', description: 'General companion settings.' }
   },
@@ -85,6 +85,7 @@ export default {
     enable: 'Enable camera skins',
     obsUrl: 'OBS Browser Source URL',
     camera: 'Output to the Klixa Camera virtual camera',
+    cameraHint: 'In OBS, add a “Video Capture Device” source, pick “Klixa Camera” and place it on top of your camera. The companion shows and hides it along with the skin. Before the first skin, open the preview and take the empty background photo: it replaces you behind the character. If OBS runs as administrator, it won’t show up in the list.',
     copyUrl: 'Copy URL',
     copied: 'Copied',
     previewHeading: 'Preview',

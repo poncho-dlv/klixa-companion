@@ -63,7 +63,7 @@ navigateur pour l'aperçu ; **« Copier le manifeste »** produit le JSON à col
 
 ## Sortie « caméra virtuelle » et effacement de la silhouette
 
-Réglage `CAMSKIN_CAMERA` (page « Skins caméra », désactivé par défaut). Au lieu d'envoyer des
+Réglage `CAMSKIN_CAMERA` (page « Skins caméra », activé par défaut). Au lieu d'envoyer des
 nombres à l'overlay de la Source navigateur, la fenêtre de suivi compose elle-même l'image et la
 pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS lit comme une webcam.
 
@@ -81,8 +81,8 @@ pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS
 - **Définition** : celle de l'image de la caméra (1080p demandé, 720p si la caméra n'a pas mieux),
   largeur et hauteur multiples de 4. Le skin est rendu à cette définition même fenêtre cachée.
 - **Pont** : `desktop/camskin/camera-preload.cjs` pose `window.klixaCamera` (`send`, `stop`) ; la
-  fenêtre de suivi sort du bac à sable dans ce mode seulement, la page reste isolée. Dans ce mode
-  l'overlay ne reçoit plus les visages (le skin serait dessiné deux fois).
+  fenêtre de suivi sort du bac à sable dans ce mode seulement, la page reste isolée. Quand un
+  logiciel lit la caméra virtuelle, l'overlay ne reçoit plus les visages (le skin serait dessiné deux fois).
 - **Diagnostic** : la ligne d'état de la fenêtre de suivi donne la durée du calcul de la silhouette
   et le nombre d'images envoyées par seconde.
 
@@ -106,10 +106,22 @@ pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS
   tout changement sur le dragon ET la grenouille.
 - **Diagnostic** : case « Points » (tracés, vue de la caméra, « Enregistrer 10 s de suivi »).
 
-Essayé avec une vraie webcam (1080p) et lu par OBS, sur une seule personne. Reste à faire :
-enregistrement du périphérique depuis l'application, affichage automatique de la source dans OBS
-pendant un skin, compilation de la DLL dans la CI (sans elle, l'application empaquetée n'a pas la
-caméra virtuelle), essais avec d'autres personnes. Défaut connu : une patte peut se retourner paume/dos quand la main est vue par la tranche.
+### Installation et OBS
+
+- **Périphérique** : `desktop/camskin/camera-device.js` l'enregistre au démarrage pour l'utilisateur
+  courant (HKCU, sans administrateur), à partir d'une copie de la DLL dans
+  `%LOCALAPPDATA%\klixa-camera` (OBS tient la sienne ouverte, ce qui bloquerait les mises à jour).
+  Décocher la sortie le retire ; `build/installer.nsh` fait de même à la désinstallation. Un OBS lancé
+  en administrateur ne voit pas le périphérique.
+- **Source affichée pendant le skin** : la fenêtre de suivi annonce au serveur local que des images
+  avec le skin partent (`{ type: 'camera', active }`), et `obs.set-klixa-camera-visible` (portée locale,
+  `src/integrations/obs-klixa-camera.js`) affiche ou masque les sources « Klixa Camera » de toutes les
+  scènes et de tous les groupes. Avant d'afficher, elle réapplique leurs réglages : OBS n'ouvre un
+  périphérique qu'une fois, au format du moment. À la fin du skin, les images continuent une seconde,
+  le temps du masquage. Les canevas séparés (Aitum Vertical) ne sont pas parcourus.
+- **DLL** : `scripts/build-klixa-camera.ps1`, lancé aussi par la CI avant l'installeur.
+
+Essayé avec une vraie webcam (1080p) et lu par OBS, sur une seule personne.
 
 ## Budget de performance (Source navigateur OBS)
 

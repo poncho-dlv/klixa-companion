@@ -38,8 +38,9 @@ le script/firmware qui se connecte AU compagnon, pas le contraire — même logi
   générique pour tout script/firmware tiers (nano-ordinateur, microcontrôleur Wi-Fi...) qui se connecte au
   compagnon et s'annonce avec ses éléments pilotables.
 - **Skins caméra** (`src/integrations/camskin*`) — page locale (suivi du visage et
-  du corps, skins comme Grenouille, Chat, Dragon…) servie sur
-  `http://127.0.0.1:4777/`, à ajouter comme Source navigateur dans OBS. Klixa
+  du corps, skins Grenouille et Dragon) servie sur
+  `http://127.0.0.1:4777/`. L'image sort sur la webcam virtuelle « Klixa Camera »,
+  installée par l'application, ou sur une Source navigateur OBS. Klixa
   choisit le skin via les commandes `camskin.*`.
 
 ## Développement
@@ -116,6 +117,7 @@ Les lampes Bluetooth Mesh déjà utilisées avec une version ≤ 0.5.x sont à a
 | `SB_ALLOWED_ACTIONS` | Ids d'actions Streamer.bot que Klixa peut lancer (liste, une par ligne ou séparées par des virgules). Vide = toutes (comportement historique) : un modérateur autorisé à créer un raccourci de modération peut alors lancer n'importe quelle action du PC. |
 | `SB_HOST` / `SB_PORT` / `SB_ENDPOINT` / `SB_PASSWORD` / `SB_SCHEME` | Connexion au WebSocket Streamer.bot sur le LAN (`SB_HOST` = IP du PC SB, pas 127.0.0.1 si le compagnon tourne sur une autre machine). |
 | `CAMSKIN_ENABLED` | Active la page locale des skins caméra (défaut true). |
+| `CAMSKIN_CAMERA` | Sortie sur la webcam virtuelle « Klixa Camera » plutôt que sur la Source navigateur (défaut true, Windows). |
 | `CAMSKIN_PORT` | Port de cette page, écoute sur loopback uniquement (défaut 4777) : c'est le port de l'URL à coller dans OBS. |
 
 Le bridge Hue utilise un certificat local auto-signé : la chaîne TLS n'est pas validée. La cible est donc limitée à une adresse IP privée littérale. Le pont Streamer.bot relaie aussi `Pulsoid.HeartRatePulse` vers Klixa. Pour le mode BPM local, l'intégration Pulsoid doit être active dans Streamer.bot et la source BPM doit être réglée sur `Streamer.bot local` côté Klixa.

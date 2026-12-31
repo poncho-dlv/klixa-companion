@@ -54,6 +54,9 @@ const streamerbotEnabled = document.querySelector('input[name="SB_ENABLED"]');
 const streamerbotConnectionBtn = document.querySelector('#streamerbotConnectionBtn');
 const camskinPort = document.querySelector('#camskinPort');
 const camskinUrl = document.querySelector('#camskinUrl');
+const camskinUrlRow = document.querySelector('#camskinUrlRow');
+const camskinCamera = document.querySelector('#camskinCamera');
+const camskinCameraHint = document.querySelector('#camskinCameraHint');
 const camskinCopyBtn = document.querySelector('#camskinCopyBtn');
 const camskinPreviewBtn = document.querySelector('#camskinPreviewBtn');
 const captionsStatus = document.querySelector('#captionsStatus');
@@ -1086,6 +1089,13 @@ function renderCamskinUrl() {
   camskinUrl.value = `http://127.0.0.1:${Number.isInteger(port) && port > 0 ? port : 4777}/`;
 }
 camskinPort.addEventListener('input', renderCamskinUrl);
+// La Source navigateur ne sert que sans la caméra virtuelle.
+function renderCamskinOutput() {
+  camskinCameraHint.hidden = !camskinCamera.checked;
+  camskinUrlRow.hidden = camskinCamera.checked;
+  camskinCopyBtn.hidden = camskinCamera.checked;
+}
+camskinCamera.addEventListener('change', renderCamskinOutput);
 camskinCopyBtn.addEventListener('click', async () => {
   await navigator.clipboard.writeText(camskinUrl.value);
   camskinCopyBtn.textContent = t('camskin.copied');
@@ -1098,14 +1108,13 @@ function setForm(config) {
   configLoaded = true;
   for (const field of form.elements) {
     if (!field.name) continue;
-    // Une case est cochée tant que la config ne dit pas non ; `data-default-off` inverse la règle
-    // pour un réglage désactivé par défaut (absent de la config = décoché).
-    if (field.type === 'checkbox' && field.dataset.defaultOff !== undefined) field.checked = config[field.name] === true || config[field.name] === 'true';
-    else if (field.type === 'checkbox') field.checked = config[field.name] !== false && config[field.name] !== 'false';
+    // Une case est cochée tant que la config ne dit pas non.
+    if (field.type === 'checkbox') field.checked = config[field.name] !== false && config[field.name] !== 'false';
     else if (config[field.name] !== undefined) field.value = config[field.name];
   }
   autoLaunch.checked = Boolean(config.AUTO_LAUNCH);
   renderCamskinUrl();
+  renderCamskinOutput();
   languageSelect.value = config.LANGUAGE || 'system';
   renderPairingUi();
   renderHueUi();

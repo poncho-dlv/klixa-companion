@@ -37,7 +37,7 @@ export default [
     // src/**, scripts/*.mjs, desktop/main.js, desktop/config-store.js : vrais
     // modules ES Node (type: module dans package.json), imports explicites,
     // no-undef est fiable ici.
-    files: ['src/**/*.js', 'scripts/**/*.mjs', 'desktop/main.js', 'desktop/config-store.js', 'desktop/captions-controller.js', 'tests/**/*.js'],
+    files: ['src/**/*.js', 'scripts/**/*.mjs', 'desktop/main.js', 'desktop/config-store.js', 'desktop/captions-controller.js', 'desktop/camskin/*.js', 'tests/**/*.js'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',

@@ -126,6 +126,10 @@ jobs:
         with:
           path: ~/AppData/Local/electron-builder/Cache
           key: electron-builder-win-${{ hashFiles('package-lock.json') }}
+      # Webcam virtuelle des skins caméra : compilée ici, jamais versionnée. Embarquée par extraResources.
+      - name: Compiler Klixa Camera
+        shell: pwsh
+        run: ./scripts/build-klixa-camera.ps1
       # Les outils d'empaquetage sont téléchargés depuis les releases GitHub (504 intermittents).
       - name: Construire l'installeur Windows (retries)
         shell: bash

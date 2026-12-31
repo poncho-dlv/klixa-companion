@@ -37,7 +37,7 @@ function loadImage(url) {
 /**
  * @param {object} options
  * @param {HTMLCanvasElement} options.canvas canvas de l'apercu compose
- * @param {{ send: (pixels: Uint8Array, width: number, height: number) => boolean, stop: () => void } | null} [options.sink]
+ * @param {{ send: (pixels: Uint8Array, width: number, height: number) => boolean, isWatched: () => boolean, stop: () => void } | null} [options.sink]
  * @param {Storage} [options.storage]
  */
 export function createCameraOutput({ canvas, sink = null, storage = localStorage }) {
@@ -62,6 +62,7 @@ export function createCameraOutput({ canvas, sink = null, storage = localStorage
       return probeContext.getImageData(0, 0, width, height).data;
     }
   });
+  let delivering = false;
   const stats = { sent: 0, rate: 0, lastCount: performance.now(), silhouetteMs: 0, failed: false };
 
   function forgetPlate() {
@@ -152,6 +153,10 @@ export function createCameraOutput({ canvas, sink = null, storage = localStorage
       }
       compositor.render({ frame, width, height, mask, fullPlate: erasing && erase === 'plate', skin, preview, output: Boolean(send) && Boolean(sink) });
     },
+    /** Vrai si un logiciel (OBS...) lit en ce moment le peripherique. */
+    isWatched() {
+      return Boolean(sink?.isWatched());
+    },
     /** A appeler a chaque tour de boucle : envoie l'image de sortie des qu'elle est relue. */
     flush() {
       if (!sink) return;
@@ -160,10 +165,17 @@ export function createCameraOutput({ canvas, sink = null, storage = localStorage
       for (let next = compositor.read(); next; next = compositor.read()) out = next;
       if (!out) return;
       stats.failed = sink.send(out.pixels, out.width, out.height) === false;
-      if (!stats.failed) stats.sent++;
+      if (stats.failed) return;
+      stats.sent++;
+      delivering = true;
+    },
+    /** Vrai des qu'une image est partie depuis le dernier arret. */
+    get delivering() {
+      return delivering;
     },
     /** Arrete l'envoi : le peripherique repasse sur son image d'attente. */
     stop() {
+      delivering = false;
       sink?.stop();
     },
     /** Diagnostic : images envoyees par seconde, duree du calcul de la silhouette (ms), echec d'envoi. */

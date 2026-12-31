@@ -11,6 +11,10 @@
 
 namespace {
 
+// Klixa : format annonce tant qu'aucune image n'est envoyee.
+const int DEFAULT_WIDTH = 1920;
+const int DEFAULT_HEIGHT = 1080;
+
 //#define ENABLE_LOG
 //#define LOG_FILE_PATH "C:\\my_temp\\debug_log.txt"
 
@@ -166,9 +170,11 @@ CUnknown * Softcam::CreateInstance(
 Softcam::Softcam(LPUNKNOWN lpunk, const GUID& clsid, HRESULT *phr) :
     CSource(NAME("DirectShow Softcam"), lpunk, clsid),
     m_frame_buffer(FrameBuffer::open()),
-    m_valid(m_frame_buffer ? true : false),
-    m_width(m_frame_buffer.width()),
-    m_height(m_frame_buffer.height()),
+    // Klixa : sans emetteur, le peripherique s'ouvre quand meme (image noire). Il reste ainsi dans la
+    // liste d'OBS, et une source chargee avant le premier skin n'est pas en erreur.
+    m_valid(true),
+    m_width(m_frame_buffer ? m_frame_buffer.width() : DEFAULT_WIDTH),
+    m_height(m_frame_buffer ? m_frame_buffer.height() : DEFAULT_HEIGHT),
     m_framerate(m_frame_buffer.framerate())
 {
     // This code is okay though it may look strange as the return value is ignored.
@@ -446,8 +452,12 @@ HRESULT SoftcamStream::FillBuffer(IMediaSample *pms)
             m_frame_counter = 0;
             Timer::sleep(0.100f);
 
-            const std::size_t size = calcDIBSize(m_width, m_height);
-            std::memcpy(pData, m_screenshot.get(), size);
+            // Klixa : aucune image recue depuis l'ouverture, l'image reste noire.
+            if (m_screenshot)
+            {
+                const std::size_t size = calcDIBSize(m_width, m_height);
+                std::memcpy(pData, m_screenshot.get(), size);
+            }
         }
 
         CAutoLock lock(&m_critsec);

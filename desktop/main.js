@@ -25,6 +25,7 @@ import {
   planRuntimeUpdate,
   resolvePairingBaseUrl
 } from './main-helpers.js';
+import { createCameraDevice } from './camskin/camera-device.js';
 import { createPairingPoller, PAIRING_REQUEST_TIMEOUT_MS } from './pairing-poller.js';
 import electronUpdaterPkg from 'electron-updater';
 import { SIGNATURE_FIELD, verifyUpdateFile } from './update-signature.js';
@@ -100,6 +101,9 @@ let trackerWindow = null;
 // chargée vise un serveur qui n'existe plus (et une origine qui n'a plus la caméra).
 let trackerWindowPort = null;
 let trackingDemand = false;
+// Fin d'un skin sur la caméra virtuelle : la fenêtre envoie encore des images le temps qu'OBS masque la source.
+const TRACKER_LINGER_MS = 1500;
+let trackerCloseTimer = null;
 let camskinPort = 4777;
 
 function isCamskinOrigin(value) {
@@ -175,11 +179,39 @@ function ensureTrackerWindow() {
 // Appelee par l'integration camskin : un skin vient d'etre active (true) ou retire (false).
 function setTrackingDemand(needed) {
   trackingDemand = needed;
-  if (needed) {
-    ensureTrackerWindow();
-  } else if (trackerWindow && !trackerWindow.isDestroyed() && !trackerWindow.isVisible()) {
-    trackerWindow.destroy();
-  }
+  clearTimeout(trackerCloseTimer);
+  if (needed) ensureTrackerWindow();
+  else if (trackerWindowCamera) trackerCloseTimer = setTimeout(closeIdleTracker, TRACKER_LINGER_MS);
+  else closeIdleTracker();
+}
+
+function closeIdleTracker() {
+  if (trackerWindow && !trackerWindow.isDestroyed() && !trackerWindow.isVisible()) trackerWindow.destroy();
+}
+
+// Vrai tant que des images partent vers « Klixa Camera » : la source n'est visible dans OBS qu'à ce moment.
+let cameraOutput = false;
+
+function syncObsCamera() {
+  runtime?.dispatch('obs.set-klixa-camera-visible', { visible: cameraOutput })
+    .catch((error) => log.warn('Source Klixa Camera non basculée dans OBS', error.message));
+}
+
+function onCameraOutput(active) {
+  cameraOutput = active;
+  syncObsCamera();
+}
+
+let cameraDevice = null;
+const cameraDeviceQueue = createSerialQueue();
+
+// Déclare (ou retire) la caméra virtuelle auprès de Windows selon les réglages : elle s'installe donc avec
+// la mise à jour, sans action du streamer.
+function syncCameraDevice(enabled) {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return;
+  cameraDevice ??= createCameraDevice({ dllPath: cameraDllPath(), baseDir: path.join(process.env.LOCALAPPDATA, 'klixa-camera') });
+  cameraDeviceQueue.run(() => (enabled ? cameraDevice.install() : cameraDevice.remove()))
+    .catch((error) => log.error('Klixa Camera non enregistrée', error.message));
 }
 
 function openCameraPreview() {
@@ -421,6 +453,10 @@ function buildRuntimeConfig(values) {
   camskinCamera = runtimeConfig.camskin.camera;
   if (trackerWindowPort !== null && (trackerWindowPort !== camskinPort || trackerWindowCamera !== camskinCamera)) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
+  runtimeConfig.camskin.onCameraOutput = onCameraOutput;
+  // La source peut être restée visible dans OBS (compagnon fermé pendant un skin).
+  runtimeConfig.obs.onConnected = () => { if (camskinCamera) syncObsCamera(); };
+  syncCameraDevice(runtimeConfig.camskin.enabled && camskinCamera);
   runtimeConfig.captions = { backend: captionsBackend };
   runtimeConfig.obs.onMicrophoneState = onObsMicrophoneState;
   return runtimeConfig;

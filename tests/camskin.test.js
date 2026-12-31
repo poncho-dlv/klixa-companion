@@ -25,7 +25,7 @@ function get(port, path, headers = {}) {
 
 test('listSkins expose les skins de la page avec leur libelle', () => {
   const skins = listSkins();
-  assert.deepEqual(skins.map((s) => s.id), ['frog', 'cat', 'flower', 'dragon']);
+  assert.deepEqual(skins.map((s) => s.id), ['frog', 'dragon']);
   assert.ok(skins.every((s) => s.label));
 });
 
@@ -51,10 +51,10 @@ test('normalizeDuration : absent = permanent, bornes strictes', () => {
 test('set-skin met a jour l\'etat, status le reflete', async () => {
   const camskin = await start();
   try {
-    const state = await camskin.commands['camskin.set-skin']({ skin: 'cat' });
-    assert.deepEqual(state, { skin: 'cat', expiresAt: null });
+    const state = await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
+    assert.deepEqual(state, { skin: 'dragon', expiresAt: null });
     const status = await camskin.commands['camskin.status']();
-    assert.equal(status.skin, 'cat');
+    assert.equal(status.skin, 'dragon');
     assert.equal(status.port, camskin.port);
     assert.equal(status.url, `http://127.0.0.1:${camskin.port}/`);
     const reset = await camskin.commands['camskin.set-skin']({ skin: 'none' });
@@ -93,9 +93,9 @@ test('un nouveau set-skin annule l\'echeance precedente', async () => {
   const camskin = await start();
   try {
     await camskin.commands['camskin.set-skin']({ skin: 'frog', durationMs: 40 });
-    await camskin.commands['camskin.set-skin']({ skin: 'cat' });
+    await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
     await new Promise((r) => setTimeout(r, 120));
-    assert.equal((await camskin.commands['camskin.status']()).skin, 'cat');
+    assert.equal((await camskin.commands['camskin.status']()).skin, 'dragon');
   } finally {
     await camskin.stop();
   }
@@ -203,11 +203,11 @@ test('WebSocket : l overlay recoit letat courant puis chaque changement', async 
   try {
     const overlay = await connectWs(camskin.port, 'overlay');
     await wait(30);
-    await camskin.commands['camskin.set-skin']({ skin: 'flower' });
+    await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
     await wait(30);
     const skins = overlay.messages.filter((m) => m.type === 'state').map((m) => m.skin);
     assert.deepEqual(skins.slice(0, 1), [null]);
-    assert.equal(skins.at(-1), 'flower');
+    assert.equal(skins.at(-1), 'dragon');
     assert.equal((await camskin.commands['camskin.status']()).overlays, 1);
     overlay.ws.close();
   } finally {
@@ -269,7 +269,7 @@ test('onTrackingDemand : demande quand un skin est actif, retire quand il dispar
   const calls = [];
   const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
   try {
-    await camskin.commands['camskin.set-skin']({ skin: 'cat' });
+    await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
     await camskin.commands['camskin.set-skin']({ skin: 'frog' });
     await camskin.commands['camskin.set-skin']({ skin: 'none' });
     await camskin.commands['camskin.set-skin']({ skin: 'frog', durationMs: 30 });
@@ -283,7 +283,7 @@ test('onTrackingDemand : demande quand un skin est actif, retire quand il dispar
 test('arrêter l’intégration pendant un skin actif retire la demande de suivi (webcam libérée)', async () => {
   const calls = [];
   const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
-  await camskin.commands['camskin.set-skin']({ skin: 'cat', durationMs: 60000 });
+  await camskin.commands['camskin.set-skin']({ skin: 'dragon', durationMs: 60000 });
   await camskin.stop();
   assert.deepEqual(calls, [true, false]);
 });
@@ -293,6 +293,37 @@ test('arrêter l’intégration sans skin actif ne prévient pas l’hôte', asy
   const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
   await camskin.stop();
   assert.deepEqual(calls, []);
+});
+
+test('onCameraOutput : suit la fenetre de suivi qui alimente la camera virtuelle, jusqu a sa fermeture', async () => {
+  const calls = [];
+  const camskin = await start(undefined, { onCameraOutput: (active) => calls.push(active) });
+  const say = (client, active) => client.ws.send(JSON.stringify({ type: 'camera', active }));
+  try {
+    const overlay = await connectWs(camskin.port, 'overlay');
+    say(overlay, true);
+    await wait(40);
+    assert.deepEqual(calls, [], 'un overlay ne peut pas l annoncer');
+    const first = await connectWs(camskin.port, 'tracker');
+    say(first, false);
+    say(first, true);
+    say(first, true);
+    await wait(40);
+    assert.deepEqual(calls, [true]);
+    // La fenetre est remplacee : la fermeture de l'ancienne n'arrete pas la nouvelle.
+    const second = await connectWs(camskin.port, 'tracker');
+    say(second, true);
+    await wait(40);
+    first.ws.close();
+    await wait(40);
+    assert.deepEqual(calls, [true]);
+    second.ws.terminate();
+    await wait(40);
+    assert.deepEqual(calls, [true, false]);
+  } finally {
+    await camskin.stop();
+  }
+  assert.deepEqual(calls, [true, false]);
 });
 
 test('un port deja pris fait echouer le healthcheck sans lever a la creation', async () => {
@@ -313,10 +344,10 @@ test('les commandes sont accessibles depuis le cloud via le registre', async () 
   try {
     registry.register(camskin);
     assert.ok(registry.listCommands({ source: 'cloud' }).includes('camskin.set-skin'));
-    const result = await registry.dispatch('camskin.set-skin', { skin: 'cat', durationMs: 1000 }, { source: 'cloud' });
-    assert.equal(result.skin, 'cat');
+    const result = await registry.dispatch('camskin.set-skin', { skin: 'dragon', durationMs: 1000 }, { source: 'cloud' });
+    assert.equal(result.skin, 'dragon');
     const skins = await registry.dispatch('camskin.list-skins', {}, { source: 'cloud' });
-    assert.equal(skins.skins.length, 4);
+    assert.equal(skins.skins.length, 2);
   } finally {
     await registry.stop();
   }

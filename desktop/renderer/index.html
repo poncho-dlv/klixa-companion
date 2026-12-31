@@ -141,8 +141,9 @@
               </div>
               <label class="switch-row"><input name="CAMSKIN_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="camskin.enable">Activer les skins caméra</span></label>
               <label><span data-i18n="common.port">Port</span><input name="CAMSKIN_PORT" id="camskinPort" type="number" min="1" max="65535" placeholder="4777"></label>
-              <label><span data-i18n="camskin.obsUrl">URL de la Source navigateur OBS</span><input id="camskinUrl" readonly></label>
-              <label class="switch-row"><input name="CAMSKIN_CAMERA" type="checkbox" data-default-off><span class="switch-label-text" data-i18n="camskin.camera">Sortir sur la caméra virtuelle Klixa Camera</span></label>
+              <label class="switch-row"><input name="CAMSKIN_CAMERA" id="camskinCamera" type="checkbox"><span class="switch-label-text" data-i18n="camskin.camera">Sortir sur la caméra virtuelle Klixa Camera</span></label>
+              <p class="field-hint" id="camskinCameraHint" data-i18n="camskin.cameraHint"></p>
+              <label id="camskinUrlRow" hidden><span data-i18n="camskin.obsUrl">URL de la Source navigateur OBS</span><input id="camskinUrl" readonly></label>
               <div class="actions">
                 <button type="button" id="camskinCopyBtn" data-i18n="camskin.copyUrl">Copier l’URL</button>
                 <button type="submit" class="primary" data-integration="camskin" data-i18n="common.save">Enregistrer</button>

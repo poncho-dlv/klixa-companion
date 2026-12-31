@@ -2,7 +2,7 @@
 // elle qui ouvre la camera (webcam, ou "OBS Virtual Camera" pour partager la vraie webcam
 // avec OBS) et envoie les donnees de visage a l'overlay OBS via le serveur local.
 import { createFaceEngine, handsOnlyFrame } from './engine.js';
-import { SKINS, is3D, needsBodyTracking } from './skins.js';
+import { SKINS, needsBodyTracking } from './skins.js';
 import { BODY_JOINT } from './body-rig.js';
 import { createLazyLoader } from './lazy-loader.js';
 import { decodeCalibration, encodeCalibration, manifestFingerprint } from './calibration-store.js';
@@ -324,7 +324,7 @@ $('calib-reset').onclick = () => {
 
 // Panneau visible uniquement pour un skin 3D charge ; reconstruit quand le skin change.
 function syncCalibration(skinId) {
-  const wanted = skinId && is3D(SKINS[skinId]) && renderer3d?.isReady(skinId) ? skinId : null;
+  const wanted = skinId && renderer3d?.isReady(skinId) ? skinId : null;
   if (wanted === calibSkin) return;
   calibSkin = wanted;
   $('calib').hidden = !wanted;
@@ -336,6 +336,8 @@ function syncCalibration(skinId) {
 
 // --- Liaison avec le serveur local (etat du skin, envoi des visages) -------------------
 let socket = null;
+// Dernier etat de la camera virtuelle annonce au serveur (remis a zero a chaque connexion).
+let cameraReported = false;
 function connect() {
   socket = new WebSocket(`ws://${location.host}/ws?role=tracker`);
   socket.onmessage = (event) => {
@@ -346,12 +348,24 @@ function connect() {
       state.overlays = message.overlays ?? 0;
     } catch { /* trame invalide ignoree */ }
   };
+  socket.onopen = () => { cameraReported = false; };
   socket.onclose = () => setTimeout(connect, 1000);
 }
 connect();
 const send = (face) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'face', face }));
 };
+
+// Vrai des que le skin a ete dessine une fois (modele charge, personne vue) depuis qu'il est demande.
+let skinDrawn = false;
+
+// Le compagnon affiche la source « Klixa Camera » dans OBS des que des images avec le skin partent, et la
+// masque a la fin du skin.
+function reportCamera(active) {
+  if (active === cameraReported || socket?.readyState !== WebSocket.OPEN) return;
+  cameraReported = active;
+  socket.send(JSON.stringify({ type: 'camera', active }));
+}
 
 // --- Camera -----------------------------------------------------------------------------
 async function listCameras(selectedId) {
@@ -537,21 +551,8 @@ function drawSilhouetteDebug(w, h) {
   dctx.drawImage(silhouetteLayer, 0, 0, w, h);
 }
 
-// Skin dessine en 2D, seul sur un calque transparent : le compositeur le pose sur l'image composee.
-const flat = document.createElement('canvas');
-const flatCtx = flat.getContext('2d');
-function drawFlatLayer(def, face, w, h) {
-  if (flat.width !== w || flat.height !== h) {
-    flat.width = w;
-    flat.height = h;
-  }
-  flatCtx.clearRect(0, 0, w, h);
-  def.draw(flatCtx, face);
-  return flat;
-}
-
-// Apercu simple (sans composition) : la camera, et le skin 2D dessine par-dessus.
-function drawPreview(def, face, w, h) {
+// Apercu simple (sans composition) : la camera seule, le skin 3D est un calque au-dessus.
+function drawPreview(w, h) {
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -563,7 +564,6 @@ function drawPreview(def, face, w, h) {
     ctx.scale(-1, 1);
   }
   ctx.drawImage(video, 0, 0, w, h);
-  if (def) def.draw(ctx, face);
   ctx.restore();
 }
 
@@ -586,22 +586,16 @@ function render({ face, landmarks, body, hands }, frame, { composing, sending })
   const skin = state.override || state.serverSkin;
   const erasing = composing && output.willErase(state.erase, w, h);
   let layer = null;
-  let flatSkin = null;
   if (face && skin) {
-    const def = SKINS[skin];
-    if (is3D(def)) {
-      const renderer = ensureRenderer3d();
-      // Personne effacee : plus de tete reelle a respecter, le cache de tete trouerait le modele.
-      renderer?.setOutput({ fullResolution: sending, occlusion: !erasing });
-      if (renderer?.render(face, skin, def.model)) layer = renderer.canvas;
-      if (visible) state.info3d = info3dText(renderer, skin, face);
-    } else if (!face.lost) {
-      flatSkin = def;
-    }
+    const renderer = ensureRenderer3d();
+    // Personne effacee : plus de tete reelle a respecter, le cache de tete trouerait le modele.
+    renderer?.setOutput({ fullResolution: sending, occlusion: !erasing });
+    if (renderer?.render(face, skin, SKINS[skin].model)) layer = renderer.canvas;
+    if (visible) state.info3d = info3dText(renderer, skin, face);
   }
-  if (!layer) renderer3d?.clear();
+  if (layer) skinDrawn = true;
+  else renderer3d?.clear();
   if (composing) {
-    if (flatSkin) layer = drawFlatLayer(flatSkin, face, w, h);
     output.compose({ frame, width: w, height: h, erase: state.erase, skin: layer, preview: visible, send: sending });
   }
   if (!visible) return;
@@ -611,8 +605,8 @@ function render({ face, landmarks, body, hands }, frame, { composing, sending })
   $('stageout').classList.toggle('mirror', state.mirror);
   $('stage3d').classList.toggle('composed', composing);
   $('stage3d').classList.toggle('mirror', state.mirror);
-  if (!composing) drawPreview(flatSkin, face, w, h);
-  syncCalibration(skin && is3D(SKINS[skin]) ? skin : null);
+  if (!composing) drawPreview(w, h);
+  syncCalibration(skin);
   if (debugCanvas.width !== w || debugCanvas.height !== h) {
     debugCanvas.width = w;
     debugCanvas.height = h;
@@ -681,6 +675,10 @@ async function createEngineWithRetry() {
   }
 }
 
+// Fin du skin : les images continuent le temps qu'OBS masque la source, au lieu de se figer a l'ecran.
+// Le processus principal garde la fenetre un peu plus longtemps (TRACKER_LINGER_MS, desktop/main.js).
+const CAMERA_TAIL_MS = 1000;
+
 async function main() {
   ensureCamera();
   const engine = await createEngineWithRetry();
@@ -688,6 +686,7 @@ async function main() {
 
   let lastStatus = '';
   let wasSending = false;
+  let sendUntil = 0;
 
   // Une image de la camera : suivi, puis apercu et/ou image composee.
   const processFrame = (mode) => {
@@ -705,8 +704,9 @@ async function main() {
         stats.inferMs.push(performance.now() - t);
         result = withTorsoFromSilhouette(result, frame);
         recordFrame(result.face, engine.poseInfo(), frame);
-        // Camera virtuelle : le skin est deja dans l'image, l'overlay OBS ne doit pas le redessiner.
-        if (state.serverSkin) send(mode.sending ? null : result.face);
+        // Camera virtuelle lue par OBS : le skin est deja dans l'image, l'overlay ne doit pas le redessiner.
+        // Personne ne la lit (source pas encore ajoutee dans OBS) : l'overlay garde le skin.
+        if (state.serverSkin) send(mode.sending && output.isWatched() ? null : result.face);
       } else {
         engine.reset();
       }
@@ -719,7 +719,11 @@ async function main() {
   };
 
   const loop = () => {
-    const sending = Boolean(output?.available) && (Boolean(state.serverSkin) || state.cameraTest);
+    const wanted = Boolean(output?.available) && (Boolean(state.serverSkin) || state.cameraTest);
+    if (wanted) sendUntil = performance.now() + CAMERA_TAIL_MS;
+    const sending = wanted || performance.now() < sendUntil;
+    if (!wanted) skinDrawn = false;
+    reportCamera(wanted && output.delivering && (skinDrawn || state.cameraTest));
     const composing = Boolean(output) && (sending || (state.erase !== 'off' && !document.hidden));
     if (wasSending && !sending) output.stop();
     wasSending = sending;

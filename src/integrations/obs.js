@@ -6,6 +6,7 @@ import { positiveOr } from '../bounds.js';
 import { optionalString, requiredString } from '../payload.js';
 import { createRegieCommands } from './obs-regie.js';
 import { listObsMicrophoneInputs, obsMicrophoneDevice } from '../captions/microphone.js';
+import { createKlixaCameraSwitch } from './obs-klixa-camera.js';
 import { createAudioMeter } from './obs-audio.js';
 import { createMicrophoneWatch } from './obs-microphone.js';
 
@@ -270,6 +271,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       log.info('Connecté à OBS', { url });
       audioMeter.connected();
       microphoneWatch.connected();
+      obsConfig.onConnected?.();
     } catch (err) {
       connected = false;
       if (!loggedOffline) {
@@ -546,6 +548,16 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
     return { sent: true };
   }
 
+  // obs.set-klixa-camera-visible — affiche (skin actif) ou masque les sources « Klixa Camera ».
+  // Réservé au compagnon : lui seul sait si des images partent.
+  async function setKlixaCameraVisible(payload = {}) {
+    if (!connected) throw userError(t('errors.obsNotConnected'));
+
+    const visible = payload.visible === true;
+    await klixaCamera.setVisible(visible);
+    return { visible };
+  }
+
   async function healthcheck() {
     if (!connected) throw userError(t('errors.obsNotConnected'));
     return { url, connected };
@@ -554,6 +566,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
   const regieCommands = createRegieCommands({ call, isConnected: () => connected, getRevision, overlayIdFromUrl });
   // Fonction déclarée plus haut que son appel : `connect()` ne tourne qu'après `start()`.
   const microphoneWatch = createMicrophoneWatch({ obs, call, onState: obsConfig.onMicrophoneState });
+  const klixaCamera = createKlixaCameraSwitch({ call });
   const audioMeter = createAudioMeter({ obs, call, isConnected: () => connected, baseSubscriptions: BASE_SUBSCRIPTIONS, emitEvent });
 
   return {
@@ -569,9 +582,10 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       'obs.get-source-filters': getSourceFilters,
       'obs.set-source-filter-enabled': setSourceFilterEnabled,
       'obs.get-microphones': getMicrophones,
-      'obs.send-caption': sendCaption
+      'obs.send-caption': sendCaption,
+      'obs.set-klixa-camera-visible': setKlixaCameraVisible
     },
-    commandScopes: { 'obs.get-microphones': 'local', 'obs.send-caption': 'local' },
+    commandScopes: { 'obs.get-microphones': 'local', 'obs.send-caption': 'local', 'obs.set-klixa-camera-visible': 'local' },
     healthcheck,
     // Appelé par le registre une fois l'intégration acceptée (jamais à la construction).
     start() { connect(); },
@@ -579,7 +593,7 @@ export function createObsIntegration(obsConfig = {}, { emitEvent } = {}) {
       stopped = true;
       clearTimeout(reconnectTimer);
       clearTimeout(itemsTimer);
-      audioMeter.stop().finally(() => obs.disconnect().catch(() => {}));
+      Promise.allSettled([klixaCamera.stop(), audioMeter.stop()]).finally(() => obs.disconnect().catch(() => {}));
     }
   };
 }

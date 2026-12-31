@@ -171,7 +171,8 @@ export function sanitizeFace(raw) {
  *  - `/` (overlay.html, Source navigateur OBS, fond transparent) dessine le skin a partir de
  *    ces donnees, par-dessus la source camera d'OBS. Elle n'ouvre jamais la camera.
  * Les commandes `camskin.*` choisissent le skin ; `onTrackingDemand(bool)` previent l'hote
- * (fenetre Electron) qu'il faut lancer ou arreter le suivi.
+ * (fenetre Electron) qu'il faut lancer ou arreter le suivi ; `onCameraOutput(bool)`, que des images
+ * partent (ou ne partent plus) vers la camera virtuelle.
  * Serveur DEDIE, loopback uniquement, separe du serveur de commandes (actions sensibles).
  */
 // Au-delà de ce volume en attente d'envoi (≈ 16 trames maximales), un overlay ne lit
@@ -208,6 +209,8 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
   const state = { skin: null, expiresAt: null };
   let timer = null;
   let demand = false;
+  // Fenetre de suivi qui alimente la camera virtuelle, s'il y en a une.
+  let cameraSource = null;
   const overlays = new Set();
   const trackers = new Set();
 
@@ -236,6 +239,17 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       cfg.onTrackingDemand?.(demand);
     } catch (err) {
       log.error('Erreur onTrackingDemand', err.message);
+    }
+  }
+
+  function setCameraSource(tracker) {
+    const changed = Boolean(tracker) !== Boolean(cameraSource);
+    cameraSource = tracker;
+    if (!changed) return;
+    try {
+      cfg.onCameraOutput?.(Boolean(tracker));
+    } catch (err) {
+      log.error('Erreur onCameraOutput', err.message);
     }
   }
 
@@ -378,6 +392,11 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
         } catch {
           return;
         }
+        if (message?.type === 'camera') {
+          if (message.active === true) setCameraSource(ws);
+          else if (cameraSource === ws) setCameraSource(null);
+          return;
+        }
         if (message?.type !== 'face') return;
         const face = message.face === null ? null : sanitizeFace(message.face);
         if (message.face !== null && !face) return;
@@ -385,6 +404,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       });
       ws.on('close', () => {
         group.delete(ws);
+        if (cameraSource === ws) setCameraSource(null);
         broadcastState();
       });
     });
@@ -451,6 +471,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       state.skin = null;
       state.expiresAt = null;
       syncDemand();
+      setCameraSource(null);
       for (const ws of [...overlays, ...trackers]) ws.terminate();
       overlays.clear();
       trackers.clear();

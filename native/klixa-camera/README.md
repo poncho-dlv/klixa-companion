@@ -13,6 +13,8 @@ Modifications propres à Klixa :
 
 - nom du périphérique « Klixa Camera », identifiant de classe et noms de la mémoire partagée
   distincts de ceux de softcam (les deux peuvent coexister sur une machine) ;
+- sans émetteur, le périphérique s'ouvre quand même (image noire, 1920 x 1080) au lieu de se déclarer
+  en erreur : OBS le garde dans sa liste ;
 - `scSendFrameBGRX` : envoi d'une image sur 4 octets par pixel (B, G, R, inutilisé), lignes de haut
   en bas, réduite à 3 octets pendant la copie en mémoire partagée. C'est le format que le
   compositeur relit du GPU, ce qui évite une conversion en JavaScript.
@@ -30,12 +32,13 @@ Un seul émetteur à la fois sur la machine.
 
 ## Compiler
 
-Build Tools Visual Studio 2019 (ou plus récent avec le jeu d'outils v142), en 64 bits :
+Visual Studio ou ses Build Tools, 2019 ou plus récents, avec le composant C++ :
 
 ```
-MSBuild.exe src\softcam\softcam_vs2019.vcxproj /p:Configuration=Release /p:Platform=x64
+powershell -ExecutionPolicy Bypass -File scripts/build-klixa-camera.ps1
 ```
 
-puis copier `src\softcam\x64\Release\softcam.dll` (ou le `softcam.dll` du dossier de sortie
-indiqué par MSBuild) vers `dist\klixa-camera.dll`. Le dossier `dist` n'est pas versionné :
-electron-builder y prend la DLL pour la livrer dans `resources/klixa-camera/`.
+Le script dépose `dist/klixa-camera.dll`, sans dépendance au composant Visual C++ de Microsoft. Le
+dossier `dist` n'est pas versionné : la CI compile la DLL avant l'installeur, et electron-builder la
+livre dans `resources/klixa-camera/`. L'enregistrement auprès de Windows est fait par l'application
+(`desktop/camskin/camera-device.js`).

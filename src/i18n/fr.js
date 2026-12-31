@@ -53,7 +53,7 @@ export default {
     streamerbot: { title: 'Streamer.bot', description: 'Déclenche des actions Streamer.bot.' },
     hue: { title: 'Philips Hue', description: 'Appaire le bridge, choisis les lampes à utiliser avec Klixa et active Hue.' },
     devices: { title: 'Appareils LAN', description: 'Scripts et appareils tiers (Raspberry Pi, ESP...) connectés au compagnon.' },
-    camskin: { title: 'Skins caméra', description: 'Grenouille, chat, fleurs… sur ta caméra, déclenchés depuis Klixa.' },
+    camskin: { title: 'Skins caméra', description: 'Bêta. Une grenouille ou un dragon à ta place devant la caméra, déclenchés depuis Klixa.' },
     captions: { title: 'Sous-titres en direct', description: 'Ce que tu dis au micro, écrit en direct sur ton live. Le son ne quitte pas ce PC, seul le texte part vers Klixa.' },
     settings: { title: 'Paramètres', description: 'Réglages généraux du compagnon.' }
   },
@@ -85,6 +85,7 @@ export default {
     enable: 'Activer les skins caméra',
     obsUrl: 'URL de la Source navigateur OBS',
     camera: 'Sortir sur la caméra virtuelle Klixa Camera',
+    cameraHint: 'Dans OBS : ajoute une source « Périphérique de capture vidéo », choisis « Klixa Camera » et place-la par-dessus ta caméra. Le compagnon l’affiche et la masque avec le skin. Avant le premier skin, ouvre l’aperçu et photographie le décor vide : c’est lui qui te remplace derrière le personnage. Si OBS est lancé en administrateur, elle n’apparaît pas dans la liste.',
     copyUrl: 'Copier l’URL',
     copied: 'Copié',
     previewHeading: 'Aperçu',
