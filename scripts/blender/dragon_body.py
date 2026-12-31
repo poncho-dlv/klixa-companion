@@ -1,29 +1,16 @@
-"""Corps du dragon Klixa en avatar complet : un seul maillage continu, avec squelette humanoide et doigts, pour la tete
-de make_dragon.py (posee dessus par le moteur, voir docs/camskin-3d.md « Avatar »).
+"""Corps du dragon Klixa, construit a l'import (voir make_dragon.py) : un seul maillage continu, avec squelette humanoide et doigts.
 
 Methode : champ de distance (muscles en volumes fondus) -> maillage OpenVDB -> lissage -> couleurs par sommet. Le poids
 des os vient des memes volumes : chaque volume appartient a un os. Repere : cm, celui de la tete (origine au centre du
 visage, +Y haut, +Z avant) ; pose de repos bras ecartes vers le bas, paumes vers l'arriere-bas, pouces devant.
-
-    blender -b -P scripts/blender/make_dragon_body.py -- [--sortie <fichier.glb>] [--render <dossier>]
-
-L'apercu pose dessus la tete `dragon.glb` rangee dans le dossier de sortie.
 """
-import json
 import math
-import os
-import struct
-import sys
 
 import bpy
 import numpy as np
 import openvdb
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
-ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-SKIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "out", "camskin", "dragon")
-OUT = os.path.abspath(ARGS[ARGS.index("--sortie") + 1] if "--sortie" in ARGS else os.path.join(SKIN_DIR, "dragon-body.glb"))
-RENDER = os.path.abspath(ARGS[ARGS.index("--render") + 1]) if "--render" in ARGS else None
 VOXEL = 0.5
 A = np.array
 rng = np.random.RandomState(7)
@@ -163,11 +150,12 @@ def belly_width(y):
 
 
 def plates(P):
-    """Plaques du plastron : chaque plaque recouvre la suivante, comme un ventre de serpent."""
+    """Plaques du plastron : chaque plaque recouvre la suivante, comme un ventre de serpent. Elles s'effacent sous la
+    gorge, ou la peau est soudee a celle de la tete."""
     x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]
     size = np.interp(y, [-90, -40, -12], [6.0, 5.4, 3.6])
     phase = np.mod((y + 0.035 * x * x) / 1.0 / size, 1.0)
-    mask = (1 - smooth(-1.6, 0.4, x - belly_width(y))) * smooth(-7, -3, z) * smooth(-97, -92, y)
+    mask = (1 - smooth(-1.6, 0.4, x - belly_width(y))) * smooth(-7, -3, z) * smooth(-97, -92, y) * (1 - smooth(-19, -17.5, y))
     return mask * (1.5 * (1 - phase) ** 0.8 * smooth(0.0, 0.10, phase) - 0.15)
 
 
@@ -201,7 +189,6 @@ points, triangles, quads = grid.convertToPolygons(isovalue=0.0)
 points = A(points) * VOXEL + A([-xs[-1], ys[0], zs[0]])
 print("MAILLAGE", len(points), len(quads), len(triangles))
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
 to_blender = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
 to_gltf = lambda p: np.stack([p[..., 0], p[..., 2], -p[..., 1]], -1)
 # Peau de cendre presque noire, rouge en accents, plastron gris brun.
@@ -209,6 +196,8 @@ RED, DARK, GOLD, NIGHT = A([0.21, 0.026, 0.014]), A([0.030, 0.023, 0.022]), A([0
 
 
 def material(name, colour, rough, vertex=False):
+    if name in bpy.data.materials:  # meme peau que la tete
+        return bpy.data.materials[name]
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
@@ -218,12 +207,10 @@ def material(name, colour, rough, vertex=False):
         n = m.node_tree.nodes.new("ShaderNodeVertexColor")
         n.layer_name = "Col"
         m.node_tree.links.new(n.outputs["Color"], b.inputs["Base Color"])
-        if name == "peau":
-            m.node_tree.links.new(n.outputs["Alpha"], b.inputs["Alpha"])
     return m
 
 
-MAT = {"peau": material("peau", (1, 1, 1), 0.55, True), "corne": material("corne", NIGHT, 0.35), "membrane": material("membrane", (1, 1, 1), 0.6, True)}
+MAT = {"peau": material("peau", (1, 1, 1), 0.55, True), "griffe": material("griffe", NIGHT, 0.35), "membrane": material("membrane", (1, 1, 1), 0.6, True)}
 MAT["membrane"].use_backface_culling = False
 
 
@@ -434,7 +421,7 @@ for word, s in (("Left", 1), ("Right", -1)):
         add_horn(f"{word}Hand{name}3", m(pts[3] - d * 0.9), m(d), 5.0 if name != "Thumb" else 4.4, radius * 0.80, m(PALM_NORMAL * 0.34))
         if name != "Thumb":
             add_horn(f"{word}Hand{name}1", m(pts[0] - PALM_NORMAL * radius * 1.05), m(-PALM_NORMAL + HAND_DIR * -0.4), 1.9, 0.62, around=7, rings=5)
-horns = make("Piques", HV, HF, "corne")
+horns = make("Piques", HV, HF, "griffe")
 bind(horns, {n: np.isin(np.arange(len(HV)), idx).astype(float) for n, idx in HG.items()})
 
 # --- Ailes ---------------------------------------------------------------------------------------------------------
@@ -554,7 +541,7 @@ cells = A(skin_v)
 marbling = 1 + 0.30 * noise(cells, 0.10) + 0.22 * noise(cells, 0.9)
 paint(membrane, A(skin_c) * np.clip(marbling, 0.25, 1.7)[:, None])
 bind(membrane, by_bone(skin_b))
-bind(make("AilesGriffes", claw_v, claw_f, "corne"), by_bone(claw_b))
+bind(make("AilesGriffes", claw_v, claw_f, "griffe"), by_bone(claw_b))
 for ob in (horns, wing_bones, bpy.data.objects["AilesGriffes"]):
     bpy.context.view_layer.objects.active = ob
     bpy.ops.object.select_all(action="DESELECT")
@@ -563,51 +550,3 @@ for ob in (horns, wing_bones, bpy.data.objects["AilesGriffes"]):
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.mesh.normals_make_consistent(inside=False)
     bpy.ops.object.mode_set(mode="OBJECT")
-
-print("TRIANGLES", {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"})
-bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_yup=True, export_animations=False, export_apply=False)
-
-# L'alpha n'est pas une transparence ici (part d'ecailles) : la matiere reste opaque.
-with open(OUT, "rb") as f:
-    glb = f.read()
-size_json = struct.unpack("<I", glb[12:16])[0]
-gltf = json.loads(glb[20:20 + size_json])
-for m in gltf["materials"]:
-    m.pop("alphaMode", None)
-head_json = json.dumps(gltf, separators=(",", ":")).encode()
-head_json += b" " * (-len(head_json) % 4)
-rest = glb[20 + size_json:]
-with open(OUT, "wb") as f:
-    f.write(struct.pack("<4sIIII", b"glTF", 2, 20 + len(head_json) + len(rest), len(head_json), 0x4E4F534A) + head_json + rest)
-
-if RENDER:
-    for link in list(MAT["peau"].node_tree.links):
-        if link.to_socket.name == "Alpha":
-            MAT["peau"].node_tree.links.remove(link)
-    MAT["peau"].node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 1
-    os.makedirs(RENDER, exist_ok=True)
-    head = os.path.join(os.path.dirname(OUT), "dragon.glb")
-    if os.path.exists(head):
-        bpy.ops.import_scene.gltf(filepath=head)
-        for o in list(bpy.data.objects):
-            if o.name.startswith("Icosphere"):
-                bpy.data.objects.remove(o)
-    sc = bpy.context.scene
-    sc.world = bpy.data.worlds.new("w")
-    sc.world.use_nodes = True
-    sc.world.node_tree.nodes["Background"].inputs[0].default_value = (0.45, 0.47, 0.55, 1)
-    for energy, rot in ((3.2, (0.9, 0.1, 0.5)), (1.6, (1.2, 0, -2.4))):
-        l = bpy.data.objects.new("l", bpy.data.lights.new("l", "SUN"))
-        l.data.energy, l.rotation_euler = energy, rot
-        sc.collection.objects.link(l)
-    cam = bpy.data.objects.new("c", bpy.data.cameras.new("c"))
-    cam.data.type, cam.data.ortho_scale, cam.data.clip_end = "ORTHO", 330, 2000
-    sc.collection.objects.link(cam)
-    sc.camera = cam
-    sc.render.resolution_x, sc.render.resolution_y = 900, 700
-    for n, angle in (("face", 0), ("troisquarts", 38), ("profil", 90), ("dos", 180)):
-        a = math.radians(angle)
-        cam.location = (600 * math.sin(a), -600 * math.cos(a), -34)
-        cam.rotation_euler = (math.pi / 2, 0, a)
-        sc.render.filepath = os.path.join(RENDER, f"{n}.png")
-        bpy.ops.render.render(write_still=True)

@@ -1,6 +1,6 @@
 """Outils communs aux generateurs de skins camera (Blender, sans modelisation manuelle).
 
-Utilise par make_frog.py et make_dragon.py. Repere de travail = repere "visage canonique"
+Utilise par frog_head.py et dragon_head.py. Repere de travail = repere "visage canonique"
 MediaPipe en cm (+Y haut, +Z vers l'avant du visage) ; les coordonnees sont ecrites dans ce
 repere puis converties pour Blender (Z haut). L'export glTF (+Y up) retombe sur le repere
 d'origine.
@@ -12,16 +12,12 @@ Convention des noeuds et cles de forme exportes (lus par le moteur 3D, cf. docs/
 """
 import math
 import os
-import sys
 
 import bmesh
 import bpy
 from mathutils import Euler, Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-ARGV = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-RENDER_DIR = ARGV[ARGV.index("--render") + 1] if "--render" in ARGV else None
-HIDE = ARGV[ARGV.index("--hide") + 1] if "--hide" in ARGV else None  # debug : masque les objets au prefixe donne
 
 M = {}  # materiaux de la scene courante, par nom
 
@@ -644,12 +640,6 @@ def skin(obj, rig, bone=None):
     return obj
 
 
-def set_jaw(rig, degrees):
-    bone = rig.pose.bones["Jaw"]
-    bone.rotation_mode = "XYZ"
-    bone.rotation_euler = (math.radians(degrees), 0, 0)
-
-
 # --- Corps : membres en tubes continus, skinnes sur des os "a plat" ---------------------------
 # Le moteur (skin3d.js) place chaque os du corps directement dans le repere de la camera : origine sur une
 # articulation suivie, +Y vers la suivante, echelle propre. Les os n'ont donc PAS de parent, et leur repere
@@ -743,67 +733,3 @@ def place(obj, origin, x_axis, y_axis, z_axis, mirror=False):
         obj.data.flip_normals()
     obj.data.update()
     return obj
-
-
-# --- Export et apercus -------------------------------------------------------------------
-def export_glb(out_dir, filename):
-    os.makedirs(out_dir, exist_ok=True)
-    bpy.ops.object.select_all(action="SELECT")
-    path = os.path.join(out_dir, filename)
-    bpy.ops.export_scene.gltf(
-        filepath=path, export_format="GLB", export_apply=False, export_morph=True,
-        export_morph_normal=True, export_yup=True, use_selection=False,
-    )
-    print("EXPORT", path, os.path.getsize(path), "octets")
-
-
-def setup_render(resolution, lights, lens=None, ortho_scale=None):
-    """Prepare le rendu d'apercus (Eevee, fond gris-bleu) : `lights` = (nom, position, energie) de lampes
-    ponctuelles ; camera perspective (`lens`) ou orthographique (`ortho_scale`). Rend (scene, camera)."""
-    os.makedirs(RENDER_DIR, exist_ok=True)
-    scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x, scene.render.resolution_y = resolution
-    scene.render.film_transparent = False
-    scene.world = bpy.data.worlds.new("w")
-    scene.world.use_nodes = True
-    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.33, 0.38, 0.45, 1)
-    for name, loc, energy in lights:
-        light = bpy.data.objects.new(name, bpy.data.lights.new(name, "POINT"))
-        light.data.energy = energy
-        light.location = loc
-        scene.collection.objects.link(light)
-    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-    if ortho_scale:
-        cam.data.type = "ORTHO"
-        cam.data.ortho_scale = ortho_scale
-    elif lens:
-        cam.data.lens = lens
-    scene.collection.objects.link(cam)
-    scene.camera = cam
-    return scene, cam
-
-
-def render_previews(prefix, jaw, jaw_deg=22, views=None, dist=62):
-    """Rend des apercus PNG (Eevee) dans --render DOSSIER ; `--hide prefixe` masque des objets."""
-    if not RENDER_DIR:
-        return
-    if HIDE:
-        for o in bpy.data.objects:
-            if o.name.startswith(HIDE):
-                o.hide_render = True
-    scene, cam = setup_render((640, 640), (("key", (14, -16, 18), 2500), ("fill", (-16, -8, 6), 900)), lens=70)
-    target = Vector((0, 0, 4))
-    for label, yaw, pitch, open_deg in views or (("face", 0, 0, 0), ("trois-quarts", 35, 8, 0), ("bouche", 0, 0, jaw_deg), ("profil", 85, 0, 0)):
-        yr, pr = math.radians(yaw), math.radians(pitch)
-        # Repere Blender : la face regarde -Y ; la camera est devant (-Y), tournee de `yaw` autour de Z.
-        pos = target + Vector((math.sin(yr) * math.cos(pr), -math.cos(yr) * math.cos(pr), math.sin(pr))) * dist
-        cam.location = pos
-        cam.rotation_euler = (target - pos).to_track_quat("-Z", "Y").to_euler()
-        if callable(jaw):  # tete skinnee : la machoire est un os (voir set_jaw)
-            jaw(open_deg)
-        else:
-            jaw.rotation_euler = (math.radians(open_deg), 0, 0)
-        scene.render.filepath = os.path.join(RENDER_DIR, f"{prefix}-{label}.png")
-        bpy.ops.render.render(write_still=True)
-        print("RENDER", scene.render.filepath)

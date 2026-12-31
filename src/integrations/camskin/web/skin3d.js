@@ -140,15 +140,11 @@ function patchSkinMaterial(material, uniforms) {
 }
 
 // Peau texturee d'un maillage du manifeste : un materiau par maillage, et le decalage
-// d'origine (position dans la scene) garde la texture continue entre les pieces. Un noeud marque
-// `textureOrigin` (extras glTF : tete accrochee a un corps) sert d'origine a tout ce qu'il porte.
+// d'origine (position dans la scene) garde la texture continue entre les pieces.
 function applySkinTexture(entry, node, sceneInverse) {
   const texture = entry.manifest.texture;
   if (!texture || !node.isMesh || !texture.materials.includes(node.material?.name)) return;
-  let origin = node.parent;
-  while (origin && !origin.userData.textureOrigin) origin = origin.parent;
-  const inverse = origin ? origin.matrixWorld.clone().invert() : sceneInverse;
-  const offset = new THREE.Vector3().setFromMatrixPosition(inverse.clone().multiply(node.matrixWorld));
+  const offset = new THREE.Vector3().setFromMatrixPosition(sceneInverse.clone().multiply(node.matrixWorld));
   node.material = node.material.clone();
   patchSkinMaterial(node.material, { ...entry.textureUniforms, uSkinOffset: { value: offset } });
 }

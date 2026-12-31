@@ -102,6 +102,33 @@ for (const [skin, extraBones] of [['dragon', ['WingL', 'WingR']], ['frog', []]])
       assert.ok(targets.has(name), name);
     }
   });
+
+  test(`${skin} : une seule peau, du crâne au bassin`, () => {
+    const buffer = fs.readFileSync(path.join(skinsDir, skin, `${skin}.glb`));
+    const json = readGltf(skin, `${skin}.glb`);
+    const start = 28 + buffer.readUInt32LE(12);
+    const read = (index, Type, width) => {
+      const accessor = json.accessors[index];
+      const offset = start + (json.bufferViews[accessor.bufferView].byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+      return new Type(buffer.buffer.slice(buffer.byteOffset + offset, buffer.byteOffset + offset + accessor.count * width * Type.BYTES_PER_ELEMENT));
+    };
+    const peau = json.materials.findIndex((material) => material.name === 'peau');
+    const skinMesh = json.meshes.find((mesh) => mesh.name === 'Corps');
+    // Sommets reunis par position (l'export les dedouble), puis morceaux relies par les triangles.
+    const parent = new Map();
+    const root = (key) => { while (parent.get(key) !== key) key = parent.get(key); return key; };
+    for (const { material, attributes, indices } of skinMesh.primitives) {
+      if (material !== peau) continue;
+      const points = read(attributes.POSITION, Float32Array, 3);
+      const faces = read(indices, json.accessors[indices].componentType === 5125 ? Uint32Array : Uint16Array, 1);
+      const key = (i) => points.subarray(3 * i, 3 * i + 3).join();
+      for (let i = 0; i < points.length / 3; i += 1) if (!parent.has(key(i))) parent.set(key(i), key(i));
+      for (let i = 0; i < faces.length; i += 3) for (const j of [1, 2]) parent.set(root(key(faces[i + j])), root(key(faces[i])));
+    }
+    assert.equal(new Set([...parent.keys()].map(root)).size, 1);
+    const heights = [...parent.keys()].map((k) => Number(k.split(',')[1]));
+    assert.ok(Math.max(...heights) > 5 && Math.min(...heights) < -80, `${Math.min(...heights)} / ${Math.max(...heights)}`);
+  });
 }
 
 test('jawAngle et smoothingFactor', () => {
