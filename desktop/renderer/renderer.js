@@ -58,6 +58,11 @@ const camskinUrlRow = document.querySelector('#camskinUrlRow');
 const camskinCamera = document.querySelector('#camskinCamera');
 const camskinCameraHint = document.querySelector('#camskinCameraHint');
 const camskinCopyBtn = document.querySelector('#camskinCopyBtn');
+const camskinPlateBtn = document.querySelector('#camskinPlateBtn');
+const camskinPlateEmpty = document.querySelector('#camskinPlateEmpty');
+const camskinPlateImage = document.querySelector('#camskinPlateImage');
+const camskinPlateCount = document.querySelector('#camskinPlateCount');
+const camskinPlateStatus = document.querySelector('#camskinPlateStatus');
 const camskinPreviewBtn = document.querySelector('#camskinPreviewBtn');
 const captionsStatus = document.querySelector('#captionsStatus');
 const captionsMic = document.querySelector('#captionsMic');
@@ -1103,6 +1108,39 @@ camskinCopyBtn.addEventListener('click', async () => {
 });
 camskinPreviewBtn.addEventListener('click', () => window.klixa.camskinPreview());
 
+// Photo du décor vide : prise par la fenêtre de suivi après un compte à rebours, montré en grand ici.
+let platePhase = 'idle'; // idle | opening | countdown | failed
+let plateThumbnail = '';
+function renderPlate() {
+  camskinPlateImage.hidden = !plateThumbnail;
+  camskinPlateEmpty.toggleAttribute('hidden', Boolean(plateThumbnail));
+  if (plateThumbnail) camskinPlateImage.src = plateThumbnail;
+  camskinPlateCount.hidden = platePhase !== 'countdown';
+  camskinPlateBtn.disabled = platePhase === 'opening' || platePhase === 'countdown';
+  camskinPlateBtn.textContent = t(plateThumbnail ? 'camskin.plateRetake' : 'camskin.plateTake');
+  const status = { opening: 'plateOpening', countdown: 'plateLeave', failed: 'plateFailed' }[platePhase]
+    ?? (plateThumbnail ? 'plateHint' : 'plateMissing');
+  camskinPlateStatus.textContent = t(`camskin.${status}`);
+  camskinPlateStatus.classList.toggle('error', platePhase === 'failed');
+}
+window.klixa.onCamskinPlateCountdown((left) => {
+  platePhase = 'countdown';
+  camskinPlateCount.textContent = left;
+  renderPlate();
+});
+camskinPlateBtn.addEventListener('click', async () => {
+  platePhase = 'opening';
+  renderPlate();
+  const result = await window.klixa.camskinTakePlate();
+  platePhase = result.ok ? 'idle' : 'failed';
+  if (result.ok) plateThumbnail = result.thumbnail;
+  renderPlate();
+});
+window.klixa.camskinPlate().then((thumbnail) => {
+  plateThumbnail = thumbnail;
+  renderPlate();
+});
+
 function setForm(config) {
   lastConfig = config;
   configLoaded = true;
@@ -1136,6 +1174,7 @@ function applyLanguage(lang) {
   renderDeviceTokens();
   renderConnectedDevices();
   renderCaptions();
+  renderPlate();
   if (lastUpdateState) renderUpdateStatus(lastUpdateState);
   if (!pairingActive) pairBtn.textContent = t('connexion.pairButton');
 }

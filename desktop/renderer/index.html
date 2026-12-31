@@ -150,9 +150,15 @@
               </div>
             </div>
             <div class="card">
-              <div class="card-head"><h3 data-i18n="camskin.previewHeading">Aperçu</h3></div>
-              <div class="camskin-figure"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg></div>
+              <div class="card-head"><h3 data-i18n="camskin.plateHeading">Décor vide</h3></div>
+              <div class="camskin-figure">
+                <svg class="icon" id="camskinPlateEmpty" aria-hidden="true"><use href="#i-face"/></svg>
+                <img id="camskinPlateImage" alt="" hidden>
+                <strong id="camskinPlateCount" aria-live="assertive" hidden></strong>
+              </div>
+              <p class="field-hint" id="camskinPlateStatus" role="status"></p>
               <div class="actions">
+                <button type="button" class="primary" id="camskinPlateBtn"></button>
                 <button type="button" id="camskinPreviewBtn" data-i18n="camskin.preview">Ouvrir l’aperçu caméra</button>
               </div>
             </div>

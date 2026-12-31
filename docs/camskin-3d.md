@@ -71,9 +71,9 @@ pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS
   et la composition portent sur cette même image. Le skin ne peut plus être en retard sur la
   personne.
 - **Effacement** (`silhouette.js`, `compositor.js`) : le modèle « selfie » de MediaPipe donne le
-  masque de la personne, remplacée par le **décor vide**, une photo prise une fois depuis la fenêtre
-  de suivi (« Photographier le décor vide », compte à rebours de 5 s pour sortir du champ). Le
-  décor est gardé par la page ; il est ignoré si la caméra change de format d'image. Caméra et
+  masque de la personne, remplacée par le **décor vide**, une photo prise une fois depuis la page
+  « Skins caméra » du compagnon (compte à rebours de 5 s pour sortir du champ). Elle est gardée dans
+  `camskin/plate.jpg` du dossier de données et servie en `/plate.jpg` ; elle est ignorée si la caméra change de format d'image. Caméra et
   éclairage doivent rester fixes : sinon le décor ne colle plus et il faut le reprendre.
 - **Cache de tête coupé** quand la personne est effacée (`setOutput({ occlusion: false })`) : il n'y
   a plus de tête réelle derrière laquelle cacher le modèle. Les modèles pensés comme un masque

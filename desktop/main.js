@@ -186,7 +186,49 @@ function setTrackingDemand(needed) {
 }
 
 function closeIdleTracker() {
+  if (takingPlate || trackingDemand) return;
   if (trackerWindow && !trackerWindow.isDestroyed() && !trackerWindow.isVisible()) trackerWindow.destroy();
+}
+
+// --- Photo du décor vide -------------------------------------------------------------------
+// Prise depuis la page « Skins caméra » : la fenêtre de suivi, cachée, ouvre la caméra, puis un compte
+// à rebours laisse au streamer le temps de sortir du champ.
+const PLATE_COUNTDOWN_S = 5;
+const PLATE_CAMERA_TIMEOUT_MS = 20000;
+let takingPlate = false;
+
+const plateFile = () => path.join(app.getPath('userData'), 'camskin', 'plate.jpg');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Vignette de la photo gardée, vide s'il n'y en a pas.
+function plateThumbnail() {
+  const image = nativeImage.createFromPath(plateFile());
+  return image.isEmpty() ? '' : image.resize({ width: 640 }).toDataURL();
+}
+
+async function takePlate() {
+  if (takingPlate) return { ok: false };
+  takingPlate = true;
+  try {
+    const page = ensureTrackerWindow().webContents;
+    const failed = sleep(PLATE_CAMERA_TIMEOUT_MS).then(() => { throw new Error('caméra sans image'); });
+    failed.catch(() => {});
+    await Promise.race([page.executeJavaScript('window.camskinPlate.ready()'), failed]);
+    for (let left = PLATE_COUNTDOWN_S; left > 0; left--) {
+      window?.webContents.send('camskin:plate-countdown', left);
+      await sleep(1000);
+    }
+    const photo = await page.executeJavaScript('window.camskinPlate.capture()');
+    await mkdir(path.dirname(plateFile()), { recursive: true });
+    await writeFile(plateFile(), Buffer.from(photo.slice(photo.indexOf(',') + 1), 'base64'));
+    return { ok: true, thumbnail: plateThumbnail() };
+  } catch (error) {
+    log.warn('Photo du décor impossible', error.message);
+    return { ok: false };
+  } finally {
+    takingPlate = false;
+    closeIdleTracker();
+  }
 }
 
 // Vrai tant que des images partent vers « Klixa Camera » : la source n'est visible dans OBS qu'à ce moment.
@@ -454,6 +496,7 @@ function buildRuntimeConfig(values) {
   if (trackerWindowPort !== null && (trackerWindowPort !== camskinPort || trackerWindowCamera !== camskinCamera)) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
   runtimeConfig.camskin.onCameraOutput = onCameraOutput;
+  runtimeConfig.camskin.plateFile = plateFile();
   // La source peut être restée visible dans OBS (compagnon fermé pendant un skin).
   runtimeConfig.obs.onConnected = () => { if (camskinCamera) syncObsCamera(); };
   syncCameraDevice(runtimeConfig.camskin.enabled && camskinCamera);
@@ -823,6 +866,8 @@ function registerIpc() {
     return publicConfig(next);
   }));
   handle('camskin:preview', () => openCameraPreview());
+  handle('camskin:plate', () => plateThumbnail());
+  handle('camskin:take-plate', () => takePlate());
   handle('captions:state', () => captions.getState());
   handle('captions:refresh', () => captions.refresh());
   handle('captions:set-prefs', (_event, prefs) => captions.setPrefs(prefs));

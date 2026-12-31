@@ -46,13 +46,9 @@ try {
   console.error('Image composee indisponible', error);
 }
 
-const PLATE_DELAY_S = 5;
-let plateTimer = null;
 function syncOutputUi() {
   $('erase').value = state.erase;
   $('erase').disabled = !output;
-  $('plate-shot').hidden = !output;
-  $('plate-clear').hidden = !output?.hasPlate;
   $('camera-test').hidden = !output?.available;
 }
 $('erase').onchange = (e) => {
@@ -60,28 +56,13 @@ $('erase').onchange = (e) => {
   localStorage.setItem(ERASE_KEY, state.erase);
 };
 $('camera-on').onchange = (e) => { state.cameraTest = e.target.checked; };
-// Le decor se photographie sans personne dans le champ : un compte a rebours laisse le temps d'en sortir.
-$('plate-shot').onclick = () => {
-  if (plateTimer || !output) return;
-  let left = PLATE_DELAY_S;
-  const tick = () => {
-    if (left > 0) {
-      state.notice = `Decor vide : sortez du champ, photo dans ${left} s`;
-      left--;
-      return;
-    }
-    clearInterval(plateTimer);
-    plateTimer = null;
-    state.notice = '';
-    if (video.videoWidth > 0) output.capturePlate(video, video.videoWidth, video.videoHeight);
-    syncOutputUi();
-  };
-  tick();
-  plateTimer = setInterval(tick, 1000);
-};
-$('plate-clear').onclick = () => {
-  output?.clearPlate();
-  syncOutputUi();
+// Photo du decor vide, demandee par la page du compagnon (executeJavaScript) : `ready` attend la premiere
+// image de la camera, `capture` photographie et rend le JPEG a garder.
+window.camskinPlate = {
+  async ready() {
+    while (!(cameraReady && video.readyState >= 2 && video.videoWidth > 0)) await new Promise((resolve) => setTimeout(resolve, 100));
+  },
+  capture: () => output.capturePlate(video, video.videoWidth, video.videoHeight)
 };
 syncOutputUi();
 
@@ -751,8 +732,6 @@ async function main() {
       stats.frames = 0;
       stats.inferMs = [];
       stats.lastLog = now;
-      // Le decor enregistre est relu apres le chargement de la page : le bouton « Oublier » suit.
-      syncOutputUi();
     }
     const status = state.error ? `Erreur camera : ${state.error}${cameraReady ? '' : ' (nouvelle tentative automatique)'}` : (state.notice || stats.text);
     if (status !== lastStatus) {

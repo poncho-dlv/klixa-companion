@@ -1,7 +1,7 @@
 // Sortie « camera virtuelle » des skins : l'image composee (camera + silhouette effacee + skin,
 // voir compositor.js) est poussee vers le peripherique « Klixa Camera » par le pont `sink`, pose
 // par le prechargement de la fenetre de suivi (absent dans un navigateur ordinaire : la sortie
-// reste alors un simple apercu). Le decor vide est une photo prise une fois, gardee par la page.
+// reste alors un simple apercu). Le decor vide est une photo prise une fois depuis le compagnon.
 import { createCompositor } from './compositor.js';
 import { createLazyLoader } from './lazy-loader.js';
 import { createPlateSilhouette, bodyFromTorso } from './plate-silhouette.js';
@@ -14,7 +14,8 @@ import { createPlateSilhouette, bodyFromTorso } from './plate-silhouette.js';
  */
 export const ERASE_MODES = ['off', 'plate', 'mask'];
 
-const PLATE_KEY = 'camskin.plate';
+// Photo du decor vide, gardee par le compagnon et servie avec la page.
+const PLATE_URL = '/plate.jpg';
 const PLATE_QUALITY = 0.92;
 // Un decor pris a un autre format d'image (camera changee) serait etire : il est ignore.
 const ASPECT_TOLERANCE = 0.01;
@@ -38,9 +39,8 @@ function loadImage(url) {
  * @param {object} options
  * @param {HTMLCanvasElement} options.canvas canvas de l'apercu compose
  * @param {{ send: (pixels: Uint8Array, width: number, height: number) => boolean, isWatched: () => boolean, stop: () => void } | null} [options.sink]
- * @param {Storage} [options.storage]
  */
-export function createCameraOutput({ canvas, sink = null, storage = localStorage }) {
+export function createCameraOutput({ canvas, sink = null }) {
   const compositor = createCompositor({ canvas });
   // Modele de silhouette : charge au premier effacement demande (inutile sinon).
   const silhouetteLoader = createLazyLoader(
@@ -65,12 +65,6 @@ export function createCameraOutput({ canvas, sink = null, storage = localStorage
   let delivering = false;
   const stats = { sent: 0, rate: 0, lastCount: performance.now(), silhouetteMs: 0, failed: false };
 
-  function forgetPlate() {
-    plate = null;
-    compositor.setPlate(null);
-    torsoFinder.setPlate(null);
-  }
-
   function usePlate(image, width, height) {
     compositor.setPlate(image);
     torsoFinder.setPlate(image, width / height);
@@ -78,15 +72,11 @@ export function createCameraOutput({ canvas, sink = null, storage = localStorage
   }
 
   async function restorePlate() {
-    let saved = null;
-    try {
-      saved = JSON.parse(storage.getItem(PLATE_KEY) ?? 'null');
-    } catch { /* decor enregistre invalide : ignore */ }
-    if (!saved?.url) return;
-    const image = await loadImage(saved.url);
+    const image = await loadImage(PLATE_URL);
     usePlate(image, image.naturalWidth, image.naturalHeight);
   }
-  restorePlate().catch((error) => console.warn(error.message));
+  // Pas encore de photo : rien a effacer.
+  restorePlate().catch(() => {});
 
   return {
     canvas,
@@ -95,23 +85,17 @@ export function createCameraOutput({ canvas, sink = null, storage = localStorage
     get hasPlate() {
       return Boolean(plate);
     },
-    /** Photographie le decor vide : `source` est l'image courante de la camera, sans personne. */
+    /**
+     * Photographie le decor vide : `source` est l'image courante de la camera, sans personne.
+     * @returns {string} la photo en JPEG (URL de donnees), a garder par le compagnon
+     */
     capturePlate(source, width, height) {
       const shot = document.createElement('canvas');
       shot.width = width;
       shot.height = height;
       shot.getContext('2d').drawImage(source, 0, 0, width, height);
       usePlate(shot, width, height);
-      try {
-        storage.setItem(PLATE_KEY, JSON.stringify({ url: shot.toDataURL('image/jpeg', PLATE_QUALITY) }));
-      } catch (error) {
-        // Stockage plein : le decor reste valable jusqu'a la fermeture de la fenetre.
-        console.warn('Decor non enregistre', error?.message);
-      }
-    },
-    clearPlate() {
-      forgetPlate();
-      storage.removeItem(PLATE_KEY);
+      return shot.toDataURL('image/jpeg', PLATE_QUALITY);
     },
     /**
      * Vrai si la silhouette sera effacee pour une image de ce format : effacement demande, decor

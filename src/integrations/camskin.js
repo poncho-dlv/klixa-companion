@@ -19,6 +19,8 @@ const require = createRequire(import.meta.url);
 
 export const MAX_DURATION_MS = 3600000;
 const WS_PATH = '/ws';
+// Photo du decor vide du streamer (une piece de chez lui) : jamais affichable depuis un autre site.
+const PLATE_PATH = '/plate.jpg';
 const MAX_WS_PAYLOAD = 16 * 1024;
 const MAX_OVAL_POINTS = 64;
 
@@ -286,6 +288,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     }
     // La racine est l'overlay OBS (c'est l'URL a coller dans la Source navigateur).
     if (clean === '/') clean = '/overlay.html';
+    if (clean === PLATE_PATH) return cfg.plateFile && isRegularFile(cfg.plateFile) ? cfg.plateFile : null;
     for (const [prefix, dir] of mounts) {
       if (!clean.startsWith(prefix)) continue;
       const file = path.resolve(dir, clean.slice(prefix.length));
@@ -320,6 +323,11 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     if (pathname === '/state') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(statusSnapshot()));
+      return;
+    }
+
+    if (pathname === PLATE_PATH && !['same-origin', undefined].includes(req.headers['sec-fetch-site'])) {
+      res.writeHead(403).end('forbidden');
       return;
     }
 

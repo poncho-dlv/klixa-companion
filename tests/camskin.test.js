@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import WebSocket from 'ws';
 import { createCamskinIntegration, listSkins, normalizeSkin, normalizeDuration, sanitizeFace, MAX_DURATION_MS } from '../src/integrations/camskin.js';
 import { createIntegrationRegistry } from '../src/integration-registry.js';
@@ -324,6 +327,23 @@ test('onCameraOutput : suit la fenetre de suivi qui alimente la camera virtuelle
     await camskin.stop();
   }
   assert.deepEqual(calls, [true, false]);
+});
+
+test('photo du decor : servie a la page seulement, 404 tant qu elle n existe pas', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'camskin-plate-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const plateFile = path.join(dir, 'plate.jpg');
+  const camskin = await start(undefined, { plateFile });
+  try {
+    assert.equal((await get(camskin.port, '/plate.jpg')).status, 404);
+    await fs.writeFile(plateFile, 'photo');
+    const own = await get(camskin.port, '/plate.jpg', { 'Sec-Fetch-Site': 'same-origin' });
+    assert.equal(own.body, 'photo');
+    assert.equal(own.headers['content-type'], 'image/jpeg');
+    assert.equal((await get(camskin.port, '/plate.jpg', { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  } finally {
+    await camskin.stop();
+  }
 });
 
 test('un port deja pris fait echouer le healthcheck sans lever a la creation', async () => {
