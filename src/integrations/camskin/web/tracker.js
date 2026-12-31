@@ -7,6 +7,7 @@ import { SKINS, needsBodyTracking } from './skins.js';
 import { BODY_JOINT } from './body-rig.js';
 import { createLazyLoader } from './lazy-loader.js';
 import { decodeCalibration, encodeCalibration, manifestFingerprint } from './calibration-store.js';
+import { sourceCameras } from './camera-list.js';
 import { createCameraOutput, ERASE_MODES } from './camera-output.js';
 
 const $ = (id) => document.getElementById(id);
@@ -382,7 +383,7 @@ function reportCamera(active) {
 
 // --- Camera -----------------------------------------------------------------------------
 async function listCameras(selectedId) {
-  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  const devices = sourceCameras(await navigator.mediaDevices.enumerateDevices());
   $('device').replaceChildren(...devices.map((d) => new Option(d.label || d.deviceId.slice(0, 8), d.deviceId, false, d.deviceId === selectedId)));
   return devices;
 }
@@ -407,6 +408,15 @@ async function openCamera(deviceId) {
 async function startCamera() {
   let currentId = await openCamera();
   const devices = await listCameras(currentId);
+  // La camera par defaut de Windows peut etre « Klixa Camera » elle-meme.
+  if (!devices.some((d) => d.deviceId === currentId)) {
+    if (devices.length === 0) {
+      video.srcObject?.getTracks().forEach((t) => t.stop());
+      throw new Error('aucune autre camera que Klixa Camera');
+    }
+    currentId = await openCamera(devices[0].deviceId);
+    await listCameras(currentId);
+  }
   // La camera choisie la derniere fois (retrouvee par son libelle : l'id change d'une session a l'autre).
   const saved = localStorage.getItem(CAMERA_KEY);
   const wanted = saved && devices.find((d) => d.label === saved);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { sourceCameras } from '../src/integrations/camskin/web/camera-list.js';
 import { plateMatches } from '../src/integrations/camskin/web/camera-output.js';
 import { BODY_JOINT, blendSkeleton, limbClearance, shoulderDepth, solveBody } from '../src/integrations/camskin/web/body-rig.js';
 import { assignHands } from '../src/integrations/camskin/web/hand-assign.js';
@@ -28,6 +29,12 @@ function fakeNative({ createResult = () => ({ id: 1 }) } = {}) {
 }
 
 const frame = (width, height) => new Uint8Array(width * height * 4);
+
+test('caméras proposées : jamais la caméra virtuelle des skins, ni un micro', () => {
+  const camera = (label) => ({ kind: 'videoinput', label });
+  const devices = [camera('Klixa Camera'), camera('Logitech StreamCam'), { kind: 'audioinput', label: 'Micro' }, camera('OBS Virtual Camera')];
+  assert.deepEqual(sourceCameras(devices).map(({ label }) => label), ['Logitech StreamCam', 'OBS Virtual Camera']);
+});
 
 test('taille de caméra : multiples de 4, bornes', () => {
   assert.equal(isSupportedSize(1920, 1080), true);
