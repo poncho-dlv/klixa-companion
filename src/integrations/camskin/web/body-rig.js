@@ -48,9 +48,11 @@ export function sanitizeBody(raw) {
  * (le bruit du modele disparait), quasi sans retard quand on bouge vite. Un filtre par coordonnee
  * (x, y, z) de chaque point ; la visibilite est reprise telle quelle.
  * @param {{ minCutoff?: number, beta?: number, dCutoff?: number, vCutoff?: number }} [options] minCutoff (Hz) : lissage au repos ;
- *   beta : reactivite aux mouvements rapides ; dCutoff : lissage de la vitesse ; vCutoff : lissage de la vitesse de prediction
+ *   beta : reactivite aux mouvements rapides ; dCutoff : lissage de la vitesse ; vCutoff : lissage de la vitesse de prediction ;
+ *   brisk : points dont la hauteur garde un lissage fixe (`briskCutoff`, Hz). Un haussement d'epaules est trop petit pour
+ *   accelerer le filtre : il arrivait 30 a 50 ms plus tard (mesure), contre 0 a 10 ainsi
  */
-export function createBodyFilter({ minCutoff = 0.6, beta = 8, dCutoff = 1, vCutoff = 4, zMinCutoff = 0.25, zBeta = 1.5, visTau = 0.25 } = {}) {
+export function createBodyFilter({ minCutoff = 0.6, beta = 8, dCutoff = 1, vCutoff = 4, zMinCutoff = 0.25, zBeta = 1.5, visTau = 0.25, brisk = [], briskCutoff = 6 } = {}) {
   let state = null; // [point][axe] -> { x, dx, v } ; dx = vitesse tres lissee (reglage du filtre), v = vitesse pour la prediction
   let vis = null;
   let lastT = null;
@@ -76,7 +78,8 @@ export function createBodyFilter({ minCutoff = 0.6, beta = 8, dCutoff = 1, vCuto
           const dx = (p[a] - s.x) / dt;
           s.dx += alpha(dCutoff, dt) * (dx - s.dx);
           // La profondeur (axe 2) est bien plus bruitee que la position dans l'image : filtre plus ferme.
-          const cutoff = a === 2 ? zMinCutoff + zBeta * Math.abs(s.dx) : minCutoff + beta * Math.abs(s.dx);
+          const eased = a === 2 ? zMinCutoff + zBeta * Math.abs(s.dx) : minCutoff + beta * Math.abs(s.dx);
+          const cutoff = a === 1 && brisk.includes(i) ? Math.max(briskCutoff, eased) : eased;
           s.x += alpha(cutoff, dt) * (p[a] - s.x);
           s.v += alpha(vCutoff, dt) * ((s.x - before) / dt - s.v);
           return s.x;
@@ -199,6 +202,9 @@ export function unproject(x, y, w, h, depth, fovDeg) {
 
 // Bornes de la distance des epaules deduite de leur ecart a l'image (cm).
 const SHOULDER_DEPTH_RANGE = [15, 400];
+// Part de la carrure vue de face en dessous de laquelle la mesure n'est plus que du bruit (plein profil).
+const SHOULDER_FACING_MIN = 0.35;
+const SHOULDER_FACING_TRUST = [0.55, 0.85];
 
 /**
  * Distance des epaules a la camera (cm), deduite de leur ecart a l'image : `spanCm` est l'ecart reel des
@@ -210,7 +216,7 @@ const SHOULDER_DEPTH_RANGE = [15, 400];
  * @param {number} [fovDeg] champ vertical de la camera du rendu
  * @returns {number|null} null si les epaules sont confondues a l'image ou l'ecart inconnu
  */
-export function shoulderDepth(body, view, spanCm, fovDeg = 63) {
+export function shoulderDepth(body, view, spanCm, fovDeg = 63, lastCm = null) {
   if (!(spanCm > 0) || !(view.w > 0) || !(view.h > 0)) return null;
   const k = Math.tan((fovDeg * Math.PI) / 360);
   const left = body[BODY_JOINT.shoulderL];
@@ -218,13 +224,32 @@ export function shoulderDepth(body, view, spanCm, fovDeg = 63) {
   // Ecart des epaules a la distance 1 (meme projection que `unproject`).
   const apparent = Math.hypot((left[0] - right[0]) * 2 * k * (view.w / view.h), (left[1] - right[1]) * 2 * k);
   if (!(apparent > 1e-3)) return null;
-  return Math.min(SHOULDER_DEPTH_RANGE[1], Math.max(SHOULDER_DEPTH_RANGE[0], spanCm / apparent));
+  // De profil, les epaules sont l'une derriere l'autre : seule la part de face de la carrure se voit a l'image. Sans cela
+  // une personne tournee de cote etait jugee trois fois plus loin, et son modele rapetissait.
+  // Presque de profil, 2 cm d'erreur en profondeur changent la distance de 30 % : la derniere fiable (`lastCm`) prend le relais.
+  const facing = Math.max(SHOULDER_FACING_MIN, Math.sqrt(Math.max(0, 1 - (((left[2] - right[2]) * 100) / spanCm) ** 2)));
+  const measured = Math.min(SHOULDER_DEPTH_RANGE[1], Math.max(SHOULDER_DEPTH_RANGE[0], (facing * spanCm) / apparent));
+  return lastCm > 0 ? lastCm + (measured - lastCm) * smoothstep(...SHOULDER_FACING_TRUST, facing) : measured;
 }
 
-const DEFAULT_BODY_PARAMS = {
+// Un ecart d'epaules lu trop petit (de dos, de profil) donne une distance trop grande, jamais l'inverse : le corps
+// s'eloigne donc lentement et se rapproche vite. Parts de la distance par seconde, au-dela d'un vrai pas.
+const RECEDE_RATE = 0.35;
+const APPROACH_RATE = 2;
+
+/** Distance des epaules (cm) bornee a ce qu'une personne peut parcourir en `dt` secondes depuis `lastCm`. */
+export function paceDepth(cm, lastCm, dt) {
+  if (cm === null || !(lastCm > 0)) return cm;
+  return clamp(cm, lastCm * (1 - APPROACH_RATE * dt), lastCm * (1 + RECEDE_RATE * dt));
+}
+
+export const DEFAULT_BODY_PARAMS = {
   fov: 63,
   // Tete non suivie : la profondeur est rapportee aux epaules (voir solveBody).
   rootAtShoulders: false,
+  // Recul des epaules sur la tete (cm) a garder quand le visage n'est plus suivi : de dos, le modele place le nez au
+  // hasard en profondeur et tout le corps reculait de 40 cm. null : mesure.
+  shoulderBehind: null,
   depthGain: 0.6,
   maxDepthOffset: 40,
   minVisibility: 0.5,
@@ -254,6 +279,26 @@ const DEFAULT_BODY_PARAMS = {
   // l'image, et des qu'ils retombaient dans l'image le plancher leur rendait 85 % de confiance.
   // Meme constat pour les coudes jusqu'a 0,33 de visibilite : le plancher ne commence qu'au-dessus.
   occludedVisibility: [0.35, 0.5],
+  // Exception : mains sur la nuque. Le poignet a une visibilite nulle parce que la tete le cache, mais sa position est
+  // bonne et stable (mesure sur une vraie webcam, 5 s d'affilee). Reconnu au coude bien vu et monte au-dessus de
+  // l'epaule, et au poignet estime contre la tete ; bras croises, les coudes sont en bas. En largeurs d'epaules.
+  napeElbowUp: [0, 0.12],
+  napeReach: [0.6, 0.9],
+  napeElbowVisibility: [0.15, 0.3], // mesure : un coude leve reste immobile et juste jusqu'a 0,35 de visibilite
+  // Exception : bras croises. Chaque poignet est cache par l'autre bras, mais juste (mesure : 0,13 a 0,3 de visibilite,
+  // immobile 5 s). Reconnu aux DEUX poignets passes de l'autre cote du buste, sous les epaules. Sous cette visibilite, il
+  // est invente (voir occludedVisibility).
+  crossedVisibility: [0.06, 0.13],
+  crossedPast: [0, 0.08],
+  // Coude leve au-dessus de l'epaule : le modele ne l'invente jamais la (il range un membre cache le long du corps), donc
+  // il est cru meme a peine visible ou sorti par le haut. Mesure : bras tendus en l'air, 0,1 a 0,3. Largeurs d'epaules.
+  raisedElbowUp: [0.1, 0.4],
+  raisedVisibility: [0.06, 0.16],
+  // Avant-bras dont le poignet n'est pas vu, coude bien vu : la direction donnee par le modele est bonne et stable
+  // (mesure, 24 gestes assis et debout : elle varie de moins de 1 degre d'une mesure a l'autre), meme si le poignet est
+  // hors de l'image. Visibilite du coude, et longueur lue (part de l'avant-bras) sous laquelle elle ne dit rien.
+  aimVisibility: [0.35, 0.6],
+  aimLength: [0.15, 0.4],
   // Longueur de la main du squelette. Les points index/auriculaire de la pose sont aux articulations des
   // doigts, pas au bout. Main mesuree : distance poignet -> articulations x knuckleReach (la patte couvre
   // alors la vraie main, quelle que soit sa taille a l'ecran), bornee a [handMin, handMax] x la longueur de
@@ -356,6 +401,34 @@ export function fingerCurls(points) {
   return [thumb, index, middle, [(ring[0] + pinky[0]) / 2, (ring[1] + pinky[1]) / 2]];
 }
 
+// Ecartement naturel de chaque doigt (pouce -> auriculaire, radians, vers le pouce), pris depuis le majeur : il annule l'axe de
+// la main, mal lu. Mesure sur les gestes filmes, index et auriculaire : -0,02 et -0,02 doigts serres, 0,10 et -0,26 ecartes.
+const SPLAY_REST = [0.5, 0.04, 0, -0.05, -0.13];
+const SPLAY_MOST = 0.4;
+const SPLAY_GAIN = 1.5; // des doigts courts et epais : le meme angle s'y voit moins
+const MIDDLE_LEAN = -0.12; // majeur replie : son inclinaison habituelle
+
+/**
+ * Ecartement des doigts dans le plan de la paume, par rapport a leur position naturelle : `[pouce, index, majeur, annulaire,
+ * auriculaire]` en radians, > 0 vers le pouce. Un doigt replie n'en a pas : sa direction n'y est plus lisible.
+ * @param {number[][]} points 21 points de la main, en 3D dans une meme unite
+ * @returns {number[]}
+ */
+export function fingerSplay(points) {
+  const up = normalize(sub(points[HAND_JOINT.middleBase], points[HAND_JOINT.wrist]));
+  const across = sub(points[HAND_JOINT.indexBase], points[HAND_JOINT.pinkyBase]);
+  const side = normalize(sub(across, mul(up, dot(across, up))), [1, 0, 0]);
+  const leans = FINGER_CHAINS.map(([a, b, c, d], finger) => {
+    const dir = sub(points[finger === 0 ? d : c], points[finger === 0 ? b : a]);
+    const size = Math.max(1e-6, length(dir));
+    const [along, aside] = [dot(dir, up), dot(dir, side)];
+    const straight = smoothstep(0.6, 0.85, Math.hypot(along, aside) / size) * (finger === 0 ? smoothstep(-0.5, 0, along / size) : smoothstep(0.3, 0.6, along / size));
+    return { angle: Math.atan2(aside, along), straight };
+  });
+  const middle = MIDDLE_LEAN + (leans[2].angle - MIDDLE_LEAN) * leans[2].straight;
+  return leans.map(({ angle, straight }, finger) => (finger === 2 ? 0 : clamp((angle - middle - SPLAY_REST[finger]) * SPLAY_GAIN, -SPLAY_MOST, SPLAY_MOST) * straight));
+}
+
 // Borne la part d'une direction (unitaire) le long de l'axe de vue (Z) a `maxLean`, en gardant son
 // orientation a l'image. Direction droit vers la camera : `fallback` decide de son orientation a l'image.
 function limitLean(dir, maxLean, fallback) {
@@ -378,9 +451,10 @@ function handPose(lm, view, depth, p, fallbackDir, fallbackThumb) {
   const middle = at(HAND_JOINT.middleBase);
   const fingers = limitLean(normalize(sub(middle, wrist), fallbackDir), p.handLean, fallbackDir);
   const across = sub(at(HAND_JOINT.indexBase), at(HAND_JOINT.pinkyBase));
+  const points = lm.map((_, i) => at(i));
   return {
     wrist, fingers, palm: length(sub(middle, wrist)), thumb: normalize(sub(across, mul(fingers, dot(across, fingers))), fallbackThumb),
-    curls: fingerCurls(lm.map((_, i) => at(i)))
+    curls: fingerCurls(points), splay: fingerSplay(points)
   };
 }
 
@@ -392,7 +466,7 @@ function handPose(lm, view, depth, p, fallbackDir, fallbackThumb) {
  * @param {{ w: number, h: number }} view taille de l'image
  * @param {Partial<typeof DEFAULT_BODY_PARAMS>} [options]
  * @returns {({ wrist: number[], tip: number[], thumb: number[], curls: number[][], mirrored: boolean }|null)[]} une entree par
- *   main (gauche, droite) ; `curls` : repli des doigts (voir fingerCurls)
+ *   main (gauche, droite) ; `curls` : repli des doigts (voir fingerCurls), `splay` : leur ecartement (voir fingerSplay)
  */
 export function solveHands(hands, view, options = {}) {
   const p = { ...DEFAULT_BODY_PARAMS, ...options };
@@ -403,7 +477,7 @@ export function solveHands(hands, view, options = {}) {
     if (palm < 1e-4) return null;
     const depth = clamp(p.palmCm / (palm * imageWidthAt1(view, p.fov)), p.handsOnlyDepth[0], p.handsOnlyDepth[1]);
     const pose = handPose(lm, view, depth, p, [0, 1, 0], [1, 0, 0]);
-    return { wrist: pose.wrist, tip: add(pose.wrist, mul(pose.fingers, pose.palm * p.palmReach)), thumb: pose.thumb, curls: pose.curls, mirrored: side === 0 };
+    return { wrist: pose.wrist, tip: add(pose.wrist, mul(pose.fingers, pose.palm * p.palmReach)), thumb: pose.thumb, curls: pose.curls, splay: pose.splay, mirrored: side === 0 };
   });
 }
 
@@ -445,7 +519,7 @@ export function solveArms(body, hands, view, options = {}) {
     const elbow = elbowSeen ? at(elbowIndex) : add(hand.wrist, mul(normalize(sub(hand.wrist, hand.tip)), p.lengths.forearm));
     const shoulder = elbowSeen && seen(shoulderIndex) ? at(shoulderIndex) : null;
     const tip = hand ? hand.tip : add(wrist, mul(normalize(sub(wrist, elbow)), p.lengths.hand * p.handReach));
-    return { shoulder, elbow, wrist, tip, thumb: hand ? hand.thumb : null, curls: hand ? hand.curls : null, mirrored: side === 0, outward };
+    return { shoulder, elbow, wrist, tip, thumb: hand ? hand.thumb : null, curls: hand ? hand.curls : null, splay: hand ? hand.splay : null, mirrored: side === 0, outward };
   });
 }
 
@@ -479,7 +553,9 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
   // milieu des epaules et `headDepth` est alors LEUR distance a la camera (voir shoulderDepth).
   const ref = p.rootAtShoulders
     ? (body[J.shoulderL][2] + body[J.shoulderR][2]) / 2
-    : (body[J.nose][2] + body[J.earL][2] + body[J.earR][2]) / 3;
+    : p.shoulderBehind !== null && p.depthGain > 0
+      ? (body[J.shoulderL][2] + body[J.shoulderR][2]) / 2 - p.shoulderBehind / (100 * p.depthGain)
+      : (body[J.nose][2] + body[J.earL][2] + body[J.earR][2]) / 3;
   const point = (i) => {
     const offset = clamp((body[i][2] - ref) * 100 * p.depthGain, -p.maxDepthOffset, p.maxDepthOffset);
     return unproject(body[i][0], body[i][1], view.w, view.h, Math.max(10, headDepth + offset), p.fov);
@@ -488,10 +564,13 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
   const jointL = point(J.shoulderL);
   const jointR = point(J.shoulderR);
   const shoulderMid = mid(jointL, jointR);
-  const jointWidth = Math.max(1, length(sub(jointL, jointR)));
+  // Carrure en 3D : la profondeur est attenuee pour la pose (depthGain), pas pour la mesure, sinon elle retrecit de profil.
+  const across = sub(jointL, jointR);
+  const deep = clamp((body[J.shoulderL][2] - body[J.shoulderR][2]) * 100, -p.maxDepthOffset, p.maxDepthOffset);
+  const jointWidth = Math.max(1, Math.hypot(across[0], across[1], Math.max(Math.abs(across[2]), Math.abs(deep))));
   const shL = add(shoulderMid, mul(sub(jointL, shoulderMid), p.shoulderSpread));
   const shR = add(shoulderMid, mul(sub(jointR, shoulderMid), p.shoulderSpread));
-  const shoulderWidth = Math.max(1, length(sub(shL, shR)));
+  const shoulderWidth = Math.max(1, jointWidth * p.shoulderSpread);
   const scale = clamp(shoulderWidth / p.restShoulder, 0.25, 5);
   const down = [0, -1, 0];
 
@@ -504,6 +583,32 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
     const inside = Math.min(x, 1 - x, y, 1 - y);
     const occluded = p.occludedTrust * smoothstep(0, p.insideMargin, inside) * smoothstep(p.occludedVisibility[0], p.occludedVisibility[1], vis(i));
     return Math.max(smoothstep(lo, hi, vis(i)), occluded) * (1 - smoothstep(p.offFrame[0], p.offFrame[1], outside));
+  };
+
+  // Poignet cache par la tete (0..1) : voir napeElbowUp.
+  const flatGap = (a, b) => Math.hypot(((a[0] - b[0]) * view.w) / view.h, a[1] - b[1]);
+  const flatWidth = Math.max(1e-3, flatGap(body[J.shoulderL], body[J.shoulderR]));
+  const crossing = [[J.wristL, J.elbowL, -1], [J.wristR, J.elbowR, 1]].map(([wrist, elbow, towards]) => {
+    const middle = (body[J.shoulderL][0] + body[J.shoulderR][0]) / 2;
+    const facing = Math.sign(body[J.shoulderL][0] - body[J.shoulderR][0]) || 1;
+    const past = ((body[wrist][0] - middle) * towards * facing * view.w) / view.h / flatWidth;
+    const below = (body[wrist][1] - (body[J.shoulderL][1] + body[J.shoulderR][1]) / 2) / flatWidth;
+    const inside = Math.min(body[wrist][0], 1 - body[wrist][0], 1 - body[wrist][1]);
+    return smoothstep(...p.crossedPast, past) * smoothstep(0, 0.15, below) * smoothstep(0, p.insideMargin, inside)
+      * smoothstep(...p.crossedVisibility, Math.min(vis(wrist), vis(elbow)));
+  });
+  const crossedTrust = Math.min(...crossing);
+  const behindNape = (side, elbowIndex, wristIndex) => {
+    const raised = (body[side === 0 ? J.shoulderL : J.shoulderR][1] - body[elbowIndex][1]) / flatWidth;
+    const away = flatGap(body[wristIndex], body[J.nose]) / flatWidth;
+    return smoothstep(...p.napeElbowVisibility, vis(elbowIndex)) * smoothstep(...p.napeElbowUp, raised) * (1 - smoothstep(...p.napeReach, away));
+  };
+
+  // Coude leve (0..1), meme sorti par le haut : voir raisedElbowUp.
+  const raisedElbow = (side, elbowIndex) => {
+    const [x, y] = body[elbowIndex];
+    const raised = (body[side === 0 ? J.shoulderL : J.shoulderR][1] - y) / flatWidth;
+    return smoothstep(...p.raisedVisibility, vis(elbowIndex)) * smoothstep(...p.raisedElbowUp, raised) * (1 - smoothstep(...p.offFrame, Math.max(0, -x, x - 1)));
   };
 
   // Hanches : melange progressif entre la position mesuree et une position estimee sous les epaules.
@@ -528,8 +633,9 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
       // Le poignet est juge seul : main levee dans l'image avec le coude hors champ, c'est le cas courant
       // devant une webcam. Le coude manquant est alors deduit de l'epaule et du poignet (bras plie vers
       // le bas et l'exterieur) ; sans poignet non plus, le bras pend le long du corps.
-      const elbowWeight = confidence(elbowIndex, p.elbowVisibility);
-      const wristWeight = confidence(wristIndex, p.limbVisibility);
+      const hiddenTrust = Math.max(behindNape(side, elbowIndex, wristIndex), crossedTrust);
+      const elbowWeight = Math.max(confidence(elbowIndex, p.elbowVisibility), hiddenTrust, raisedElbow(side, elbowIndex));
+      const wristWeight = Math.max(confidence(wristIndex, p.limbVisibility), hiddenTrust);
       const handWeight = wristWeight * Math.min(confidence(pinkyIndex, p.limbVisibility), confidence(indexIndex, p.limbVisibility));
       const hanging = add(shoulder, mul(down, upper));
       const wristMeasured = wristWeight > 0 ? point(wristIndex) : null;
@@ -537,7 +643,14 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
         ? mix(hanging, bendElbow(shoulder, wristMeasured, upper, lower, normalize(add(down, mul(outward, 0.6)))), wristWeight)
         : hanging;
       let elbow = elbowWeight > 0 ? mix(deduced, point(elbowIndex), elbowWeight) : deduced;
-      const forearmDir = normalize(sub(elbow, shoulder));
+      // Avant-bras invente (poignet hors de l'image) : dans l'axe du bras, mais jamais pointe vers la camera, ou la perspective
+      // en ferait une patte geante devant le ventre.
+      const upperDir = normalize(sub(elbow, shoulder));
+      const along = normalize([upperDir[0], upperDir[1], Math.min(0, upperDir[2])], down);
+      const aimed = sub(point(wristIndex), point(elbowIndex));
+      const aimTrust = Math.max(smoothstep(...p.aimVisibility, vis(elbowIndex)) * confidence(elbowIndex, p.elbowVisibility), raisedElbow(side, elbowIndex))
+        * smoothstep(...p.aimLength, Math.hypot(aimed[0], aimed[1]) / lower);
+      const forearmDir = normalize(mix(along, normalize([aimed[0], aimed[1], Math.min(0, aimed[2])], along), aimTrust), along);
       let wrist = wristMeasured ? mix(add(elbow, mul(forearmDir, lower)), wristMeasured, wristWeight) : add(elbow, mul(forearmDir, lower));
       // Direction de la main : poignet -> milieu index/auriculaire, sinon dans le prolongement de l'avant-bras.
       const alongForearm = normalize(sub(wrist, elbow), forearmDir);
@@ -557,6 +670,7 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
       // direction des doigts, elle fixe la rotation de la main (paume ou dos vers la camera).
       let thumb = null;
       let curls = null;
+      let splay = null;
       let handAhead = null;
       let handAheadSize = null;
       let handAheadPose = null;
@@ -580,6 +694,7 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
         const tracked = handPose(lm, view, depth, p, handDir, outward);
         thumb = tracked.thumb;
         curls = tracked.curls;
+        splay = tracked.splay;
         wrist = tracked.wrist;
         // Coude cache ou douteux : deduit de la vraie main, meme si le poignet du corps est invisible.
         if (elbowWeight < 1) {
@@ -590,11 +705,15 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
         hand = clamp(tracked.palm * p.palmReach, handBase * p.handMin, handBase * p.handMax);
       }
       return {
+        // Part du bras que rien ne montre (0 vu, 1 entierement deduit).
+        hidden: lm ? 0 : 1 - Math.max(elbowWeight, wristWeight),
         outward, shoulder, elbow, wrist, tip: add(wrist, mul(handDir, hand)), hasElbow: elbowWeight > 0.5, hasWrist: wristWeight > 0.5 || Boolean(lm),
         // `mirrored` : main gauche de la personne (le maillage, modele sur une main droite, est retourne).
         thumb, mirrored: side === 0,
         // Repli des doigts de la main suivie (voir fingerCurls) ; null sans main suivie.
         curls,
+        // Ecartement des doigts (voir fingerSplay) ; null sans main suivie.
+        splay,
         // Avance de la main suivie sur le plan du visage (cm, > 0 = devant la tete, < 0 = derriere) ; null sans main suivie.
         handAhead,
         // Les deux indices dont `handAhead` est tire (diagnostic) : taille de la main, modele du corps.
@@ -602,7 +721,11 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
       };
     }
   );
-  return { scale, shoulderWidth, shoulderMid, hipMid, hipsKnown, arms };
+  // Hauteur des oreilles au-dessus des epaules, en largeurs d'epaules (voir shoulder-shrug.js) ; tete non suivie : inconnue.
+  const neck = p.rootAtShoulders ? null : ((body[J.shoulderL][1] + body[J.shoulderR][1] - body[J.earL][1] - body[J.earR][1]) / 2) / flatWidth;
+  // Hauteur des epaules a l'image, meme unite : un haussement la fait monter, une tete qui descend non.
+  const height = neck === null ? null : -(body[J.shoulderL][1] + body[J.shoulderR][1]) / 2 / flatWidth;
+  return { scale, shoulderWidth, shoulderMid, hipMid, hipsKnown, neck, height, flatWidth, arms };
 }
 
 /**
@@ -610,6 +733,9 @@ export function solveBody(body, view, headDepth, options = {}, hands = null) {
  * precedent, ou si les membres changent de mode (visible / hors champ), il est repris tel quel.
  */
 const SCALE_SLOWDOWN = 0.15;
+// Une carrure est toujours mesuree trop petite (de profil, de dos, bras en l'air), presque jamais trop grande : elle
+// grandit vite et retrecit bien plus lentement.
+const SCALE_SHRINK = 0.03;
 // Glissade d'un bras qui change de source (main perdue ou retrouvee, attribution corrigee) : duree (s),
 // constante de temps au depart (s), et ecart du poignet (cm, a l'echelle 1) qui la declenche.
 const GLIDE_SECONDS = 0.45;
@@ -626,11 +752,12 @@ function settleThumb(old, arm, dt) {
 export function blendSkeleton(prev, next, k, dt = 0) {
   if (!prev || !next) return next;
   const mixAll = (a, b) => mix(a, b, k);
+  const steady = (a, b) => a + (b - a) * k * SCALE_SLOWDOWN * (b < a ? SCALE_SHRINK : 1);
   return {
     ...next,
     // La carrure d'une personne ne change pas d'une image a l'autre : echelle lissee bien plus fort (sinon le corps "respire").
-    scale: prev.scale + (next.scale - prev.scale) * k * SCALE_SLOWDOWN,
-    shoulderWidth: prev.shoulderWidth + (next.shoulderWidth - prev.shoulderWidth) * k * SCALE_SLOWDOWN,
+    scale: steady(prev.scale, next.scale),
+    shoulderWidth: steady(prev.shoulderWidth, next.shoulderWidth),
     shoulderMid: mixAll(prev.shoulderMid, next.shoulderMid),
     hipMid: mixAll(prev.hipMid, next.hipMid),
     arms: next.arms.map((arm, i) => {

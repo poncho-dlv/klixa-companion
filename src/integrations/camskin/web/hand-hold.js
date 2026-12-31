@@ -9,6 +9,13 @@ import { BODY_JOINT, bodyScale } from './body-rig.js';
 const DEFAULTS = {
   // Duree maximale du maintien (s).
   seconds: 2,
+  // Une main a peine apparue peut etre inventee : elle n'est tenue que selon le temps ou elle a ete suivie
+  // (`first` s, plus `perTracked` s par seconde de suivi). Tenue 2 s, une fausse main d'une image levait un bras.
+  first: 0.12,
+  perTracked: 2,
+  // Retrouvee apres plus de `gap` s sans suivi et a plus de `jump` de sa place : c'est une autre main, a croire de nouveau.
+  gap: 0.15,
+  jump: 0.12,
   // Visibilite minimale d'un point du corps pour qu'il serve de preuve.
   visibility: 0.5,
   // Le poignet du corps, bien vu, a cette distance de la main maintenue : le bras est ailleurs.
@@ -44,7 +51,11 @@ export function createHandHold(options = {}) {
     track(slot, wrist, points, time) {
       const mid = shoulderMid(points);
       const elbow = seen(points, SIDE[slot].elbow) && mid ? [points[SIDE[slot].elbow][0] - mid[0], points[SIDE[slot].elbow][1] - mid[1]] : null;
-      held[slot] = { wrist: [wrist[0], wrist[1]], mid, elbow, until: time + p.seconds };
+      const last = held[slot];
+      const back = last && time - last.at > p.gap ? this.wrist(slot, points) : null;
+      const other = back && Math.hypot(wrist[0] - back[0], wrist[1] - back[1]) > p.jump * bodyScale(points);
+      const since = last && !other ? last.since : time;
+      held[slot] = { wrist: [wrist[0], wrist[1]], mid, elbow, since, at: time, until: time + Math.min(p.seconds, p.first + p.perTracked * (time - since)) };
     },
     /**
      * La main du bras `slot` n'est plus suivie : faut-il la maintenir ? Non si rien n'a ete suivi, si le

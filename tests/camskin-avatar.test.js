@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { behindHead, elbowPole, handTarget, isMisread, mapBones, withinReach, wristTarget } from '../src/integrations/camskin/web/avatar-rig.js';
+import { behindHead, clavicleLift, elbowPole, handTarget, isMisread, mapBones, withinReach, wristTarget } from '../src/integrations/camskin/web/avatar-rig.js';
 import { assignHands } from '../src/integrations/camskin/web/hand-assign.js';
 import { blendSkeleton } from '../src/integrations/camskin/web/body-rig.js';
 import { normalizeSkinManifest } from '../src/integrations/camskin/web/skin-manifest.js';
@@ -16,7 +16,9 @@ test('avatar : une main sur le visage arrive sur le visage du modèle, quelles q
 });
 
 test('avatar : devant le buste, la main garde sa place par rapport au buste (bras croisés)', () => {
-  near(wristTarget([-15, -18, -50], user, model), [-22.5, -27, -45]);
+  // Sur l'image, à la même part de la largeur du buste : 18 cm vus à la distance du buste, soit 27 sur ce modèle.
+  const [x, y, z] = wristTarget([-15, -18, -50], user, model);
+  near([(x * -60) / z, (y * -60) / z, z], [-27, -32.4, -45]);
 });
 
 test('avatar : bras écarté, même geste à l’échelle du bras du modèle, sans saut entre les zones', () => {
@@ -65,8 +67,25 @@ test('avatar : main retournée seulement dans le sens où la lecture se trompe',
   }
 });
 
+test('avatar : une main vue par la caméra garde sa place à l’image, même si le modèle a les épaules plus basses', () => {
+  const low = { ...model, shoulder: [30, -14, -60], middle: [0, -14, -60] };
+  const at = ([x, y, z]) => [x / z, y / z];
+  for (const wrist of [[45, 5, -50], [30, -15, -40], [10, -20, -45]]) near(at(wristTarget(wrist, { ...user, seen: 1 }, low)), at(wrist), 1e-6);
+  // Contre la tête, c'est toujours l'endroit équivalent de la tête du modèle.
+  near(wristTarget([5.5, 25, -45], { ...user, seen: 1 }, low), [11, 35, -55]);
+});
+
+test('avatar : sur les oreilles la patte s’écarte des yeux, pas pour boire ni pour un cœur', () => {
+  const middle = (wrist, tip) => { const w = handTarget(wrist, tip, user, model, 18); return w[0] + 9 * (tip[0] - wrist[0]) / Math.hypot(...tip.map((c, i) => c - wrist[i])); };
+  // Main verticale contre l'oreille (un rayon de tête à côté du centre) : au-delà du rayon du modèle.
+  assert.ok(middle([11, 16, -45], [11, 34, -45]) > 22 * 1.3);
+  assert.ok(middle([-11, 16, -45], [-11, 34, -45]) < -22 * 1.3);
+  // Doigts vers la bouche : la main reste où elle est.
+  near([middle([18, 25, -45], [2, 25, -45])], [20]);
+});
+
 test('avatar : une cible trop loin est ramenée dans l’allonge du bras', () => {
-  near(withinReach([0, 0, 0], [100, 0, 0], 40), [39.4, 0, 0]);
+  near(withinReach([0, 0, 0], [100, 0, 0], 40), [39.8, 0, 0]);
   near(withinReach([0, 0, 0], [10, 0, 0], 40), [10, 0, 0]);
 });
 
@@ -146,4 +165,15 @@ test('avatar : le coude suit celui de la personne, jamais vers l’intérieur du
   // Coude lu vers l’intérieur : cette part est retirée.
   const inside = elbowPole({ shoulder: [0, 0, 0], wrist: [0, 0, 30], elbow: [-15, -15, 15], outward });
   near(inside, [0, -1, 0]);
+});
+
+test('avatar : l’épaule monte avec le bras levé, jamais bras le long du corps', () => {
+  const at = (deg) => clavicleLift([Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI) / 180), 0]);
+  assert.equal(at(0), 0);
+  assert.equal(at(30), 0);
+  assert.ok(Math.abs(at(90) - 20) < 1e-6);
+  assert.equal(at(175), 28);
+  // Même levée vers l’avant que sur le côté, et un coude confondu avec l’épaule ne casse rien.
+  assert.ok(Math.abs(clavicleLift([0, 0, 25]) - 20) < 1e-6);
+  assert.equal(clavicleLift([0, 0, 0]), 0);
 });

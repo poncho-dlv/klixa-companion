@@ -98,7 +98,7 @@ export async function createFaceEngine() {
   let lastMediaTime = -1;
   // Derniere trame de visage valide : sert de base quand le visage sort du champ mais que le corps reste visible.
   let lastFace = null;
-  const bodyFilter = createBodyFilter();
+  const bodyFilter = createBodyFilter({ brisk: [BODY_JOINT.earL, BODY_JOINT.earR, BODY_JOINT.shoulderL, BODY_JOINT.shoulderR] });
   // Mains : [gauche, droite] de la personne, 21 points filtres chacune (profondeur relative moins bruitee que celle du corps).
   const handFilters = [0, 1].map(() => createBodyFilter({ zMinCutoff: 1, zBeta: 8 }));
   let lastHands = null;

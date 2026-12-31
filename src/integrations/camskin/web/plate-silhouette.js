@@ -81,6 +81,35 @@ export function differenceMask(frame, plate, out, threshold = DEFAULTS.threshold
   return out.length ? changed / out.length : 0;
 }
 
+// Contours du decor : ecart de luminosite minimal entre deux points voisins (0..255), et rapport accepte
+// entre ce contour et celui de l'image (l'exposition de la camera change).
+const EDGE_MIN = 24;
+const EDGE_RATIO = [0.4, 2.5];
+const luma = (pixels, p) => 0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2];
+
+/**
+ * Part des contours du decor encore reconnaissables dans l'image (0..1) : proche de 0 quand une main bouche
+ * l'objectif, meme si par hasard des points ont la couleur du decor. 1 pour un decor sans aucun contour
+ * (rien a en conclure).
+ */
+export function decorSeen(frame, plate, width, height) {
+  let edges = 0;
+  let kept = 0;
+  for (let y = 0; y < height - 1; y++) {
+    for (let x = 0; x < width - 1; x++) {
+      const p = (y * width + x) * 4;
+      for (const next of [p + 4, p + width * 4]) {
+        const reference = luma(plate, next) - luma(plate, p);
+        if (Math.abs(reference) < EDGE_MIN) continue;
+        edges++;
+        const ratio = (luma(frame, next) - luma(frame, p)) / reference;
+        if (ratio >= EDGE_RATIO[0] && ratio <= EDGE_RATIO[1]) kept++;
+      }
+    }
+  }
+  return edges ? kept / edges : 1;
+}
+
 // Plus longue suite de points « personne » d'une ligne, petits trous toleres : [debut, fin] ou null.
 function longestRun(mask, width, row, maxGap) {
   let best = null;
@@ -167,7 +196,8 @@ export function createPlateSilhouette({ sample, options = {} }) {
   let plate = null; // { pixels, width, height }
   let mask = new Uint8Array(0);
   let smooth = null;
-  const last = { coverage: 0, found: false, at: 0, gains: NO_GAIN };
+  const maxCoverage = options.maxCoverage ?? DEFAULTS.maxCoverage;
+  const last = { coverage: 0, found: false, at: 0, gains: NO_GAIN, decor: 1 };
 
   return {
     /** Decor vide de reference ; `null` l'oublie. */
@@ -189,7 +219,8 @@ export function createPlateSilhouette({ sample, options = {} }) {
       const pixels = sample(frame, plate.width, plate.height);
       last.gains = estimateDrift(pixels, plate.pixels, plate.width, plate.height);
       last.coverage = differenceMask(pixels, plate.pixels, mask, options.threshold, last.gains);
-      const torso = last.coverage <= (options.maxCoverage ?? DEFAULTS.maxCoverage) ? torsoFromMask(mask, plate.width, plate.height, options) : null;
+      last.decor = decorSeen(pixels, plate.pixels, plate.width, plate.height);
+      const torso = last.coverage <= maxCoverage ? torsoFromMask(mask, plate.width, plate.height, options) : null;
       if (!torso) {
         smooth = null;
         return null;
@@ -200,9 +231,12 @@ export function createPlateSilhouette({ sample, options = {} }) {
       last.found = true;
       return smooth;
     },
-    /** Diagnostic de la derniere mesure : part de l'image changee, buste trouve ou non. */
+    /**
+     * Derniere mesure : part de l'image changee, buste trouve ou non, part du decor reconnaissable, et
+     * `filled` : quelque chose remplit l'image (buste debout ou objectif bouche).
+     */
     info() {
-      return { coverage: last.coverage, found: last.found, gains: last.gains };
+      return { coverage: last.coverage, found: last.found, gains: last.gains, decor: last.decor, filled: last.found || last.coverage > maxCoverage };
     },
     /** Masque de la derniere mesure (affichage de diagnostic), ou null si elle date de plus de maxAgeMs. */
     mask(maxAgeMs = 250) {

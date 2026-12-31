@@ -103,10 +103,103 @@ pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS
 - **Points cachés** : le modèle du corps les invente ; sous 0,35 de visibilité ils ne comptent pas.
 - **Tête hors champ** : le torse devient la racine (`shoulderDepth`) ; debout, sans épaules, il est
   retrouvé par différence avec le décor (`plate-silhouette.js`).
+- **Main sur l'objectif** (`lens-cover.js`) : l'image entière diffère du décor, comme un buste debout. Le
+  buste n'est déduit que si la tête est sortie par le haut de l'image ; sinon le modèle garde sa dernière
+  place jusqu'au retour du visage, et la patte du même côté se colle à la caméra (`face.cover`,
+  `coverLens` dans `avatar3d.js`). La main est reconnue à sa paume, qui grossit juste avant ; sans main
+  approchée (lumière éteinte), aucun geste. Sans décor photographié, rien de tout cela n'agit.
 - **Toute personne, tout modèle** : les distances de reconnaissance des mains sont rapportées à la
   largeur d'épaules (`bodyScale`) et ce qui est propre à un modèle reste dans son manifeste. Vérifier
   tout changement sur le dragon ET la grenouille.
 - **Diagnostic** : case « Points » (tracés, vue de la caméra, « Enregistrer 10 s de suivi »).
+
+**Épaules de l'avatar** (`clavicleLift`, `poseClavicles`) : passé 30° de levée du bras, la clavicule prend un tiers du
+mouvement (rythme scapulo-huméral, arXiv 1612.07353), bornée à 28°. La cible de la main est calculée AVANT cette
+levée : seuls l'épaule et le coude bougent, la main reste au même endroit. Écarté après mesure sur 38 captures CMU : une
+règle apprise pour le coude caché (rien de mieux main visible devant la webcam) ; les captures CMU ne disent rien des
+clavicules, leur squelette ne les mesure pas.
+
+**Essai guidé sur webcam (2026-12-31, 9 gestes, deux modèles)**, défauts corrigés :
+
+- **Mains sur la nuque** (`napeElbowUp`, `body-rig.js`) : la tête cache les poignets (visibilité 0) mais leur position est
+  bonne ; gardés si le coude est monté et le poignet contre la tête. Avant, les bras s'ouvraient sur les côtés.
+- **Bras croisés** (`crossedVisibility`) : poignets cachés par l'autre bras gardés si les DEUX ont passé le milieu du
+  buste. Portée du veto de `hand-assign.js` portée à 1,3 (7 810 mains sûres relevées : 4 erreurs, contre 3 à 1,1).
+- **Suivi bloqué** plus de 0,5 s (`stall`) : ce temps ne compte pas dans les délais de `lens-cover.js`.
+- **De profil** : l'écart des épaules et des yeux fond à l'image, ce n'est pas un éloignement. La carrure est mesurée en
+  3D (`shoulderDepth`, `shoulderSpan`), la distance garde sa dernière valeur fiable, et la taille d'une main est
+  rapportée au plus grand écart des yeux des 3 dernières secondes. Avant : modèle rétréci, patte sur l'objectif à tort.
+- **Debout, tête sortie** (`standing`, `lens-cover.js`) : épaules collées ou à plus de 10 % au-dessus de l'image =
+  inventées ; la silhouette ou le dernier buste crédible les remplace. Avant, modèle minuscule ou disparu.
+- **Sauts de main** (`paceWrist`, `paceTurn`, `avatar3d.js`) : une main qui apparaît ou disparaît du suivi fait le
+  trajet, à 9 longueurs de bras par seconde au plus ; sous cette vitesse, aucun retard. À vérifier sur les os affichés,
+  pas sur `armsOnImage` (qui donne la main visée).
+- **Bras inventés** : debout, un bras au poignet non vu pend (`withoutGuessedArms`) ; un avant-bras deviné ne pointe
+  jamais vers la caméra (`body-rig.js`). Avant, patte géante devant le ventre.
+- **Ailes** (`wing-spring.js`) : ressort amorti qui suit la position du buste, jamais son accélération (bruit).
+
+**Vidéos de 24 gestes, debout et assis (2026-12-31)** : rejouées sur les deux modèles, plus sept variantes simulées
+(miroir, épaules larges ou étroites, bras longs ou courts, personne loin, suivi deux fois plus lent). Écart d'angle avec la
+personne, médiane et 90e centile : bras 12,2 et 21,7° puis 9,4 et 18,2° ; avant-bras 8,8 et 20,4° puis 7,1 et 16,3°
+(8,5 et 16,6° ; 6,4 et 15,0° après les règles « après le deuxième essai » ci-dessous).
+Pas encore essayé avec une autre vraie personne.
+
+- **Place de la main** (`wristTarget`, `avatar-rig.js`) : une main vue par la caméra vise sa propre place à l'image, sauf
+  contre la tête (endroit équivalent de la tête du modèle). Rapportée aux épaules du modèle, plus basses, elle arrivait 8 à
+  13 cm trop bas. Écart médian à l'écran, en largeurs d'épaules : 0,26 puis 0,05 (dragon) et 0,08 (grenouille). C'est CET
+  écart qu'il faut suivre : l'angle des bras s'améliorait sans que la personne filmée ne voie de progrès. Il se paie de
+  2° de plus sur l'angle des bras. Bras tendu ou main non vue : ancienne règle (`transpose`, `armLength`).
+- **Oreilles** (`besideHead`) : la patte s'écarte des yeux si les doigts aussi restent sur le côté (pas pour boire).
+- **Bras tendus** (`armStraightness`, `straighten`) : tendu chez la personne, tendu chez le modèle.
+- **Mains jointes** (`joinHands`, `facingPalms`) : quand elles se touchent, leur écart compte plus que leur place sur le
+  corps ; pour applaudir, les paumes se font face (vues par la tranche, elles étaient lues vers la caméra).
+- **Bras mal vus** (`body-rig.js`) : un coude au-dessus de l'épaule est cru même à peine visible (`raisedElbowUp`) ;
+  poignet hors de l'image, l'avant-bras garde la direction lue (`aimVisibility`) ; bras entièrement caché, il pend (`hidden`).
+- **Buste** (`torsoTurn`) : la pente des épaules est ignorée de profil, le côté est conservé de dos. La carrure et la
+  distance se corrigent vite dans le sens crédible, lentement dans l'autre (`SCALE_SHRINK`, `paceDepth`).
+- **Haussement d'épaules** (`shoulder-shrug.js`) : le cou raccourcit ET les épaules montent, par rapport aux dernières secondes.
+  L'un sans l'autre est une tête qui descend ou un corps qui se redresse ; une carrure qui change à l'image (la personne
+  approche) fait reprendre les repères. Clavicule courte (grenouille) : l'épaule entière monte, tourner l'os ne se voit pas.
+- **Fausses mains** (`isGhost`, `isDouble`, `hand-assign.js`) : inventées sur le col, la même vue deux fois, ou petit objet loin
+  des deux poignets (vu en direct, tenu 6 s). Une main
+  n'est maintenue que selon le temps où elle a été suivie, et pas si elle réapparaît ailleurs (`hand-hold.js`).
+- **Épaules inventées visage visible** (`withSoundBody`, `lens-cover.js`) : le dernier corps crédible suit la tête, 1,5 s
+  au plus ; les épaules sont crues de nouveau quand l'écart est presque complet (`settled`).
+
+Après le deuxième essai en direct (gestes nommés par la personne filmée, corrigés au rejeu) :
+
+- **Main sur l'oreille** (`onEar`) : le modèle des mains y lit une paume ouverte vers la caméra 97 % du temps. La patte est
+  plaquée contre le côté de la tête, vue par la tranche.
+- **Applaudir** (`facingPalms().contact`, `pressPalms`) : au claquement, les doigts se touchent mais les poignets sont encore lus
+  à 0,9 longueur de main. Les paumes sont donc amenées au contact, à l'épaisseur des mains du modèle près (`palmDepth`).
+- **Mains sur les hanches** (`akimbo`) : bras et avant-bras dans les directions de la personne, main sur le côté du buste. La
+  rotation du coude n'est prise qu'à moitié par le bras (`UPPER_TWIST`), sinon l'épaule se refermait vers l'intérieur.
+- **Bras croisés** (`crossedArms`, `crossArms`) : reconnus aux poignets qui se dépassent, ce qu'aucun autre geste filmé ne fait ;
+  coudes avancés jusqu'au ventre, avant-bras superposés, main vue sur l'autre bras. L'écart à l'écran y augmente exprès.
+- **Bouche** (`mouth-motion.js`) : en parole rapide la mâchoire restait ouverte aux trois quarts, bloquée au maximum 20 % du
+  temps. Les variations rapides sont amplifiées autour de l'ouverture moyenne ; une bouche tenue ouverte ne change pas.
+- **Mains devant les yeux** (`hidden-face.js`) : le modèle du visage en devine un, 1,25 à 1,6 fois trop gros, penché ou bouche
+  ouverte, et tout le modèle grossissait. Repère : écart des yeux / écart des épaules, propre à la personne (5 % de variation
+  sans main sur les 24 gestes). Tant qu'une main cache le visage et que ce rapport dépasse 1,25, ou que le visage est perdu,
+  la tête garde sa dernière pose sûre et suit les épaules.
+- **Main restée du geste précédent** (`leftover`, `lens-cover.js`) : après un objectif bouché, une main encore géante est un reste
+  du suivi. Elle doit redescendre avant de pouvoir le reboucher (la patte réapparaissait quand on se tournait).
+- **Mains sur les oreilles, suite** (`onEar`, `led`) : une fois posées, des doigts penchés vers la tête ne les en décollent plus,
+  et de l'oreille à la nuque la patte passe par le côté de la tête, jamais devant les yeux.
+- **Haussement, retard** : deux lissages s'ajoutaient. Hauteur des épaules et des oreilles à 6 Hz fixes (`brisk`,
+  `createBodyFilter` : 0 à 10 ms au lieu de 30 à 50) et `SHRUG_TAU` 0,04 s au lieu de 0,12 s sur la clavicule.
+- **Haussements enchaînés** (`QUICK_*`, `shoulder-shrug.js`) : à deux ou trois par seconde le modèle de pose n'en rend plus que
+  0,02 largeur d'épaules. Leur variation brève est amplifiée, seulement si le cou raccourcit et que les épaules montent ensemble.
+- **Yeux ou oreilles** (`onEyes`, `watchEars`) : une main nettement en dedans du bord de la tête annule la pose « oreille » de
+  l'autre. La tolérance de passage vers la nuque ne vaut qu'après 0,5 s posé sur l'oreille.
+- **Doigts écartés** (`fingerSplay`) : le suivi des doigts est juste, le modèle ne savait que les plier. Écartement pris depuis le
+  majeur, ce qui annule l'axe de la main ; patte à trois doigts : le dernier suit l'annulaire et l'auriculaire.
+- **Se tourner n'est pas se lever** (`leftByTop`, `lens-cover.js`) : un visage qui saute vers le haut n'est cru que si les
+  épaules montent aussi ; le modèle partait au-dessus de l'image pendant 2 s. Vérifié par un test, pas encore en direct.
+
+Écartés sur mesure : os de torsion d'avant-bras (moitié de la torsion par articulation, au plus 55° dans 90 % des
+images, soit environ 11 % de finesse perdue), dos qui se penche (la tête, plus près, cache le buste). Le foulard n'a pas
+d'os : inertie impossible sans refaire le modèle.
 
 ### Installation et OBS
 

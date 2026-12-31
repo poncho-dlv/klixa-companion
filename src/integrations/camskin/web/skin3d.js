@@ -8,9 +8,10 @@
 import * as THREE from '/vendor-three/three.module.js';
 import { GLTFLoader } from '/vendor-three-addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from '/vendor-three-addons/environments/RoomEnvironment.js';
-import { solveBody, solveArms, shoulderDepth, blendSkeleton, segmentFrame, limbFrame, handFrame, torsoFrame, clearTorso, limbClearance } from './body-rig.js';
+import { solveBody, solveArms, paceDepth, shoulderDepth, blendSkeleton, segmentFrame, limbFrame, handFrame, torsoFrame, clearTorso, limbClearance } from './body-rig.js';
 import { createAvatar } from './avatar3d.js';
 import { createExpressionRest } from './expression-rest.js';
+import { createMouthMotion } from './mouth-motion.js';
 import { BLEND_NAMES, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, isBlendName } from './skin-manifest.js';
 
 const FOV = 63;
@@ -535,20 +536,39 @@ export function createSkin3DRenderer({ canvas } = {}) {
   }
 
   // Squelette de la personne pour cette image, lisse ; null si ses epaules ne sont pas vues.
+  // Tete par rapport au milieu des epaules au dernier visage suivi : quand il se perd, elle suit le corps.
+  const lastHead = new THREE.Vector3();
+  let lastHeadKnown = false;
+  const HEAD_FOLLOW_TAU = 0.12;
+
   function measureSkeleton(face, spec, dt) {
     const view = { w: face.w, h: face.h };
     const rooted = Boolean(face.handsOnly);
-    const depth = rooted ? (face.body ? shoulderDepth(face.body, view, anchor.span, FOV) : null) : -pose.position.z;
+    const lastDepth = skeleton ? -skeleton.shoulderMid[2] : null;
+    const depth = rooted ? (face.body ? paceDepth(shoulderDepth(face.body, view, anchor.span, FOV, lastDepth), lastDepth, dt) : null) : -pose.position.z;
     const raw = face.body && depth !== null
       ? solveBody(face.body, view, depth, {
         fov: FOV, depthGain: spec.depthGain, restShoulder: spec.restShoulder, shoulderSpread: spec.shoulderSpread, lengths: spec.lengths, ...handOptions(spec),
-        eyeSpan: face.u > 0 && face.w > 0 ? face.u / face.w : 0, rootAtShoulders: rooted
+        eyeSpan: face.u > 0 && face.w > 0 ? face.u / face.w : 0, rootAtShoulders: rooted,
+        shoulderBehind: face.lost && !rooted && lastHeadKnown ? lastHead.z : null
       }, face.hands ?? null)
       : null;
     if (!raw) return null;
     skeleton = blendSkeleton(skeleton, raw, smoothingFactor(dt, BODY_TAU), dt);
     if (rooted) followTorso(skeleton, dt);
-    else rememberAnchor(skeleton, spec, dt);
+    else if (face.lost && lastHeadKnown) {
+      const k = smoothingFactor(dt, HEAD_FOLLOW_TAU);
+      pose.position.x += (skeleton.shoulderMid[0] + lastHead.x - pose.position.x) * k;
+      pose.position.y += (skeleton.shoulderMid[1] + lastHead.y - pose.position.y) * k;
+      head.matrix.compose(pose.position, pose.quaternion, pose.scale);
+      head.matrixWorldNeedsUpdate = true;
+    } else {
+      rememberAnchor(skeleton, spec, dt);
+      if (!face.lost) {
+        lastHead.copy(pose.position).sub(target.scale.fromArray(skeleton.shoulderMid));
+        lastHeadKnown = true;
+      }
+    }
     return skeleton;
   }
 
@@ -569,7 +589,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       }) };
     }
     entry.root.visible = Boolean(sk);
-    shownArms = sk ? entry.avatar.update(sk, pose, dt) : null;
+    shownArms = sk ? entry.avatar.update(sk, pose, dt, face.cover ?? null, Boolean(face.lost)) : null;
   }
 
   function updateBody(entry, face, dt) {
@@ -835,9 +855,10 @@ export function createSkin3DRenderer({ canvas } = {}) {
   }
 
   const axisQuat = new THREE.Quaternion();
+  const mouthMotion = createMouthMotion();
   const gazeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const gazeQuat = new THREE.Quaternion();
-  function animate(entry, blend, k, kFast, lip) {
+  function animate(entry, blend, k, kFast, lip, dt) {
     // Lissage de tous les blendshapes une seule fois par image (morph targets, machoire, regard).
     for (const name of BLEND_NAMES) {
       const factor = FAST_BLENDS.has(name) ? kFast : k;
@@ -853,7 +874,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
     }
     const jaw = entry.manifest.jaw;
     if (jaw && entry.jawNode) {
-      axisQuat.setFromAxisAngle(v(jaw.axis).normalize(), jawAngle(blendNow.jawOpen, jaw, lipNow));
+      axisQuat.setFromAxisAngle(v(jaw.axis).normalize(), jawAngle(blendNow.jawOpen, jaw, lipNow, (open) => mouthMotion.step(open, dt)));
       entry.jawNode.quaternion.copy(entry.jawRest).multiply(axisQuat);
     }
     for (const eye of entry.eyes) {
@@ -884,13 +905,14 @@ export function createSkin3DRenderer({ canvas } = {}) {
       if (!face.lost) smoothPose(face.pose, dt, poseHoldWeight(face.blend, entry.manifest.stabilize));
       if (entry.avatar) updateAvatar(entry, face, dt);
       else updateBody(entry, face, dt);
-      animate(entry, face.blend && !face.lost ? expressionRest.update(face.blend, dt) : {}, smoothingFactor(dt, BLEND_TAU), smoothingFactor(dt, FAST_TAU), face.lip);
+      animate(entry, face.blend && !face.lost ? expressionRest.update(face.blend, dt) : {}, smoothingFactor(dt, BLEND_TAU), smoothingFactor(dt, FAST_TAU), face.lip, dt);
       renderer.render(scene, camera);
       return true;
     },
     /** Efface l'image et oublie la pose (le prochain visage repart sans lissage). */
     clear() {
       hasPose = false;
+      lastHeadKnown = false;
       clean.valid = false;
       hideBody(active);
       renderer.clear();

@@ -285,13 +285,13 @@ const JAW_DEADZONE = 0.05;
  * Angle (radians) de la machoire. L'ouverture est la plus grande de deux mesures : le blendshape
  * `jawOpen` (x `jaw.gain`, peu sensible aux petites ouvertures : en parole il depasse rarement
  * 0,3-0,4) et l'ecart reel des levres `lip` (x `jaw.lipGain`, plus lineaire). `jaw.curve` < 1
- * amplifie les faibles ouvertures.
+ * amplifie les faibles ouvertures. `shape` : retouche de l'ouverture avant la courbe (voir mouth-motion.js).
  */
-export function jawAngle(jawOpen, jaw, lip = 0) {
+export function jawAngle(jawOpen, jaw, lip = 0, shape = (open) => open) {
   if (!jaw) return 0;
   const fromBlend = (Math.max(0, (jawOpen ?? 0) - JAW_DEADZONE) / (1 - JAW_DEADZONE)) * (jaw.gain ?? 1);
   const fromLip = Math.max(0, (lip ?? 0) - LIP_DEADZONE) * (jaw.lipGain ?? 0);
-  const open = clamp(Math.max(fromBlend, fromLip), 0, 1);
+  const open = clamp(shape(Math.max(fromBlend, fromLip)), 0, 1);
   return (open ** (jaw.curve ?? 1) * jaw.maxAngleDeg * Math.PI) / 180;
 }
 
