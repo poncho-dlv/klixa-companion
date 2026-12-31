@@ -5,12 +5,12 @@ Tete en UN maillage continu, dessine coupe par coupe puis lisse par subdivision 
 rangees de dents, langue), machoire sur un os, reliefs modeles par deplacement, couleur peinte par sommet
 et cles de forme nommees comme les blendshapes MediaPipe (bouche, babines, sourcils, joues, nez).
 
-Dessin : grand dragon rouge de fantasy. Tete haute en coin, museau profond au bout crochu, gueule aux
-coins tombants, arcades massives surmontees de cornes couchees vers l'arriere, criniere d'epines, barbe de
-piques sous le menton, dos sombre et dessous dore.
+Dessin : grand dragon de fantasy, cendre presque noire et rouge. Tete haute en coin, museau profond au bout crochu, gueule aux
+coins tombants, arcades massives, grandes cornes ivoire couchees vers l'arriere, criniere d'epines, barbe
+de piques sous le menton, dents serrees autour du museau, gosier noir.
 
 Usage (Blender 4.x / 5.x) :
-    blender -b -P scripts/blender/make_dragon.py -- [--render DOSSIER] [--hide PREFIXE]
+    blender -b -P scripts/blender/make_dragon.py -- [--render DOSSIER] [--hide PREFIXE] [--sortie DOSSIER]
 
 Reperes (cm, repere "visage canonique" MediaPipe) : bouche de la personne vers y=-6,2, bout du nez vers
 y=-3,4 ; la tete couvre cheveux, casque et haut du cou.
@@ -20,7 +20,8 @@ import os
 import sys
 
 import bmesh
-import bpy  # noqa: F401
+import bpy
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import camskin_lib as lib  # noqa: E402
@@ -28,18 +29,23 @@ from camskin_lib import Vector, add_ellipsoid, add_tube, bezier, smoothstep  # n
 
 lib.init_scene({
     "peau": ((1.0, 1.0, 1.0), 0.55),  # couleur peinte par sommet (voir `skin_colour`)
-    "peau_sombre": ((0.05, 0.015, 0.012), 0.6),
-    "bouche": ((0.36, 0.04, 0.06), 0.45),
-    "gorge": ((0.05, 0.008, 0.012), 0.7),
-    "langue": ((0.7, 0.16, 0.2), 0.35),
-    "oeil": ((1.0, 0.5, 0.03), 0.2),
+    "peau_sombre": ((0.03, 0.02, 0.018), 0.6),
+    "bouche": ((1.0, 1.0, 1.0), 0.62),
+    "gorge": ((0.006, 0.002, 0.002), 0.8),
+    "langue": ((1.0, 1.0, 1.0), 0.55),
+    "oeil": ((0.95, 0.3, 0.02), 0.2),
     "pupille": ((0.01, 0.01, 0.01), 0.1),
-    "corne": ((0.03, 0.022, 0.02), 0.5),
-    "dent": ((0.9, 0.84, 0.68), 0.3),
+    "corne": ((0.085, 0.055, 0.038), 0.5),
+    "corne_claire": ((1.0, 1.0, 1.0), 0.55),
+    "dent": ((1.0, 1.0, 1.0), 0.3),
 })
 RED = Vector((0.3, 0.045, 0.022))
 DARK = Vector((0.035, 0.014, 0.012))
 GOLD = Vector((0.62, 0.38, 0.14))
+# Robe : cendre presque noire, rouge en accents sur la face, dessous gris brun.
+CINDER, BLOOD, ASH = Vector((0.030, 0.023, 0.022)), Vector((0.25, 0.030, 0.015)), Vector((0.17, 0.115, 0.075))
+# Interieur de la gueule : chair sombre a l'avant, noire vers le gosier.
+FLESH, ABYSS = Vector((0.20, 0.022, 0.024)), Vector((0.006, 0.002, 0.002))
 
 # --- Coupes de la tete, de la nuque au bout du museau --------------------------------------
 # z : profondeur ; wu : demi-largeur du crane ; cyu / hu : centre et hauteur de l'arc superieur (sommet a
@@ -156,8 +162,8 @@ def mottle(p):
     return (math.sin(p.x * 1.7 + p.z * 2.3) * math.sin(p.y * 2.1 - p.z * 1.3) * math.sin(p.x * 0.9 + p.y * 1.5) + 1) / 2
 
 
-def skin_colour(p, n):
-    """Rouge profond, dos et sommet du crane presque noirs, dessous de la machoire dore, yeux cernes de sombre."""
+def base_colour(p, n):
+    """Valeurs de la peau avant la robe : rouge profond, dos et sommet du crane presque noirs, dessous de la machoire dore, yeux cernes de sombre."""
     c = RED.copy()
     # Sombre sur le haut du crane et le dessus du museau (lumiere rasante : le relief ressort).
     top = max(smoothstep(4.0, 12.0, p.y), 0.55 * smoothstep(0.45, 0.9, n.y))
@@ -172,7 +178,41 @@ def skin_colour(p, n):
     return min(1.0, c.x), min(1.0, c.y), min(1.0, c.z)
 
 
-lib.paint(skull, skin_colour, "peau")
+WAVES = [(Vector((math.sin(k * 2.1), math.cos(k * 1.3), math.sin(k * 3.7 + 1))).normalized() * (1.1 + 0.3 * k), k * 1.9) for k in range(5)]
+
+
+def robe(p, n):
+    """`base_colour` ramenee a la robe : rouge sur le museau, les pommettes et les arcades, cendre vers la nuque."""
+    c = Vector(base_colour(p, n))
+    light = max(c)
+    gold = smoothstep(0.32, 0.55, c.y / max(c.x, 1e-4))
+    patches = sum(math.sin(p.dot(w) * 0.32 + f) for w, f in WAVES) / 5
+    warm = (0.30 + 0.70 * smoothstep(-8, 14, p.z)) * (0.25 + 0.75 * smoothstep(-0.3, 0.45, patches)) * smoothstep(-14, -4, p.y)
+    c = CINDER.lerp(BLOOD, warm * (0.35 + 0.65 * smoothstep(0.05, 0.28, light)))
+    return tuple(c.lerp(ASH * (0.55 + 0.8 * min(light, 0.6)), gold))
+
+
+def flesh(p, n=None):
+    """Chair de la gueule : s'assombrit vers le gosier, marbree."""
+    return tuple(ABYSS.lerp(FLESH, smoothstep(0.5, 17.0, p.z) ** 1.3) * (0.7 + 0.5 * mottle(p)))
+
+
+order = iter(range(len(skull.data.vertices)))
+lib.paint(skull, lambda p, n: flesh(p) if inner[next(order)] > 0.5 else robe(p, n), "peau")
+
+
+def reads_colour(name):
+    """Le materiau lit la couleur par sommet (comme "peau")."""
+    mat = lib.M[name]
+    node = mat.node_tree.nodes.new("ShaderNodeVertexColor")
+    node.layer_name = "Col"
+    mat.node_tree.links.new(node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+
+
+reads_colour("bouche")
+reads_colour("langue")
+reads_colour("dent")
+reads_colour("corne_claire")
 
 rig = lib.make_rig(JAW_PIVOT)
 lib.skin(skull, rig)
@@ -185,7 +225,7 @@ for side in (1, -1):
     e = EYE[side]
     lid = lib.build_eye(side, pos=(abs(e.x) - 1.0, e.y - 0.7, e.z - 0.8), globe_dz=0.0, globe_r=1.75, globe_mat="oeil",
                   pupil=((0.2, 0.9, 0.16), 1.66, "pupille"), lid_radius=2.12, lid_open_cut=0.75, gaze=(0.6, 0.1, 1.0))
-    lib.paint(lid, lambda p, n: tuple(RED.lerp(DARK, 0.75)))
+    lib.paint(lid, lambda p, n: tuple(CINDER.lerp(BLOOD, 0.25)))
 
 # --- Pieces rigides : cones courbes, fusionnes en quelques objets (peu de maillages a dessiner) ----
 static, on_jaw, teeth_up, teeth_low = [], [], [], []
@@ -197,43 +237,130 @@ def spike(bucket, base, tip, radius, bend=(0, 0.5, 0), steps=7, mat="corne", seg
     bucket.append(add_tube("pic", bezier(base, mid, tip, steps), [radius * (1 - i / (steps - 1)) ** 0.9 + 0.03 for i in range(steps)], [mat], segments=segments))
 
 
-def tooth(bucket, base, direction, length, radius):
-    spike(bucket, base, base + direction * length, radius, bend=(0, 0, -0.14 * length), steps=5, mat="dent")
+def jaw_line(inset, rise, steps=60):
+    """Bord de la gueule, d'un coin a l'autre en passant par le bout du museau (cote +X d'abord)."""
+    half = []
+    for i in range(steps + 1):
+        z = 5.2 + (23.2 - 5.2) * i / steps
+        half.append(Vector((lip_x(z) - inset, mouth_y(z) + rise, z)))
+    corner = half[-1]
+    for i in range(1, 13):  # arrondi du bout
+        a = math.pi / 2 * i / 12
+        half.append(Vector((corner.x * math.cos(a), corner.y - 0.35 * math.sin(a), corner.z + (TIP_Z - 0.55 - inset * 0.6 - corner.z) * math.sin(a))))
+    return half + [Vector((-p.x, p.y, p.z)) for p in reversed(half[:-1])]
 
 
-# Dents : irregulieres, de plus en plus longues vers l'avant, deux crocs pres du bout.
-UPPER_TEETH = [(1.0 + 1.9 * k, (1.0 + 0.06 * (1.0 + 1.9 * k)) * (1.3 if k % 3 == 1 else 0.8 if k % 3 == 2 else 1.0)) for k in range(12)]
-UPPER_TEETH[9] = (UPPER_TEETH[9][0], 3.6)
-UPPER_TEETH[11] = (UPPER_TEETH[11][0], 3.0)
-for side in (1, -1):
-    for z, length in UPPER_TEETH:
-        tooth(teeth_up, Vector((side * max(0.5, lip_x(z) - 0.55), mouth_y(z) + 0.35, z)), Vector((side * 0.06, -1, 0)), length, 0.42 + 0.03 * length)
-    for z, length in UPPER_TEETH[1:-1]:
-        z += 0.95
-        tooth(teeth_low, Vector((side * max(0.4, lip_x(z) - INSET - 0.7), mouth_y(z) - 0.45, z)), Vector((-side * 0.05, 1, 0)), length * 0.7, 0.38)
-for x in (-1.2, 0.0, 1.2):  # incisives
-    tooth(teeth_up, Vector((x, mouth_y(TIP_Z) - 0.6, TIP_Z - 0.9 - 0.35 * abs(x))), Vector((0, -1, 0.05)), 1.2, 0.34)
-for x in (-0.7, 0.7):
-    tooth(teeth_low, Vector((x, mouth_y(TIP_Z) - 0.4, TIP_Z - 2.0)), Vector((0, 1, 0.05)), 1.0, 0.32)
+def fang_size(f, canines):
+    """Longueur (cm) d'une dent a la fraction `f` du coin (0) au bout du museau (1) : petites au fond, crocs a l'avant."""
+    size = 0.75 + 0.75 * smoothstep(0.0, 0.7, f)
+    return size + max(extra * gauss(f - at, 0.028) for at, extra in canines)
 
-# Langue : longue, posee sur le plancher, pointe fourchue.
-TONGUE_Y = -7.6
-tongue_pts = [Vector((0, TONGUE_Y - 0.6, -2.0)), Vector((0, TONGUE_Y - 0.2, 3.0)), Vector((0, TONGUE_Y + 0.3, 9.0)), Vector((0, TONGUE_Y + 0.6, 14.0)), Vector((0, TONGUE_Y + 0.8, 18.0))]
-tongue = add_tube("Langue", tongue_pts, [2.2, 2.7, 2.4, 1.8, 0.9], ["langue"], segments=14)
-for v in tongue.data.vertices:  # aplatie : large et mince
+
+# Dents : au ras de la levre, serrees, tout autour du museau ; coniques, couchees vers l'exterieur et crochues vers
+# l'arriere. Deux paires de crocs par machoire, decalees pour s'emboiter gueule fermee.
+def row_of_teeth(bucket, line, up, canines, pitch, phase):
+    lengths = [0.0]
+    for a, b in zip(line, line[1:]):
+        lengths.append(lengths[-1] + (b - a).length)
+    total = lengths[-1]
+    count = round(total / 2 / pitch)
+    for side in (1, -1):
+        for k in range(count):
+            f = (k + phase) / count
+            if f > 1.0 or (side < 0 and f > 0.999):
+                continue
+            at = f * total / 2
+            i = max(n for n, l in enumerate(lengths) if l <= at + 1e-6)
+            i = min(i, len(line) - 2)
+            p = line[i].lerp(line[i + 1], (at - lengths[i]) / max(1e-6, lengths[i + 1] - lengths[i]))
+            tangent = (line[i + 1] - line[i]).normalized()
+            out = Vector((tangent.z, 0, -tangent.x)).normalized()
+            if out.dot(Vector((p.x, 0, p.z - 5.0))) < 0:
+                out = -out
+            flip = Vector((side, 1, 1))
+            size = fang_size(f, canines) * (1.0 if k % 2 else 0.78) * (1 + 0.10 * math.sin(k * 2.7 + side))
+            radius = 0.30 + 0.115 * size
+            direction = (Vector((0, up, 0)) + out * 0.34).normalized()
+            hook = Vector((0, 0, -0.30)) - out * 0.22
+            base = p - Vector((0, up, 0)) * 0.35
+            tip = base + direction * (size + 0.35) + hook * size
+            place = lambda v: Vector((v.x * flip.x, v.y, v.z))
+            spike(bucket, place(base), place(tip), radius, bend=place(direction * 0.10 * size + out * 0.16 * size), steps=7, mat="dent", segments=9)
+
+
+UPPER_LINE, LOWER_LINE = jaw_line(0.35, 0.15), jaw_line(INSET + 0.25, -0.55)
+row_of_teeth(teeth_up, UPPER_LINE, -1, ((0.80, 2.5), (0.52, 1.3)), 1.22, 0.5)
+row_of_teeth(teeth_low, LOWER_LINE, 1, ((0.86, 2.1), (0.62, 1.0)), 1.18, 0.95)
+
+
+def ivory(p, n):
+    """Ivoire, brunie a la racine."""
+    root = smoothstep(0.2, 1.5, abs(p.y - mouth_y(min(p.z, TIP_Z))))
+    return tuple(Vector((0.26, 0.13, 0.055)).lerp(Vector((0.80, 0.66, 0.42)), root))
+
+
+# Langue : epaisse et musclee, posee sur le plancher, sillon central, pointe etroite a peine fourchue.
+TONGUE_Y = -7.7
+TONGUE = [(-3.0, 2.6), (0.0, 3.1), (3.0, 3.2), (6.0, 2.95), (9.0, 2.5), (11.5, 2.0), (13.5, 1.45), (15.0, 0.95), (16.0, 0.55)]
+tongue = add_tube("Langue", [Vector((0, TONGUE_Y, z)) for z, _ in TONGUE], [w for _, w in TONGUE], ["langue"], segments=28)
+for v in tongue.data.vertices:
     g = lib.gltf_co(v.co)
-    ref = TONGUE_Y + 0.07 * (g.z + 2)
-    v.co = lib.blender_co(Vector((g.x, ref + (g.y - ref) * 0.38, g.z)))
+    width = next((a[1] + (b[1] - a[1]) * (g.z - a[0]) / (b[0] - a[0]) for a, b in zip(TONGUE, TONGUE[1:]) if a[0] <= g.z <= b[0]), 0.5)
+    up = (g.y - TONGUE_Y) * 0.46
+    if up > 0:  # dos bombe, sillon au milieu, bourrelets sur les cotes
+        up += 0.05 * width * math.exp(-((abs(g.x) - 0.45 * width) / (0.3 * width)) ** 2) - 0.10 * math.exp(-(g.x / 0.30) ** 2)
+        up += 0.07 * math.sin(g.z * 3.1 + abs(g.x) * 1.7) * math.sin(g.x * 2.6 + 1)
+    v.co = lib.blender_co(Vector((g.x, TONGUE_Y + 0.045 * (g.z + 2) + up, g.z)))
+tongue.data.polygons.foreach_set("use_smooth", [True] * len(tongue.data.polygons))
 tongue_parts = [tongue]
 for side in (1, -1):
-    spike(tongue_parts, (side * 0.35, TONGUE_Y + 0.8, 17.5), (side * 1.2, TONGUE_Y + 1.0, 21.2), 0.55, bend=(0, 0, 0), steps=5, mat="langue")
+    spike(tongue_parts, (side * 0.22, TONGUE_Y + 0.8, 15.5), (side * 0.75, TONGUE_Y + 0.95, 18.0), 0.36, bend=(0, 0, 0), steps=5, mat="langue")
+
+# Palais strie : bourrelets en travers, poses sur la voute reelle (rayon tire depuis la fente).
+bpy.context.view_layer.update()
+roof = BVHTree.FromObject(skull, bpy.context.evaluated_depsgraph_get())
+ridges = []
+for k in range(7):
+    z = 7.0 + 2.1 * k + 0.35 * math.sin(k * 2.3)
+    arc = []
+    for i in range(9):
+        x = (i / 4 - 1) * (lip_x(z) - 1.3)
+        zz = z + 1.6 * (1 - abs(i / 4 - 1)) + 0.2 * math.sin(i * 2.1 + k)
+        hit = roof.ray_cast(lib.blender_co(Vector((x, mouth_y(z) + 0.02, zz))), lib.blender_co(Vector((0, 1, 0))))[0]
+        if hit is not None:
+            arc.append(lib.gltf_co(hit) + Vector((0, 0.16, 0)))
+    if len(arc) > 4:
+        ridges.append(add_tube("strie", arc, [0.10] + [0.24 + 0.07 * math.sin(i * 1.9 + k) for i in range(len(arc) - 2)] + [0.10], ["bouche"], segments=8))
+
+pale_horns = []
+
+
+def great_horn(base, offsets, radius, side):
+    """Corne claire : courbe de Bezier cubique (points relatifs a la base, x vers l'exterieur), anneaux en relief."""
+    pts = [base] + [base + Vector((side * x, y, z)) for x, y, z in offsets]
+    line, radii = [], []
+    for i in range(41):
+        t = i / 40
+        line.append(pts[0] * (1 - t) ** 3 + pts[1] * 3 * t * (1 - t) ** 2 + pts[2] * 3 * t * t * (1 - t) + pts[3] * t ** 3)
+        ring = 1 + 0.07 * abs(math.sin(t * 34)) * (1 - t) ** 0.5
+        radii.append(radius * (1 - t) ** 0.75 * ring + 0.05)
+    horn = add_tube("corne", line, radii, ["corne_claire"], segments=14)
+
+    def bone(p, n):  # os clair, brun a la racine et un peu fonce a la pointe
+        t = min(range(41), key=lambda i: (line[i] - p).length) / 40
+        groove = 0.72 + 0.28 * abs(math.sin(t * 34))
+        c = Vector((0.13, 0.075, 0.045)).lerp(Vector((0.56, 0.44, 0.29)), smoothstep(0.02, 0.30, t)).lerp(Vector((0.30, 0.21, 0.13)), smoothstep(0.75, 1.0, t))
+        return tuple(c * groove * (0.85 + 0.3 * mottle(p * 1.5)))
+    lib.paint(horn, bone)
+    pale_horns.append(horn)
+
 
 for side in (1, -1):
-    # Cornes d'arcade : grandes cornes couchees vers l'arriere au-dessus de chaque oeil.
+    # Grandes cornes claires, couchees vers l'arriere et ecartees (visibles de face), annelees.
     b = BROW[side]
-    spike(static, b[2] + Vector((0, 0.8, 0)), b[2] + Vector((side * 5.5, 7.0, -15.0)), 1.6, bend=(side * 1.0, 3.0, 2.0), steps=14, segments=12)
+    great_horn(b[2] + Vector((side * -0.2, 0.6, -1.0)), [(4.5, 5.0, -7.0), (11.5, 8.0, -15.0), (16.0, 14.5, -22.0)], 2.35, side)
+    great_horn(upper_point(-6.0, 0.52, side) - Vector((side * 0.8, 0, 0)), [(5.0, 2.0, -6.0), (12.5, 4.5, -11.0), (17.5, 10.5, -14.0)], 1.75, side)
     spike(static, b[1] + Vector((0, 0.8, 0)), b[1] + Vector((side * 2.5, 6.0, -11.5)), 1.2, bend=(0, 2.4, 1.5), steps=12, segments=10)
-    spike(static, b[3] + Vector((0, 0.4, 0)), b[3] + Vector((side * 6.5, 3.5, -12.0)), 1.3, bend=(side * 1.2, 1.6, 1.5), steps=12, segments=10)
     # Criniere : epines couchees le long du crane, de plus en plus longues vers la nuque.
     for z, t, length, radius in ((-1.5, 0.22, 11.0, 1.2), (-4.5, 0.4, 13.0, 1.35), (-5.5, 0.6, 12.0, 1.25), (-7.5, 0.2, 13.5, 1.3), (-8.0, 0.75, 9.5, 1.05), (-9.5, 0.45, 11.0, 1.1)):
         base = upper_point(z, t, side)
@@ -241,7 +368,7 @@ for side in (1, -1):
         spike(static, base - out * 0.7, base + out * length * 0.3 + Vector((0, 0.1 * length, -length * 0.95)), radius, bend=out * (length * 0.16), steps=12, segments=10)
     # Corne de joue : part du coin de la machoire, s'ecarte puis revient en crochet vers l'avant.
     base = upper_point(-3.5, 0.9, side) - Vector((side * 0.8, 0, 0))
-    spike(static, base, base + Vector((side * 6.0, -5.0, 4.5)), 1.35, bend=(side * 3.2, 0.8, -2.0), steps=12, segments=10)
+    great_horn(base, [(4.0, -0.5, -1.0), (8.0, -2.5, 0.5), (7.5, -6.0, 5.0)], 1.35, side)
     # Ecailles herissees : petites epines le long des arcades, des pommettes et des aretes du museau.
     for k in range(7):
         p = along(b, k / 6)
@@ -269,11 +396,25 @@ for z, s in ((22.5, 0.9), (19.0, 1.2), (15.5, 1.35), (12.0, 1.3), (8.5, 1.1)):
     base = lower_point(z, 1.0) + Vector((0, 0.4, 0))
     spike(on_jaw, base, base + Vector((0, -3.8 * s, -2.0 * s)), 0.75 * s, bend=(0, 0, 0.7))
 
+lib.join_objects(pale_horns, "Cornes")
 lib.join_objects(static, "Epines")
 lib.skin(lib.join_objects(on_jaw, "EpinesMachoire"), rig, "Jaw")
-lib.skin(lib.join_objects(teeth_up, "DentsHaut"), rig, "Head")
-lib.skin(lib.join_objects(teeth_low, "DentsBas"), rig, "Jaw")
-lib.skin(lib.join_objects(tongue_parts, "Langue"), rig, "Jaw")
+for bucket, name, owner in ((teeth_up, "DentsHaut", "Head"), (teeth_low, "DentsBas", "Jaw")):
+    row = lib.join_objects(bucket, name)
+    lib.paint(row, ivory)
+    lib.skin(row, rig, owner)
+# Gencives : un bourrelet continu par machoire, d'ou sortent toutes les dents.
+gums = {}
+for owner, line, up in (("Head", UPPER_LINE, 0.25), ("Jaw", LOWER_LINE, -0.25)):
+    points = [p + Vector((0, up, 0)) for p in line[::3]]
+    gums[owner] = [add_tube("gencive", points, [0.15] + [0.46 + 0.07 * math.sin(i * 1.9) for i in range(len(points) - 2)] + [0.15], ["bouche"], segments=10)]
+tongue = lib.join_objects(tongue_parts, "Langue")
+lib.paint(tongue, lambda p, n: tuple(Vector((0.015, 0.003, 0.004)).lerp(Vector((0.13, 0.020, 0.022)), smoothstep(-1.0, 13.0, p.z)) * (0.55 + 0.45 * smoothstep(0.0, 0.8, abs(p.x))) * (0.8 + 0.35 * mottle(p * 1.6))))
+lib.skin(tongue, rig, "Jaw")
+for owner, name in (("Head", "GencivesHaut"), ("Jaw", "GencivesBas")):
+    gum = lib.join_objects(gums[owner] + (ridges if owner == "Head" else []), name)
+    lib.paint(gum, lambda p, n: tuple(Vector(flesh(p)) * 0.95))
+    lib.skin(gum, rig, owner)
 
 # Joues : voile de chair tendu entre les deux machoires, du coin de la gueule vers l'avant. Gueule fermee, il est
 # replie derriere les levres ; ouverte, il ferme le fond de la gueule sur les cotes (sinon, de trois-quarts, on voit
@@ -302,6 +443,7 @@ for side in (1, -1):
             cheek_bm.faces.new((a[0], b[0], a[1]))
             cheek_bm.faces.new((a[1], b[1], a[2]))
 cheeks = lib.make_object("Joues", cheek_bm, ["bouche"])
+lib.paint(cheeks, flesh)
 for group, values in (("Jaw", cheek_jaw), ("Head", [1 - w for w in cheek_jaw])):
     vg = cheeks.vertex_groups.new(name=group)
     for index, w in enumerate(values):
@@ -310,9 +452,33 @@ for group, values in (("Jaw", cheek_jaw), ("Head", [1 - w for w in cheek_jaw])):
 cheeks.data.polygons.foreach_set("use_smooth", [True] * len(cheeks.data.polygons))
 lib.skin(cheeks, rig)
 
-# Cou : cache la gorge et le haut du cou de la personne (fixe, ne suit pas la bouche).
-neck = add_ellipsoid("Cou", (0, -11.8, -6.0), (8.8, 4.6, 6.4), ["peau"])
-lib.paint(neck, lambda p, n: tuple(RED.lerp(GOLD, 0.9 * smoothstep(-0.2, 0.6, n.z) * smoothstep(0.3, -0.5, n.y)) * (0.78 + 0.44 * mottle(p))))
+# Fond du gosier : voile noir tendu du palais au plancher, qui suit les deux machoires. Il cache le cou du corps,
+# qui passe derriere lui quand la tete se leve ou que la gueule s'ouvre ; la langue en sort.
+throat_bm = bmesh.new()
+throat_jaw = []
+grid = []
+# (f, z) : le voile puis, aux deux bouts, un retour vers le coin de la gueule (sinon on voit au travers).
+stations = [(-1, Z_C - 1.0), (-1, 2.5)] + [(i / 6 - 1, 6.5 - 2.5 * (1 - (i / 6 - 1) ** 2)) for i in range(13)] + [(1, 2.5), (1, Z_C - 1.0)]
+for f, z in stations:
+    x = f * (lip_x(z) + 0.1)
+    hinge = smoothstep(Z_C - 8.5, Z_C + 2.0, z)
+    column = []
+    for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+        ceiling = mouth_y(z) + 3.2 * math.sqrt(max(0.0, 1 - 0.60 * f * f))
+        floor = mouth_y(z) - 2.6 * math.sqrt(max(0.0, 1 - 0.60 * f * f))
+        column.append(throat_bm.verts.new(Vector((x, ceiling + (floor - ceiling) * t, z - 1.2 * math.sin(math.pi * t)))))
+        throat_jaw.append(t * hinge)
+    grid.append(column)
+for a, b in zip(grid, grid[1:]):
+    for k in range(4):
+        throat_bm.faces.new((a[k], b[k], b[k + 1], a[k + 1]))
+throat = lib.make_object("Gosier", throat_bm, ["gorge"])
+for group, values in (("Jaw", throat_jaw), ("Head", [1 - w for w in throat_jaw])):
+    vg = throat.vertex_groups.new(name=group)
+    for index, w in enumerate(values):
+        if w > 0:
+            vg.add([index], w, "REPLACE")
+lib.skin(throat, rig)
 
 # --- Cles de forme : memes noms que les blendshapes MediaPipe (+X = cote "Left") ------------
 TAGS = {"jaw": jaw_w, "inner": inner}
@@ -376,6 +542,8 @@ for side, nostril in nostrils:
     lib.add_shape_key(nostril, "nostrilBreath", lambda p, c=c: c + (p - c) * 1.3 + Vector((0, 0.25, 0.1)))
     lib.add_shape_key(nostril, f"noseSneer{'Left' if side > 0 else 'Right'}", lambda p, c=c, side=side: c + (p - c) * 1.5 + Vector((side * 0.3, 1.0, -0.6)))
 
-lib.export_glb(os.path.join(lib.ROOT, "assets", "camskin", "skins", "dragon"), "dragon.glb")
+# `--sortie <dossier>` : essai hors des skins de l'application.
+OUT_DIR = sys.argv[sys.argv.index("--sortie") + 1] if "--sortie" in sys.argv else os.path.join(lib.ROOT, "assets", "camskin", "skins", "dragon")
+lib.export_glb(OUT_DIR, "dragon.glb")
 lib.render_previews("dragon", lambda deg: lib.set_jaw(rig, deg), jaw_deg=22, dist=120,
                     views=(("face", 0, 0, 10), ("trois-quarts", 35, 8, 0), ("bouche", 30, 4, 22), ("gueule", 12, -22, 26), ("profil", 85, 0, 12)))

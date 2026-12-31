@@ -92,11 +92,11 @@ const flower = {
 };
 
 // Skin 3D : pas de `draw`, un manifeste (voir skin-manifest.js) decrit le modele glTF et son
-// ancrage. Rendu par skin3d.js. Modele provisoire, a remplacer par le vrai dragon.
+// ancrage. Rendu par skin3d.js.
 const dragon = {
   label: 'Dragon',
   model: '/models/skins/dragon/manifest.json',
-  // Le manifeste decrit aussi un corps : le suivi calcule alors la pose du corps (epaules, bras).
+  // Le manifeste decrit aussi un corps (`avatar`) : le suivi calcule alors la pose du corps (epaules, bras).
   body: true,
 };
 

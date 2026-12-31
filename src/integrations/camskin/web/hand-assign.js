@@ -21,6 +21,23 @@ function sameHand(a, b, scale) {
   return near(0) && near(9);
 }
 
+// Fausse main (voir isGhost), en largeurs d'epaules ; reglee sur 14 videos, dont aucune vraie main n'est dans ce cas.
+const GHOST = { face: 0.65, wrist: 0.8, visibility: 0.2 };
+
+/**
+ * Main inventee sur un visage (menton, barbe) : elle est contre le visage alors que le modele du corps ne voit
+ * aucun poignet et les situe tous les deux loin de la. Une vraie main au visage est vue par les deux modeles.
+ */
+function isGhost(lm, points, aspect) {
+  if (!points || points[BODY_JOINT.nose][3] < HAND_ANCHOR_VISIBILITY) return false;
+  const [left, right] = [points[BODY_JOINT.shoulderL], points[BODY_JOINT.shoulderR]];
+  if (left[3] < HAND_ANCHOR_VISIBILITY || right[3] < HAND_ANCHOR_VISIBILITY) return false;
+  const far = (a, b) => Math.hypot((a[0] - b[0]) * aspect, a[1] - b[1]);
+  const span = far(left, right);
+  if (far(lm[9] ?? lm[0], points[BODY_JOINT.nose]) > GHOST.face * span) return false;
+  return [BODY_JOINT.wristL, BODY_JOINT.wristR].every((joint) => points[joint][3] < GHOST.visibility && far(lm[0], points[joint]) > GHOST.wrist * span);
+}
+
 /**
  * Bras croises : la main est du cote de l'epaule opposee, donc la regle « epaule la plus proche » la donne au
  * mauvais bras. Une main ne se replie pas a l'envers sur son avant-bras : si c'est ce que donnerait le bras
@@ -68,7 +85,7 @@ function crossedArm(lm, points, aspect) {
 export function assignHands(hands, points, previous, wristMatch = HAND_MATCH, aspect = 16 / 9) {
   const slots = [null, null];
   const scale = bodyScale(points);
-  const distinct = hands.filter((hand, i) => !hands.slice(0, i).some((other) => sameHand(hand.lm, other.lm, scale)));
+  const distinct = hands.filter((hand, i) => !isGhost(hand.lm, points, aspect) && !hands.slice(0, i).some((other) => sameHand(hand.lm, other.lm, scale)));
   const far = (hand, target) => Math.hypot(target[0] - hand.lm[0][0], target[1] - hand.lm[0][1]);
   const seen = (joint) => Boolean(points) && points[joint][3] >= HAND_ANCHOR_VISIBILITY;
   // Bras libre le plus proche d'une des `targets` ([gauche, droite], null = pas de repere), sous `limit`.

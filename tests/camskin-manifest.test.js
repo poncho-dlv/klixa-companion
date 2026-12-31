@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BLEND_NAMES, isBlendName, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, sanitizePoseAndBlend
 } from '../src/integrations/camskin/web/skin-manifest.js';
+import { mapBones } from '../src/integrations/camskin/web/avatar-rig.js';
 
 const skinDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'camskin', 'skins', 'dragon');
 
@@ -71,28 +72,29 @@ test('adaptivePoseTau : lissage fort au repos, leger pendant un geste, continu e
   assert.ok(Math.abs(adaptivePoseTau(5, 0, { rest: 0.2, moving: 0.05 }) - 0.05) < 1e-9);
 });
 
-test('corps du dragon : maillage skinne, os a plat et phalanges attendus par le moteur', () => {
-  const buffer = fs.readFileSync(path.join(skinDir, 'dragon-body.glb'));
-  const json = JSON.parse(buffer.subarray(20, 20 + buffer.readUInt32LE(12)).toString('utf8'));
-  const joints = new Set(json.skins.flatMap((skin) => skin.joints));
-  const names = [...joints].map((index) => json.nodes[index].name);
-  const flat = ['Torso', 'Neck', 'WingL', 'WingR'];
-  const digits = [];
-  for (const tag of ['L', 'R']) {
-    flat.push(`Shoulder${tag}`, `UpperArm${tag}`, `Elbow${tag}`, `Forearm${tag}`, `Hand${tag}`);
-    for (const digit of ['Thumb', 'Finger1', 'Finger2', 'Finger3']) digits.push([`${digit}A${tag}`, `${digit}B${tag}`, `Hand${tag}`]);
+const readGltf = (file) => {
+  const buffer = fs.readFileSync(path.join(skinDir, file));
+  return JSON.parse(buffer.subarray(20, 20 + buffer.readUInt32LE(12)).toString('utf8'));
+};
+
+test('corps du dragon : squelette humanoïde complet, doigts et ailes compris', () => {
+  const { avatar } = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinDir, 'manifest.json'), 'utf8')));
+  const json = readGltf(avatar.model);
+  const names = [...new Set(json.skins.flatMap((skin) => skin.joints))].map((index) => json.nodes[index].name);
+  const { missing, spine, fingers } = mapBones(names);
+  assert.deepEqual(missing, []);
+  assert.equal(spine.length, 3);
+  for (const side of ['L', 'R']) assert.equal(fingers[side].filter((chain) => chain.length === 3).length, 4, `pouce et trois doigts ${side}`);
+  for (const wing of ['WingL', 'WingR']) assert.ok(names.includes(wing), wing);
+  // L'alpha des couleurs porte la part d'ecailles : la matiere ne doit pas devenir transparente.
+  for (const material of json.materials) assert.ok(!material.alphaMode || material.alphaMode === 'OPAQUE', material.name);
+});
+
+test('tête du dragon : expressions du visage présentes', () => {
+  const targets = new Set(readGltf('dragon.glb').meshes.flatMap((mesh) => mesh.extras?.targetNames ?? []));
+  for (const name of ['eyeBlinkLeft', 'eyeBlinkRight', 'mouthSmileLeft', 'mouthSmileRight', 'mouthPucker', 'browInnerUp', 'browDownLeft', 'noseSneerLeft', 'cheekPuff', 'nostrilBreath']) {
+    assert.ok(targets.has(name), name);
   }
-  for (const name of [...flat, ...digits.flatMap(([a, b]) => [a, b])]) assert.ok(names.includes(name), name);
-  const childrenOf = (name) => (json.nodes.find((node) => node.name === name).children ?? []).map((index) => json.nodes[index].name);
-  // Les os places par le moteur n'ont pas de parent : il les pose directement dans le repere de la camera.
-  const parented = new Set([...joints].flatMap((index) => (json.nodes[index].children ?? []).filter((child) => joints.has(child))).map((index) => json.nodes[index].name));
-  for (const name of flat) assert.ok(!parented.has(name), name);
-  // Phalanges : main -> base du doigt -> bout du doigt (seule leur rotation locale est reglee).
-  for (const [a, b, hand] of digits) {
-    assert.ok(childrenOf(hand).includes(a), a);
-    assert.ok(childrenOf(a).includes(b), b);
-  }
-  for (const name of ['HandMeshL', 'HandMeshR', 'TorsoMesh']) assert.ok(json.nodes.some((node) => node.name === name && node.skin !== undefined), name);
 });
 
 test('jawAngle et smoothingFactor', () => {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { plateMatches } from '../src/integrations/camskin/web/camera-output.js';
-import { BODY_JOINT, blendSkeleton, shoulderDepth, solveBody } from '../src/integrations/camskin/web/body-rig.js';
+import { BODY_JOINT, blendSkeleton, limbClearance, shoulderDepth, solveBody } from '../src/integrations/camskin/web/body-rig.js';
 import { assignHands } from '../src/integrations/camskin/web/hand-assign.js';
 import { createHandHold } from '../src/integrations/camskin/web/hand-hold.js';
 import { GRID_WIDTH, bodyFromTorso, createPlateSilhouette, differenceMask, estimateDrift, torsoFromMask } from '../src/integrations/camskin/web/plate-silhouette.js';
@@ -244,6 +244,28 @@ test('bras : la main perdue fait glisser le bras vers le repos, puis il s’y po
   }
   assert.ok(Math.max(...travel) < 12, `plus grand pas ${Math.max(...travel)}`);
   assert.ok(Math.abs(shown.arms[0].wrist[1] + 54) < 0.5);
+});
+
+test('main posée sur l’autre bras : ramenée devant lui, sur les mêmes pixels, sans saut à l’approche', () => {
+  const from = [10, 0, -60];
+  const to = [10, -28, -60];
+  const hand = (x, z) => [0, 0.5, 1].map((t) => [x * (-z / 60), (-14 + 4 * t) * (-z / 60), z]);
+  // Enfouie dans le bras, ou jugée derrière lui : elle ressort devant.
+  for (const z of [-60, -66]) {
+    const points = hand(10, z);
+    const factor = limbClearance(points, from, to, 9);
+    assert.ok(factor < 1);
+    assert.ok(points.every((p) => -p[2] * factor < 60 - 7), `profondeur ${-points[0][2] * factor}`);
+  }
+  assert.equal(limbClearance(hand(10, -45), from, to, 9), 1, 'déjà devant');
+  assert.equal(limbClearance(hand(-20, -66), from, to, 9), 1, 'à côté du bras');
+  // La main glisse jusqu'au bras : aucun à-coup d'un pas à l'autre.
+  let previous = 1;
+  for (let x = -20; x <= 10; x += 0.5) {
+    const factor = limbClearance(hand(x, -66), from, to, 9);
+    assert.ok(Math.abs(factor - previous) < 0.04, `saut de ${previous} à ${factor} en x=${x}`);
+    previous = factor;
+  }
 });
 
 test('mains : sans repère, le côté annoncé par le modèle des mains décide', () => {

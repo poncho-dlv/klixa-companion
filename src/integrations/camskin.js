@@ -47,7 +47,8 @@ const PAGE_CSP = [
   "style-src 'self'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
-  "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
+  // `blob:` : textures contenues dans un modele glTF, que three.js relit depuis la memoire de la page.
+  "connect-src 'self' blob: ws://127.0.0.1:* ws://localhost:*",
   "worker-src 'self' blob:"
 ].join('; ');
 

@@ -302,7 +302,7 @@ const DEFAULT_BODY_PARAMS = {
  * cercle des positions possibles, celle qui pointe le plus vers `pole`. Bras trop court pour atteindre
  * le poignet : coude sur la ligne epaule-poignet, au prorata des longueurs.
  */
-function bendElbow(shoulder, wrist, upper, lower, pole) {
+export function bendElbow(shoulder, wrist, upper, lower, pole) {
   const delta = sub(wrist, shoulder);
   const dist = length(delta);
   if (dist < 1e-6) return add(shoulder, mul(pole, upper));
@@ -610,6 +610,13 @@ const SCALE_SLOWDOWN = 0.15;
 const GLIDE_SECONDS = 0.45;
 const GLIDE_TAU = 0.13;
 const GLIDE_JUMP = 15;
+// Main vue par la tranche : le modele des mains hesite entre paume et dos, et le cote du pouce s'inverse d'une
+// mesure a l'autre sur une main immobile. Un retournement n'est accepte que s'il dure (s).
+const FLIP_SECONDS = 0.35;
+function settleThumb(old, arm, dt) {
+  const against = arm.thumb && old.thumb && dot(arm.thumb, old.thumb) < -0.2 ? (old.flip ?? 0) + dt : 0;
+  return dt > 0 && against > 0 && against < FLIP_SECONDS ? { thumb: old.thumb, flip: against } : { thumb: arm.thumb, flip: 0 };
+}
 /** `dt` (s) : duree de l'image ; 0 desactive la glissade des bras. */
 export function blendSkeleton(prev, next, k, dt = 0) {
   if (!prev || !next) return next;
@@ -628,14 +635,16 @@ export function blendSkeleton(prev, next, k, dt = 0) {
       if (dt > 0 && switched && glide === 0) glide = 1;
       const kArm = glide > 0 ? Math.min(k, 1 - Math.exp(-dt / (GLIDE_TAU * glide))) : k;
       const blend = (a, b) => mix(a, b, kArm);
+      const { thumb, flip } = settleThumb(old, arm, dt);
       return {
         ...arm,
         glide,
+        flip,
         shoulder: mixAll(old.shoulder, arm.shoulder),
         elbow: blend(old.elbow, arm.elbow),
         wrist: blend(old.wrist, arm.wrist),
         tip: blend(old.tip, arm.tip),
-        thumb: arm.thumb && old.thumb ? normalize(blend(old.thumb, arm.thumb), arm.thumb) : arm.thumb
+        thumb: thumb && old.thumb ? normalize(blend(old.thumb, thumb), thumb) : thumb
       };
     })
   };
@@ -691,6 +700,7 @@ export function limbFrame(from, to, outward) {
  * @param {number[]} point position (cm, repere camera)
  * @param {{ position: number[], x: number[], y: number[], z: number[] }} torso repere du torse (voir torsoFrame)
  * @param {{ halfWidth: number, front: number, top: number, bottom: number }} shape dimensions du torse (cm)
+ *   `power` (2 par defaut) : 2 = ellipsoide, plus = buste plus carre, epais jusqu'a ses bords
  * @param {number} radius rayon du membre (cm) : marge gardee devant la surface
  * @returns {number[]} le point, eventuellement avance
  */
@@ -702,7 +712,8 @@ export function clearTorso(point, torso, shape, radius) {
   const centerV = (shape.top + shape.bottom) / 2;
   const nu = u / (shape.halfWidth + radius);
   const nv = (v - centerV) / ((shape.bottom - shape.top) / 2 + radius);
-  const inside = 1 - nu * nu - nv * nv;
+  const power = shape.power ?? 2;
+  const inside = 1 - Math.abs(nu) ** power - Math.abs(nv) ** power;
   if (inside <= 0) return point;
   const surface = (shape.front + radius) * Math.sqrt(inside);
   if (w >= surface || w < -surface * 0.5) return point;
@@ -711,6 +722,42 @@ export function clearTorso(point, torso, shape, radius) {
   const gain = Math.max(0.3, dot(toCamera, torso.z));
   const step = Math.min((surface - w) / gain, length(point) * 0.6);
   return add(point, mul(toCamera, step));
+}
+
+// Rapprochement maximal d'une main vers la camera, et largeur (en rayons) sur laquelle il s'installe.
+const LIMB_MIN_FACTOR = 0.55;
+const LIMB_FADE = [1.5, 1];
+const LIMB_SAMPLES = 12;
+
+/**
+ * Sort une main du volume d'un bras (segment `from` -> `to`), vers la camera : bras croises, la main posee
+ * sur l'autre bras s'y retrouverait enfouie. N'a de sens que pour une main que la camera voit : elle est
+ * alors forcement devant ce qu'elle recouvre. Rend le facteur a appliquer a la main entiere (ses points
+ * restent sur leur pixel), 1 si elle ne recouvre pas le bras. Il s'installe progressivement a l'approche
+ * du bras, sans saut.
+ * @param {number[][]} points points de la main (cm, repere camera)
+ * @param {number[]} from debut du segment (cm)
+ * @param {number[]} to fin du segment (cm)
+ * @param {number} radius rayon du bras plus demi-epaisseur de la main (cm)
+ * @returns {number} facteur, entre LIMB_MIN_FACTOR et 1
+ */
+export function limbClearance(points, from, to, radius) {
+  let factor = 1;
+  for (const point of points) {
+    const depth = length(point);
+    if (depth < 1e-6) continue;
+    const ray = mul(point, 1 / depth);
+    for (let s = 0; s <= LIMB_SAMPLES; s++) {
+      const center = mix(from, to, s / LIMB_SAMPLES);
+      const along = dot(center, ray);
+      const gap = length(sub(center, mul(ray, along)));
+      const weight = smoothstep(-LIMB_FADE[0], -LIMB_FADE[1], -gap / radius);
+      if (weight === 0) continue;
+      const front = along - Math.sqrt(Math.max(0, radius * radius - gap * gap));
+      if (front < depth) factor = Math.min(factor, 1 - (1 - front / depth) * weight);
+    }
+  }
+  return Math.max(LIMB_MIN_FACTOR, factor);
 }
 
 /**

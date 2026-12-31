@@ -96,6 +96,8 @@ pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS
   croisés), continuité, épaule la plus proche, côté annoncé. Une main ne sert qu'un bras.
 - **Suivi qui décroche** (`hand-hold.js`) : la main garde sa position jusqu'à 2 s, puis le bras glisse
   vers le repos (`blendSkeleton`).
+- **Main posée sur l'autre bras** (`limbClearance`) : une main que la caméra voit est ramenée devant le
+  bras qu'elle recouvre, d'après `armRadius` du manifeste. Elle reste sur les mêmes pixels.
 - **Points cachés** : le modèle du corps les invente ; sous 0,35 de visibilité ils ne comptent pas.
 - **Tête hors champ** : le torse devient la racine (`shoulderDepth`) ; debout, sans épaules, il est
   retrouvé par différence avec le décor (`plate-silhouette.js`).
@@ -107,8 +109,7 @@ pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS
 Essayé avec une vraie webcam (1080p) et lu par OBS, sur une seule personne. Reste à faire :
 enregistrement du périphérique depuis l'application, affichage automatique de la source dans OBS
 pendant un skin, compilation de la DLL dans la CI (sans elle, l'application empaquetée n'a pas la
-caméra virtuelle), essais avec d'autres personnes. Défauts connus : une patte s'enfouit dans l'autre
-bras quand ils sont croisés, elle peut se retourner paume/dos quand la main est vue par la tranche.
+caméra virtuelle), essais avec d'autres personnes. Défaut connu : une patte peut se retourner paume/dos quand la main est vue par la tranche.
 
 ## Budget de performance (Source navigateur OBS)
 
@@ -175,6 +176,30 @@ bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et
 Joues (`Joues`, dragon) : voile de chair skinne entre les deux machoires, du coin de la gueule vers l'avant
 (`CHEEK_FRONT` dans `make_dragon.py`). Replie derriere les levres gueule fermee, il ferme les cotes du fond de
 la gueule quand elle s'ouvre : sans lui, de trois-quarts, on voit le corps a travers les deux rangees de dents.
+Le `Gosier` (meme script) est un voile noir tendu du palais au plancher : il cache le cou, qui traverse le plancher
+de la gueule quand la machoire descend ou que la tete se leve.
+
+## Avatar complet (dragon)
+
+Section `avatar` du manifeste : un humanoide entier, avec son squelette, qui **garde ses proportions** quelle que soit la
+personne. Remplace `body` (ignore si les deux sont presents). C'est la forme a preferer pour tout nouveau modele.
+
+- Le squelette est reconnu par ses noms d'os (Mixamo, Unreal, VRM : `mapBones` dans `avatar-rig.js`) ; `avatar.bones`
+  corrige les noms qui ne le sont pas. Os facultatifs : doigts, clavicules, `WingL` / `WingR` (battement `avatar.wings`).
+- `avatar.model` : corps dans un `.glb` a part ; `model` reste une tete habituelle (expressions, machoire, yeux), fixee sur
+  l'os de la tete. `head.scale` = unites du corps par cm de tete, `head.at` = centre du visage depuis l'os, `head.snoutCm` =
+  avancee du museau, `head.radiusCm` = demi-largeur de la tete, la ou se posent les mains. Sans `avatar.model`, `model`
+  contient tout.
+- `fit` : taille du modele par rapport a la personne ; `offset` : decalage (cm) ; `armRadius` : rayon du bras / carrure.
+
+Gestes (`avatar3d.js`, calculs purs testes dans `avatar-rig.js`) : le milieu de la main vise l'endroit equivalent DU MODELE
+(sa tete, son buste, ou la distance a son epaule), puis le bras suit par cinematique inverse. Une main avancee vers la
+camera pour passer devant un museau ou un ventre est reduite d'autant, sinon elle devient geante a l'image. Tout reglage
+se fait dans le manifeste ou de facon generale : controler un changement sur le dragon ET un mannequin humain.
+
+Corps du dragon : `make_dragon_body.py`, un champ de distance (muscles en volumes fondus) converti en maillage par OpenVDB
+(fourni avec Blender) ; les poids des os viennent des memes volumes. L'alpha des couleurs par sommet porte la part
+d'ecailles de la peau procedurale (ventre et paumes plus lisses), ce n'est pas une transparence.
 
 ## Corps (torse, cou, bras)
 
@@ -186,7 +211,7 @@ fenetre de suivi). Les points utiles (nez, oreilles, epaules, coudes, poignets, 
 
 Deux formes de corps sont acceptees, dans un second `.glb` declare par la section `body` du manifeste :
 
-- **Corps skinne** (dragon, `make_dragon_body.py`) : maillage continu attache a des os SANS parent, nommes
+- **Corps skinne** (plus aucun skin fourni depuis que le dragon est un avatar) : maillage continu attache a des os SANS parent, nommes
   `Torso`, `Neck`, `UpperArmL/R`, `ForearmL/R`, `HandL/R` et, facultatifs, `WingL/R` (`L` = gauche de la personne,
   +X du modele). Le moteur place chaque os exactement comme une piece rigide (origine sur l'articulation, +Y vers
   la suivante, echelle propre) : le repere de repos de l'os doit donc etre celui que le moteur calcule pour la
@@ -207,7 +232,7 @@ Deux formes de corps sont acceptees, dans un second `.glb` declare par la sectio
 
 ```json
 "body": {
-  "model": "dragon-body.glb",
+  "model": "mon-corps.glb",
   "thickness": 1.1, "depthGain": 0.6, "restShoulder": 40,
   "neckAnchor": [0, -13, -3], "neckBase": 0.12,
   "lengths": { "torso": 45, "neck": 14, "upperArm": 28, "forearm": 26, "hand": 10 }
@@ -240,7 +265,7 @@ la peau procedurale du manifeste s'applique aussi au corps.
 ### Patron de patte (`body.hand`, `body.armRadius`, `body.front`)
 
 Tout ce qui relie les points suivis de la main au maillage `Hand` est dans le manifeste, pour qu'un nouveau
-modele se regle sans toucher au code. Les defauts sont ceux du dragon ; **a ajuster pour chaque nouvelle patte** :
+modele se regle sans toucher au code. Les defauts sont ceux de l'ancien dragon ; **a ajuster pour chaque nouvelle patte** :
 
 | Champ | Defaut | Role | Quand l'ajuster |
 |---|---|---|---|
@@ -263,6 +288,6 @@ ce que la patte recouvre la main ; « Copier le manifeste » exporte les valeurs
 
 - Membres hors champ ou peu visibles : le bras pend le long du corps ; hanches non
   visibles : torse estime vers le bas. Epaules non visibles : pas de corps du tout.
-- Generer le modele : `blender -b -P scripts/blender/make_dragon_body.py` (`--render DOSSIER` pour
+- Generer le modele : `blender -b -P scripts/blender/make_frog_body.py` (`--render DOSSIER` pour
   un apercu des pieces). Le panneau de calibrage a les reglages « Corps » (epaisseur, profondeur,
   accroche du cou) ; « Copier le manifeste » les inclut.
