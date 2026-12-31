@@ -196,6 +196,9 @@ test('mains : le poignet du corps bien vu l’emporte sur l’épaule, deux main
 });
 
 // Bras croisés mesurés sur une vraie vidéo : coudes bas, main droite passée du côté de l'épaule gauche.
+// Une main n'est maintenue que si elle a été suivie assez longtemps : une seconde suffit pour la durée maximale.
+const trackUntil = (hold, slot, wrist, points, end) => { for (let i = 10; i >= 0; i--) hold.track(slot, wrist, points, end - i / 10); };
+
 const crossedBody = () => {
   const points = bodyWithShoulders([0.67, 0.55], [0.33, 0.55]);
   points[BODY_JOINT.elbowL] = [0.7, 0.93, 0, 0.7];
@@ -224,7 +227,7 @@ test('mains : mêmes décisions pour une personne plus petite ou plus loin de la
     assert.ok(!slots[0] && slots[1], `échelle ${k}`);
     // Maintien : un coude déplacé d'un quart de largeur d'épaules lâche la main à toute distance.
     const hold = createHandHold();
-    hold.track(1, hand.lm[0], points, 0);
+    trackUntil(hold, 1, hand.lm[0], points, 0);
     const moved = crossedBody();
     moved[BODY_JOINT.elbowR] = [0.27, 0.92, 0, 0.5];
     assert.equal(hold.keeps(1, points, 0.2), true, `échelle ${k}`);
@@ -284,7 +287,7 @@ test('maintien d’une main : tenue quand le suivi décroche, elle suit les épa
   const hold = createHandHold({ seconds: 2 });
   const body = bodyWithShoulders([0.67, 0.75], [0.33, 0.75]);
   assert.equal(hold.keeps(0, body, 0), false, 'rien à maintenir avant un premier suivi');
-  hold.track(0, [0.4, 0.8], body, 10);
+  trackUntil(hold, 0, [0.4, 0.8], body, 10);
   assert.equal(hold.keeps(0, body, 10.5), true);
   // Le buste se décale de 5 % vers la droite et descend un peu : la main maintenue aussi.
   const moved = bodyWithShoulders([0.72, 0.77], [0.38, 0.77]);
@@ -305,13 +308,13 @@ test('maintien d’une main : lâchée dès que le corps montre que le bras a bo
   const crossed = withArm([0.7, 0.95, 0, 0.6], [0.4, 0.8, 0, 0.03]);
   // Poignet du corps bien vu, loin de la main maintenue : le bras est ailleurs.
   const hold = createHandHold();
-  hold.track(0, [0.4, 0.8], crossed, 0);
+  trackUntil(hold, 0, [0.4, 0.8], crossed, 0);
   assert.equal(hold.keeps(0, withArm([0.7, 0.95, 0, 0.6], [0.8, 0.5, 0, 0.9]), 0.2), false);
   // Coude bien vu avant et maintenant, déplacé : idem.
-  hold.track(0, [0.4, 0.8], crossed, 0);
+  trackUntil(hold, 0, [0.4, 0.8], crossed, 0);
   assert.equal(hold.keeps(0, withArm([0.85, 0.8, 0, 0.6], [0.4, 0.8, 0, 0.03]), 0.2), false);
   // Poignet caché (inventé) ailleurs et coude en place : la main reste maintenue.
-  hold.track(0, [0.4, 0.8], crossed, 0);
+  trackUntil(hold, 0, [0.4, 0.8], crossed, 0);
   assert.equal(hold.keeps(0, withArm([0.71, 0.95, 0, 0.6], [0.9, 1.4, 0, 0.03]), 0.2), true);
 });
 

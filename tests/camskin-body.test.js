@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BODY_LANDMARKS, BODY_JOINT, HAND_POINTS, sanitizeBody, sanitizeHands, handFrame, clearTorso, solveHands, solveArms, fingerCurls, isPlausibleBody, unproject, solveBody, blendSkeleton, segmentFrame, limbFrame, torsoFrame
+  BODY_LANDMARKS, BODY_JOINT, HAND_POINTS, sanitizeBody, sanitizeHands, handFrame, clearTorso, solveHands, solveArms, fingerCurls, fingerSplay, isPlausibleBody, unproject, shoulderDepth, solveBody, blendSkeleton, segmentFrame, limbFrame, torsoFrame
 } from '../src/integrations/camskin/web/body-rig.js';
 import { normalizeSkinManifest } from '../src/integrations/camskin/web/skin-manifest.js';
 import { sanitizeFace } from '../src/integrations/camskin.js';
@@ -545,8 +545,73 @@ test('fingerCurls : doigts tendus a 0, doigts replies proches de 1, un doigt a l
   assert.ok(Math.abs(big[1][1] - index[1][1]) < 1e-9);
 });
 
+test('fingerSplay : éventail ouvert ou serré, quel que soit l’axe ou la taille de la main', () => {
+  // Doigts ouverts autour du majeur de `fan` (radians par rang) ; pouce déjà du côté +X.
+  const hand = (fan, turn = 0, scale = 1) => {
+    const pts = [[0, 0, 0]];
+    [4, 2, 0, -2, -4].forEach((x, finger) => {
+      const base = [x, finger === 0 ? 2 : 8, 0];
+      const angle = fan * (2 - finger) + turn;
+      for (const l of [0, 3, 6, 8.5]) pts.push([base[0] + Math.sin(angle) * l, base[1] + Math.cos(angle) * l, 0]);
+    });
+    return pts.map((p) => p.map((c) => c * scale));
+  };
+  const open = fingerSplay(hand(0.14));
+  assert.ok(open[1] > 0.1 && open[3] < -0.1 && open[4] < -0.15, `ouverte : ${open}`);
+  const shut = fingerSplay(hand(0));
+  assert.ok(shut[1] < 0 && shut[4] > 0, `serrée : ${shut}`);
+  assert.equal(open[2], 0);
+  for (const other of [fingerSplay(hand(0.14, -0.12)), fingerSplay(hand(0.14, 0, 3))]) for (const i of [1, 3, 4]) near(other[i], open[i], 1e-6);
+  // Doigts repliés : leur direction ne se lit plus.
+  for (const angle of fingerSplay(handPoints([1, 2, 3, 4])).slice(1)) near(angle, 0, 1e-6);
+});
+
 test('solveHands et solveBody transmettent le repli des doigts de la main suivie', () => {
   const [left] = solveHands([flatHand(0.3, 0.6, 1, 0.1), null], VIEW);
   assert.equal(left.curls.length, 4);
   for (const pair of left.curls) assert.equal(pair.length, 2);
+  assert.equal(left.splay.length, 5);
+});
+
+test('shoulderDepth et solveBody : une personne de profil n est ni plus loin ni plus petite', () => {
+  // Points releves sur une vraie webcam : carrure a l image divisee par trois, 28 cm d ecart en profondeur.
+  const front = standingBody({ shoulderL: [0.6, 0.5, 0, 1], shoulderR: [0.4, 0.5, 0, 1] });
+  const side = standingBody({ shoulderL: [0.535, 0.5, -0.28, 1], shoulderR: [0.465, 0.5, 0, 1] });
+  const [a, b] = [front, side].map((body) => shoulderDepth(body, VIEW, 32));
+  assert.ok(b / a < 1.45 && b / a > 0.7, `${a} puis ${b}`);
+  const [wide, turned] = [solveBody(front, VIEW, 72), solveBody(side, VIEW, 72)];
+  assert.ok(turned.shoulderWidth / wide.shoulderWidth > 0.85);
+});
+
+test('solveBody : mains sur la nuque, le poignet cache par la tete est garde meme a visibilite nulle', () => {
+  // Points releves sur une vraie webcam, tete en (0.5, 0.4).
+  const nape = { nose: [0.5, 0.4, 0, 1], shoulderL: [0.64, 0.56, 0, 1], shoulderR: [0.36, 0.54, 0, 1], elbowL: [0.82, 0.35, 0, 0.8], wristL: [0.61, 0.35, 0, 0], pinkyL: [0.58, 0.35, 0, 0], indexL: [0.58, 0.35, 0, 0] };
+  const [arm] = solveBody(standingBody(nape), VIEW, 60).arms;
+  assert.ok(arm.hasWrist);
+  assert.ok(arm.wrist[0] < arm.elbow[0], 'l avant-bras revient vers la tete');
+  // Coude sous l epaule (bras croises) : un poignet invisible reste ignore.
+  const crossed = solveBody(standingBody({ ...nape, elbowL: [0.7, 0.8, 0, 0.8] }), VIEW, 60).arms[0];
+  assert.ok(!crossed.hasWrist);
+  const faint = solveBody(standingBody({ ...nape, elbowL: [0.82, 0.35, 0, 0.35] }), VIEW, 60).arms[0];
+  assert.ok(faint.hasWrist && faint.hasElbow, 'coude leve moyennement vu : garde');
+});
+
+test('solveBody : bras croises, les poignets caches par l autre bras sont gardes, un poignet invente non', () => {
+  // Points releves sur une vraie webcam.
+  const crossed = { shoulderL: [0.57, 0.51, 0, 1], shoulderR: [0.37, 0.53, 0, 1], elbowL: [0.63, 0.74, 0, 0.89], elbowR: [0.35, 0.76, 0, 0.45], wristL: [0.45, 0.69, 0, 0.23], wristR: [0.54, 0.79, 0, 0.14] };
+  const seen = (extra) => solveBody(standingBody({ ...crossed, ...extra }), VIEW, 60).arms.map((arm) => arm.hasWrist);
+  assert.deepEqual(seen({}), [true, true]);
+  assert.deepEqual(seen({ wristR: [0.54, 0.79, 0, 0.03] }), [false, false], 'visibilite quasi nulle : invente');
+  assert.deepEqual(seen({ wristR: [0.35, 0.79, 0, 0.14] }), [false, false], 'un seul bras passe devant : pas croises');
+});
+
+test('createBodyFilter : un petit haussement d’épaules arrive sans retard sur les points `brisk`', async () => {
+  const { createBodyFilter } = await import('../src/integrations/camskin/web/body-rig.js');
+  const f = createBodyFilter({ brisk: [0] });
+  const at = (y) => [[0.5, y, 0, 1], [0.5, y, 0, 1]];
+  let out;
+  for (let i = 0; i < 30; i++) out = f.filter(at(0.6), i / 30);
+  for (let i = 30; i < 33; i++) out = f.filter(at(0.58), i / 30);
+  assert.ok(0.6 - out[0][1] > 0.017, `montée suivie : ${out[0][1]}`);
+  assert.ok(0.6 - out[1][1] < 0.6 - out[0][1], 'les autres points restent plus lissés');
 });

@@ -9,6 +9,8 @@ import { createLazyLoader } from './lazy-loader.js';
 import { decodeCalibration, encodeCalibration, manifestFingerprint } from './calibration-store.js';
 import { sourceCameras } from './camera-list.js';
 import { createCameraOutput, ERASE_MODES } from './camera-output.js';
+import { createHiddenFace } from './hidden-face.js';
+import { createLensCover } from './lens-cover.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam');
@@ -651,15 +653,31 @@ function render({ face, landmarks, body, hands }, frame, { composing, sending })
 // Le modele du corps ne voit plus personne (ni visage ni epaules : buste debout, tete sortie par le
 // haut) : le torse est retrouve par difference avec le decor vide, et le skin garde son corps.
 // Seulement quand la personne est effacee : c'est la qu'un decor existe et qu'un corps manquant se voit.
+// Une main sur l'objectif remplit l'image comme un buste debout : le skin garde alors sa place (lens-cover.js).
 let silhouetteUsed = false;
+const lensCover = createLensCover();
+const hiddenFace = createHiddenFace(); // mains devant les yeux
 function withTorsoFromSilhouette(result, frame) {
   const face = result.face;
+  const now = performance.now() / 1000;
   silhouetteUsed = false;
-  if (!output || state.erase === 'off' || !needsBodyTracking(state) || (face && (!face.handsOnly || face.body))) return result;
-  const body = output.torsoBody(frame, video.videoWidth, video.videoHeight);
-  if (!body) return result;
-  silhouetteUsed = true;
-  return { ...result, face: { ...(face ?? handsOnlyFrame(video.videoWidth, video.videoHeight)), body, fromSilhouette: true } };
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  if (!needsBodyTracking(state) || !output?.willErase(state.erase, w, h)) {
+    lensCover.reset();
+    return { ...result, face: hiddenFace.step(face, now) };
+  }
+  if (face && !face.lost) {
+    return { ...result, face: lensCover.see(hiddenFace.step(face, now), now) };
+  }
+  const body = output.torsoBody(frame, w, h);
+  const { filled, decor } = output.torsoInfo();
+  const { hold, torso } = lensCover.decide({ body: face?.body, hands: face?.hands, filled, decor }, now);
+  if (hold) return { ...result, face: hold };
+  const fallback = body && torso ? { ...(face ?? handsOnlyFrame(w, h)), body, fromSilhouette: true } : null;
+  const shown = hiddenFace.step(lensCover.standing(face, fallback, now), now);
+  silhouetteUsed = Boolean(shown?.fromSilhouette);
+  return { ...result, face: shown };
 }
 
 // Image figee de la video (l'element <video>, lui, peut changer d'image entre deux lectures).
@@ -734,6 +752,8 @@ async function main() {
         if (state.serverSkin) send(mode.sending && output.isWatched() ? null : result.face);
       } else {
         engine.reset();
+        lensCover.reset();
+        hiddenFace.reset();
       }
       // Fenetre cachee sans camera virtuelle (suivi pour l'overlay OBS seulement) : l'apercu n'est
       // vu par personne, on economise le rendu.
