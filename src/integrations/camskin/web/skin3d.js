@@ -10,6 +10,7 @@ import { GLTFLoader } from '/vendor-three-addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from '/vendor-three-addons/environments/RoomEnvironment.js';
 import { solveBody, solveArms, shoulderDepth, blendSkeleton, segmentFrame, limbFrame, handFrame, torsoFrame, clearTorso, limbClearance } from './body-rig.js';
 import { createAvatar } from './avatar3d.js';
+import { createExpressionRest } from './expression-rest.js';
 import { BLEND_NAMES, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, isBlendName } from './skin-manifest.js';
 
 const FOV = 63;
@@ -95,7 +96,7 @@ function patchSkinMaterial(material, uniforms) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vSkinPos;\nuniform vec3 uSkinOffset;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinPos = position + uSkinOffset;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vSkinPos;\nuniform float uSkinScale;\nuniform float uSkinBlotch;\nuniform float uSkinBump;\nuniform float uSkinScales;\n${SKIN_NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSkinPos;\nuniform float uSkinScale;\nuniform float uSkinBlotch;\nuniform float uSkinBump;\nuniform float uSkinScales;\nuniform float uSkinWarts;\n${SKIN_NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         // Relief plus fin qu'un pixel : il s'efface au profit d'une peau mate, sinon chaque reflet scintille.
         float sFade = 1.0 - smoothstep(0.12, 0.5, length(fwidth(vSkinPos)) * uSkinScale);
@@ -104,7 +105,7 @@ function patchSkinMaterial(material, uniforms) {
         vec3 sQ = vSkinPos * 1.5 * uSkinScale + 11.0;
         vec3 sCell = floor(sQ);
         vec3 sCenter = vec3(skinHash(sCell), skinHash(sCell + 7.1), skinHash(sCell + 13.3)) * 0.6 + 0.2;
-        float sWart = (1.0 - smoothstep(0.1, 0.26, length(fract(sQ) - sCenter))) * step(0.55, skinHash(sCell + 3.7));
+        float sWart = (1.0 - smoothstep(0.1, 0.26, length(fract(sQ) - sCenter))) * step(0.55, skinHash(sCell + 3.7)) * uSkinWarts;
         float sBlotch = smoothstep(0.42, 0.72, sBig) * uSkinBlotch;
         diffuseColor.rgb *= mix(1.0, 0.58, sBlotch);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.12, 0.7), sWart * 0.55);
@@ -202,6 +203,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
   let hasPose = false;
   let lastTime = performance.now();
   const blendNow = {};
+  const expressionRest = createExpressionRest();
   let lipNow = 0;
   const clean = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(1, 1, 1), valid: false };
 
@@ -218,6 +220,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
     entry.textureUniforms.uSkinBlotch.value = t?.blotch ?? 0;
     entry.textureUniforms.uSkinBump.value = t?.bump ?? 0;
     entry.textureUniforms.uSkinScales.value = t?.scales ?? 0;
+    entry.textureUniforms.uSkinWarts.value = t?.warts ?? 1;
   }
 
   function applyOccluder(entry) {
@@ -699,7 +702,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       entry.root = new THREE.Group();
       entry.root.add(gltf.scene);
       entry.morphs = [];
-      entry.textureUniforms = { uSkinScale: { value: 1 }, uSkinBlotch: { value: 0 }, uSkinBump: { value: 0 }, uSkinScales: { value: 0 } };
+      entry.textureUniforms = { uSkinScale: { value: 1 }, uSkinBlotch: { value: 0 }, uSkinBump: { value: 0 }, uSkinScales: { value: 0 }, uSkinWarts: { value: 1 } };
       gltf.scene.updateMatrixWorld(true);
       const sceneInverse = gltf.scene.matrixWorld.clone().invert();
       entry.jawNode = null;
@@ -881,7 +884,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       if (!face.lost) smoothPose(face.pose, dt, poseHoldWeight(face.blend, entry.manifest.stabilize));
       if (entry.avatar) updateAvatar(entry, face, dt);
       else updateBody(entry, face, dt);
-      animate(entry, face.blend ?? {}, smoothingFactor(dt, BLEND_TAU), smoothingFactor(dt, FAST_TAU), face.lip);
+      animate(entry, face.blend && !face.lost ? expressionRest.update(face.blend, dt) : {}, smoothingFactor(dt, BLEND_TAU), smoothingFactor(dt, FAST_TAU), face.lip);
       renderer.render(scene, camera);
       return true;
     },

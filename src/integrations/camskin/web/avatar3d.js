@@ -3,7 +3,7 @@
 // d'apres les epaules, tete d'apres le visage, bras par cinematique inverse vers la cible de avatar-rig.js.
 import * as THREE from '/vendor-three/three.module.js';
 import { bendElbow, clearTorso, limbClearance } from './body-rig.js';
-import { handTarget, mapBones, wristTarget, withinReach } from './avatar-rig.js';
+import { behindHead, elbowPole, handTarget, isMisread, mapBones, wristTarget, withinReach } from './avatar-rig.js';
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const IDENTITY = new THREE.Quaternion();
@@ -21,8 +21,6 @@ const FOREARM_TWIST = 0.5; // part de la rotation de la main prise par l'avant-b
 const HAND_SIZE_MIN = 0.5;
 const HAND_SIZE_TAU = 0.08;
 const DEG = Math.PI / 180;
-// Rotation de l'avant-bras au-dela de laquelle la main est jugee lue a l'envers (sortie, entree).
-const FLIP_DEG = [95, 120];
 // Repli des phalanges (degres) : [jointure, enroulement] par phalange, puis pouce.
 const FINGER_BEND = [[70, 25], [0, 85], [0, 60]];
 const THUMB_BEND = [15, 30, 40];
@@ -49,7 +47,7 @@ function twistAround(to, from, axis) {
 
 /**
  * @param {THREE.Object3D} model scene glTF, dans sa pose de repos
- * @param {{ fit: number, bones: Record<string, string>, armRadius: number, offset: number[],
+ * @param {{ fit: number, bones: Record<string, string>, armRadius: number, fistBend: number, offset: number[],
  *   wings: { restDeg: number, flapDeg: number, periodSec: number } }} spec section `avatar` du manifeste
  */
 export function createAvatar(model, spec) {
@@ -76,6 +74,7 @@ export function createAvatar(model, spec) {
     measure.headOffset.fromArray(spec.head.at);
     measure.headRadius = USER_HEAD_RADIUS * spec.head.scale;
     measure.contactRadius = spec.head.radiusCm * spec.head.scale;
+    measure.contactHeight = (spec.head.heightCm ?? spec.head.radiusCm) * spec.head.scale;
     measure.snout = rest.get(bone('head')).position.z + spec.head.at[2] + spec.head.snoutCm * spec.head.scale;
   }
   const sides = ['L', 'R'].map(prepareArm);
@@ -197,7 +196,7 @@ export function createAvatar(model, spec) {
     const [upper, lower] = rig.lengths.map((l) => l * scale);
     const span = upper + lower;
     const user = { shoulder: arm.shoulder, arm: USER_ARM * context.userScale, head: context.userHead, headRadius: USER_HEAD_RADIUS, middle: context.userMiddle, width: context.userWidth };
-    const own = { shoulder, arm: span, head: context.head, headRadius: context.contactRadius, middle: context.torso.position, width: measure.width * scale };
+    const own = { shoulder, arm: span, head: context.head, headRadius: context.contactRadius, headHeight: context.contactHeight, middle: context.torso.position, width: measure.width * scale };
     const handLength = rig.handLength * scale * rig.handSize;
     let wrist = arm.thumb ? handTarget(arm.wrist, arm.tip, user, own, handLength) : wristTarget(arm.wrist, user, own);
     const aimed = Math.hypot(...wrist);
@@ -206,14 +205,15 @@ export function createAvatar(model, spec) {
     const hand = (w) => [w, w.map((c, i) => c + dir.getComponent(i) * handLength)];
     const closer = (from, to) => Math.hypot(...to) / Math.max(1e-6, Math.hypot(...from));
     let factor = Math.min(...hand(wrist).map((p) => closer(p, clearTorso(p, context.torso, context.chest, radius))));
-    // Une main que la camera voit est devant la tete du modele, dont le museau avance plus qu'un visage.
-    if (arm.thumb) factor = Math.min(factor, limbClearance(hand(wrist), context.head, context.snout, context.headRadius * 0.9 + radius * 0.6));
+    // Une main que la camera voit est devant la tete du modele, dont le museau avance plus qu'un visage ; sauf une
+    // main derriere la tete, qui depasse sur le cote : la ramener devant la poserait sur le nez.
+    if (arm.thumb) {
+      const front = limbClearance(hand(wrist), context.head, context.snout, context.headRadius * 0.9 + radius * 0.6);
+      const behind = behindHead(arm.wrist.map((c, i) => (c + arm.tip[i]) / 2), context.userHead, USER_HEAD_RADIUS);
+      factor = Math.min(factor, front + (1 - front) * behind);
+    }
     wrist = withinReach(shoulder, wrist.map((c) => c * factor), span);
-    // Coude du cote ou il est chez la personne, a defaut vers le bas et l'exterieur.
-    const middle = arm.shoulder.map((c, i) => (c + arm.wrist[i]) / 2);
-    const pole = vec(arm.elbow).sub(vec(middle));
-    if (pole.length() < 3) pole.set(arm.outward[0] * 0.6, -1, 0);
-    const result = { rig, arm, shoulder, aimed, wrist, upper, lower, pole: pole.normalize().toArray(), radius, dir, hand };
+    const result = { rig, arm, shoulder, aimed, wrist, upper, lower, pole: elbowPole(arm), radius, dir, hand };
     // L'avant-bras aussi doit passer devant la poitrine : le poignet avance jusqu'a ce que ce soit le cas.
     for (let pass = 0; pass < 4; pass++) {
       const elbow = elbowOf(result);
@@ -242,8 +242,7 @@ export function createAvatar(model, spec) {
     let tracked = arm.thumb ? frame(r.dir, vec(arm.thumb)).multiply(rig.handRest) : fore.clone();
     // Main lue a l'envers (vue par la tranche, paume et dos se confondent) : elle demanderait a l'avant-bras plus
     // d'un demi-tour depuis sa position neutre. L'autre lecture est alors la bonne.
-    const turned = Math.abs(twistAround(tracked, fore, axis));
-    rig.flipped = Boolean(arm.thumb) && turned > (rig.flipped ? FLIP_DEG[0] : FLIP_DEG[1]) * DEG;
+    rig.flipped = Boolean(arm.thumb) && isMisread(twistAround(tracked, fore, axis) / DEG, rig.side, rig.flipped);
     if (rig.flipped) tracked = frame(r.dir, vec(arm.thumb).negate()).multiply(rig.handRest);
     orient(rig.upper, frame(upperDir, rig.lastHinge).multiply(rig.upperRest));
     // Rotation propre de la main autour de l'avant-bras, dont l'avant-bras prend sa part.
@@ -265,7 +264,7 @@ export function createAvatar(model, spec) {
       if (digit <= 3) current.forEach((c, i) => { current[i] = c + (wanted[i] - c) * k; });
       chain.forEach(({ node, axis }, i) => {
         const angle = digit === 0 ? current[1] * THUMB_BEND[i] : current[0] * FINGER_BEND[i][0] + current[1] * FINGER_BEND[i][1];
-        node.quaternion.copy(rest.get(node).local).multiply(bend.setFromAxisAngle(axis, angle * DEG));
+        node.quaternion.copy(rest.get(node).local).multiply(bend.setFromAxisAngle(axis, angle * spec.fistBend * DEG));
       });
     });
   }
@@ -302,6 +301,7 @@ export function createAvatar(model, spec) {
       const context = {
         userScale: skeleton.scale, userHead: head.position.toArray(), userMiddle: skeleton.shoulderMid, userWidth: skeleton.shoulderWidth,
         head: toWorld(measure.headOffset), snout: toWorld(snoutLocal), headRadius: measure.headRadius * scale, contactRadius: (measure.contactRadius ?? measure.headRadius) * scale,
+        contactHeight: (measure.contactHeight ?? measure.headRadius) * scale,
         torso: { position: mid, x: axes[0], y: axes[1], z: axes[2] },
         chest: { halfWidth: measure.width * scale * 0.5, front: measure.chestFront * scale, top: -measure.width * scale * 0.1, bottom: measure.torso * scale, power: 4 }
       };

@@ -37,14 +37,23 @@ export function wristTarget(wrist, user, model) {
   const offset = sub(wrist, user.head);
   const near = 1 - smooth(HEAD_NEAR, HEAD_FAR, length(offset) / user.headRadius);
   if (near === 0) return onBody;
-  const fromHead = offset.map((c, i) => model.head[i] + (c * model.headRadius) / user.headRadius);
+  // Une tete plus large que haute (grenouille) : la hauteur a sa propre echelle, sinon la main vise au-dessus des yeux.
+  const fromHead = offset.map((c, i) => model.head[i] + (c * (i === 1 ? (model.headHeight ?? model.headRadius) : model.headRadius)) / user.headRadius);
   return onBody.map((c, i) => c + (fromHead[i] - c) * near);
+}
+
+/** 1 si la main touche la tete ou le buste (ou en est tout pres), 0 si le bras est ecarte. */
+function contact(point, user) {
+  const chest = sub(point, user.middle);
+  const inside = 1 - smooth(TORSO_NEAR, TORSO_FAR, Math.hypot(chest[0], chest[1] + TORSO_CENTER * user.width) / user.width);
+  return Math.max(inside, 1 - smooth(HEAD_NEAR, HEAD_FAR, length(sub(point, user.head)) / user.headRadius));
 }
 
 /**
  * Meme chose pour une main vue par la camera : c'est le milieu de la main qui vise l'endroit equivalent, pas le
  * poignet. Une main de modele plus longue que celle de la personne depasserait sinon sa cible (doigts croises devant
- * le visage, main a cote de la tete).
+ * le visage, main a cote de la tete). Bras ecarte, rien n'est vise : le poignet suit le geste, sinon une grande main
+ * ramenerait le bras vers le corps.
  * @param {number[]} wrist poignet de la personne
  * @param {number[]} tip bout de la main de la personne
  * @param {number} handLength longueur de la main du modele (cm)
@@ -53,7 +62,46 @@ export function handTarget(wrist, tip, user, model, handLength) {
   const middle = wrist.map((c, i) => (c + tip[i]) / 2);
   const along = sub(tip, wrist);
   const size = length(along) || 1;
-  return wristTarget(middle, user, model).map((c, i) => c - (along[i] / size) * handLength * 0.5);
+  const placed = wristTarget(middle, user, model).map((c, i) => c - (along[i] / size) * handLength * 0.5);
+  const touching = contact(middle, user);
+  if (touching === 1) return placed;
+  const free = wristTarget(wrist, user, model);
+  return free.map((c, i) => c + (placed[i] - c) * touching);
+}
+
+// Main derriere la tete : recul par rapport a son centre, et ecart a l'image, en rayons de tete. Les deux sont exiges :
+// une main vue en plein visage est forcement devant, quelle que soit la profondeur lue.
+const BEHIND_DEPTH = [0.6, 1.3];
+const BEHIND_ASIDE = [0.7, 1];
+
+/**
+ * Part (0..1) de « main derriere la tete » (mains croisees sur la nuque) d'apres le milieu de la main de la personne.
+ * @param {number[]} point milieu de la main (cm, repere camera : la camera regarde vers -Z)
+ * @param {number[]} head centre de la tete
+ * @param {number} radius rayon de la tete
+ */
+export function behindHead(point, head, radius) {
+  const zoom = head[2] / point[2];
+  const aside = Math.hypot(point[0] * zoom - head[0], point[1] * zoom - head[1]) / radius;
+  return smooth(...BEHIND_DEPTH, (head[2] - point[2]) / radius) * smooth(...BEHIND_ASIDE, aside);
+}
+
+// Rotation de la main autour de l'avant-bras (degres, depuis sa position neutre) au-dela de laquelle elle est jugee lue
+// a l'envers : [sortie, entree]. Paume tournee vers l'avant, bras croises : une main a moitie cachee est souvent mal lue.
+// Dans l'autre sens, les mains sur les yeux ou les doigts croises devant le visage atteignent vraiment 140 degres.
+const MISREAD_OUT = [95, 120];
+const MISREAD_IN = [155, 170];
+
+/**
+ * Main lue a l'envers (paume et dos confondus).
+ * @param {number} twistDeg rotation signee autour de l'avant-bras (-180..180)
+ * @param {number} side 0 bras gauche, 1 bras droit
+ * @param {boolean} already deja jugee a l'envers a l'image precedente
+ */
+export function isMisread(twistDeg, side, already) {
+  const turn = side === 0 ? twistDeg : -twistDeg;
+  const [leave, enter] = turn > 0 ? MISREAD_OUT : MISREAD_IN;
+  return Math.abs(turn) > (already ? leave : enter);
 }
 
 /** Ramene une cible dans l'allonge du bras (bras jamais tout a fait tendu : le coude garderait un sens arbitraire). */
@@ -62,6 +110,27 @@ export function withinReach(shoulder, target, arm) {
   const distance = length(offset);
   const limit = arm * 0.985;
   return distance <= limit ? target : offset.map((c, i) => shoulder[i] + (c * limit) / distance);
+}
+
+// Ecart du coude a l'axe epaule-poignet (cm) : en dessous, le sens lu n'est que du bruit ; au-dessus, il est suivi.
+const POLE_NOISE = [3, 9];
+
+/**
+ * Cote ou se place le coude : celui de la personne, ramene vers le bas et l'exterieur quand son bras est presque tendu.
+ * Jamais vers l'interieur : un coude ne passe pas devant le buste, meme bras croises.
+ * @param {{ shoulder: number[], elbow: number[], wrist: number[], outward: number[] }} arm bras de la personne
+ * @returns {number[]} direction unitaire
+ */
+export function elbowPole(arm) {
+  const seen = arm.elbow.map((c, i) => c - (arm.shoulder[i] + arm.wrist[i]) / 2);
+  const size = length(seen);
+  const trust = smooth(...POLE_NOISE, size);
+  const resting = [arm.outward[0] * 0.6, -1, 0];
+  const pole = resting.map((c, i) => (c / length(resting)) * (1 - trust) + (seen[i] / Math.max(size, 1e-6)) * trust);
+  const across = pole.reduce((sum, c, i) => sum + c * arm.outward[i], 0);
+  const kept = pole.map((c, i) => c - Math.min(0, across) * arm.outward[i]);
+  const norm = length(kept);
+  return norm > 1e-3 ? kept.map((c) => c / norm) : [0, -1, 0];
 }
 
 // Noms des os reconnus, une fois la casse, les separateurs et le prefixe Mixamo retires : squelettes Mixamo,

@@ -154,7 +154,7 @@ bouche, hauteur de la mâchoire), relie les coupes en un seul maillage fermé pu
   `jawLeft/Right/Forward`, `noseSneer*`, `browDown*`, `browInnerUp`, `browOuterUp*`, `eyeSquint*`,
   `cheekSquint*`, `cheekPuff`, `nostrilBreath` (les clignements restent sur les paupières).
 
-La grenouille utilise encore l'ancienne méthode ci-dessous.
+Méthode précédente, par fusion de volumes :
 
 Des volumes qui se croisent (crâne + museau, arcades, pommettes) laissent des arêtes vives à leur intersection : `camskin_lib.merge_blend` les fusionne en un seul maillage (union par remaillage voxel) puis les adoucit (lissage de Taubin) en gardant net le bord de la bouche, qui doit coller à la mâchoire. Les clés de forme sont ajoutées après la fusion. Attention : chaque shape key duplique les sommets, un voxel trop fin (0,3 cm) fait passer le `.glb` à plus de 5 Mo.
 
@@ -167,7 +167,7 @@ bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et
   et de l'écart réel des lèvres `x lipGain` l'emporte ; `curve` < 1 amplifie les faibles ouvertures.
 - `eyes` : `{ left, right, maxYawDeg, maxPitchDeg, gain }` — nœuds de globes pilotés par `eyeLook*`.
 - `breath` : `{ morph, periodSec, amount }` — morph target animé par le temps (narines).
-- `texture` : `{ materials[], scale, blotch, bump, scales }` — peau procédurale (taches, grain, verrues, et
+- `texture` : `{ materials[], scale, blotch, bump, scales, warts }` — peau procédurale (taches, grain, verrues, et
   écailles cellulaires avec `scales` > 0) injectée dans les matériaux nommés, sans UV ni image.
 - `stabilize.noseHold` : MediaPipe calcule la pose avec des points du nez, un froncement fait glisser
   toute la tête ; la pose reste proche de la dernière pose saine pendant `noseSneer*`.
@@ -179,7 +179,7 @@ la gueule quand elle s'ouvre : sans lui, de trois-quarts, on voit le corps a tra
 Le `Gosier` (meme script) est un voile noir tendu du palais au plancher : il cache le cou, qui traverse le plancher
 de la gueule quand la machoire descend ou que la tete se leve.
 
-## Avatar complet (dragon)
+## Avatar complet (dragon, grenouille)
 
 Section `avatar` du manifeste : un humanoide entier, avec son squelette, qui **garde ses proportions** quelle que soit la
 personne. Remplace `body` (ignore si les deux sont presents). C'est la forme a preferer pour tout nouveau modele.
@@ -188,9 +188,11 @@ personne. Remplace `body` (ignore si les deux sont presents). C'est la forme a p
   corrige les noms qui ne le sont pas. Os facultatifs : doigts, clavicules, `WingL` / `WingR` (battement `avatar.wings`).
 - `avatar.model` : corps dans un `.glb` a part ; `model` reste une tete habituelle (expressions, machoire, yeux), fixee sur
   l'os de la tete. `head.scale` = unites du corps par cm de tete, `head.at` = centre du visage depuis l'os, `head.snoutCm` =
-  avancee du museau, `head.radiusCm` = demi-largeur de la tete, la ou se posent les mains. Sans `avatar.model`, `model`
+  avancee du museau, `head.radiusCm` = demi-largeur de la tete, la ou se posent les mains, `head.heightCm` = sa demi-hauteur (defaut : `radiusCm`). Sans `avatar.model`, `model`
   contient tout.
-- `fit` : taille du modele par rapport a la personne ; `offset` : decalage (cm) ; `armRadius` : rayon du bras / carrure.
+- Le visage au repos est appris pour chaque personne puis retire (`web/expression-rest.js`) : MediaPipe lit souvent des
+  sourcils fronces a 30-55 % sur un visage neutre.
+- `fit` : taille du modele par rapport a la personne ; `offset` : decalage (cm) ; `armRadius` : rayon du bras / carrure. `fistBend` : repli des doigts poing ferme (1 ; moins pour de gros doigts, sinon ils traversent la paume).
 
 Gestes (`avatar3d.js`, calculs purs testes dans `avatar-rig.js`) : le milieu de la main vise l'endroit equivalent DU MODELE
 (sa tete, son buste, ou la distance a son epaule), puis le bras suit par cinematique inverse. Une main avancee vers la
@@ -200,6 +202,9 @@ se fait dans le manifeste ou de facon generale : controler un changement sur le 
 Corps du dragon : `make_dragon_body.py`, un champ de distance (muscles en volumes fondus) converti en maillage par OpenVDB
 (fourni avec Blender) ; les poids des os viennent des memes volumes. L'alpha des couleurs par sommet porte la part
 d'ecailles de la peau procedurale (ventre et paumes plus lisses), ce n'est pas une transparence.
+
+Corps de la grenouille : `make_frog_body.py`, sur les outils communs `avatar_lib.py` (a utiliser pour un nouveau corps) ; ses
+vetements sont des coques decalees du meme champ de distance. Generer la tete (`make_frog.py`) avant le corps.
 
 ## Corps (torse, cou, bras)
 
@@ -228,7 +233,7 @@ Deux formes de corps sont acceptees, dans un second `.glb` declare par la sectio
   +X pour la droite, -X pour la gauche), dans des maillages `HandMeshL` / `HandMeshR` que le moteur passe au
   premier plan devant la tete. Une partie non vue (mains seules, bras partiel) est repliee sur la derniere
   articulation visible (os a l'echelle 0).
-- **Pieces rigides** (grenouille) : un noeud glTF par piece, sans armature, decrit ci-dessous.
+- **Pieces rigides** (plus aucun skin livre) : un noeud glTF par piece, sans armature, decrit ci-dessous.
 
 ```json
 "body": {
@@ -288,6 +293,5 @@ ce que la patte recouvre la main ; « Copier le manifeste » exporte les valeurs
 
 - Membres hors champ ou peu visibles : le bras pend le long du corps ; hanches non
   visibles : torse estime vers le bas. Epaules non visibles : pas de corps du tout.
-- Generer le modele : `blender -b -P scripts/blender/make_frog_body.py` (`--render DOSSIER` pour
-  un apercu des pieces). Le panneau de calibrage a les reglages « Corps » (epaisseur, profondeur,
+- Le panneau de calibrage a les reglages « Corps » (epaisseur, profondeur,
   accroche du cou) ; « Copier le manifeste » les inclut.

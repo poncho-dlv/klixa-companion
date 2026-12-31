@@ -324,6 +324,9 @@ function palmSpan(lm, view) {
 const imageWidthAt1 = (view, fov) => 2 * Math.tan((fov * Math.PI) / 360) * (view.w / view.h);
 
 // Chaines de points de chaque doigt (pouce, index, majeur, annulaire, auriculaire), de la base au bout.
+// Distance poignet -> bout du doigt / poignet -> base : main ouverte 1,55 a 2,3 ; poing 0,4 a 1.
+const FIST_OPEN = 1.45;
+const FIST_CLOSED = 1;
 const FINGER_CHAINS = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
 
 /**
@@ -331,7 +334,8 @@ const FINGER_CHAINS = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15,
  * exterieur]` (exterieur = moyenne annulaire/auriculaire). Chaque doigt : `[base, bend]` entre 0 et 1.
  * `bend` = enroulement du doigt (rapport entre la distance base -> bout et la longueur de ses phalanges : 1 quand
  * il est tendu, quelle que soit sa taille a l'ecran) ; `base` = flexion a la jointure avec la paume (doigts
- * tendus mais rabattus). Le pouce n'a pas de `base`.
+ * tendus mais rabattus). Le pouce n'a pas de `base`. Poing ferme : le bout du doigt est aussi pres du poignet que sa
+ * base ; les phalanges, cachees, sont alors mal lues et cette mesure les remplace.
  * @param {number[][]} points 21 points de la main, en 3D dans une meme unite
  * @returns {number[][]}
  */
@@ -345,7 +349,8 @@ export function fingerCurls(points) {
     // Flexion de la jointure : inclinaison de la premiere phalange hors du plan de la paume (l'ecartement des
     // doigts, dans ce plan, ne compte pas).
     const knuckle = Math.asin(clamp(Math.abs(dot(normalize(sub(points[b], points[a])), palmNormal)), 0, 1));
-    return [clamp((knuckle - 0.2) / 1.0, 0, 1), clamp((0.95 - reach) / 0.5, 0, 1)];
+    const closed = clamp((FIST_OPEN - length(sub(points[d], wrist)) / Math.max(1e-6, length(sub(points[a], wrist)))) / (FIST_OPEN - FIST_CLOSED), 0, 1);
+    return [Math.max(closed, clamp((knuckle - 0.2) / 1.0, 0, 1)), Math.max(closed, clamp((0.95 - reach) / 0.5, 0, 1))];
   });
   const [thumb, index, middle, ring, pinky] = curls;
   return [thumb, index, middle, [(ring[0] + pinky[0]) / 2, (ring[1] + pinky[1]) / 2]];

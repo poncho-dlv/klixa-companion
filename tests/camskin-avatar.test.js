@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handTarget, mapBones, withinReach, wristTarget } from '../src/integrations/camskin/web/avatar-rig.js';
+import { behindHead, elbowPole, handTarget, isMisread, mapBones, withinReach, wristTarget } from '../src/integrations/camskin/web/avatar-rig.js';
 import { assignHands } from '../src/integrations/camskin/web/hand-assign.js';
 import { blendSkeleton } from '../src/integrations/camskin/web/body-rig.js';
 import { normalizeSkinManifest } from '../src/integrations/camskin/web/skin-manifest.js';
@@ -37,6 +37,31 @@ test('avatar : le milieu de la main arrive au même endroit, quelle que soit la 
     const placed = handTarget(wrist, tip, user, model, handLength);
     const side = handLength / 2 / Math.SQRT2;
     near(placed, [middle[0] + side, middle[1] - side, middle[2]]);
+  }
+});
+
+test('avatar : tête plus large que haute, la main sur le front ne passe pas au-dessus', () => {
+  near(wristTarget([5.5, 30.5, -45], user, { ...model, headHeight: 11 }), [11, 40.5, -55]);
+});
+
+test('avatar : bras écarté, une grande main ne ramène pas le poignet vers le corps', () => {
+  const free = wristTarget([74, 0, -60], user, model);
+  for (const handLength of [10, 30]) near(handTarget([74, 0, -60], [86, 0, -60], user, model, handLength), free);
+});
+
+test('avatar : main derrière la tête reconnue sur le côté, jamais en plein visage', () => {
+  const head = [0, 7, -63];
+  assert.equal(behindHead([-18, 19, -87], head, 11), 1);
+  assert.equal(behindHead([2, 8, -87], head, 11), 0);
+  assert.equal(behindHead([18, 14, -60], head, 11), 0);
+});
+
+test('avatar : main retournée seulement dans le sens où la lecture se trompe', () => {
+  for (const [side, sign] of [[0, 1], [1, -1]]) {
+    assert.equal(isMisread(125 * sign, side, false), true); // bras croisés, main à moitié cachée
+    assert.equal(isMisread(100 * sign, side, false), false);
+    assert.equal(isMisread(100 * sign, side, true), true);
+    assert.equal(isMisread(-137 * sign, side, false), false); // mains sur les yeux
   }
 });
 
@@ -107,6 +132,18 @@ test('fausse main vue sur le menton : écartée ; vraie main au visage : gardée
 
 test('avatar : tête à part sur un corps, chemin du corps contrôlé', () => {
   const { avatar } = normalizeSkinManifest({ model: 'tete.glb', avatar: { model: 'corps.glb', head: { scale: 0.0145, at: [0, 0.1, 0], snoutCm: 25 } } });
-  assert.deepEqual(avatar.head, { scale: 0.0145, at: [0, 0.1, 0], snoutCm: 25, radiusCm: 11 });
+  assert.deepEqual(avatar.head, { scale: 0.0145, at: [0, 0.1, 0], snoutCm: 25, radiusCm: 11, heightCm: 11 });
   assert.throws(() => normalizeSkinManifest({ model: 'tete.glb', avatar: { model: '../corps.glb' } }), /avatar.model/);
+});
+
+test('avatar : le coude suit celui de la personne, jamais vers l’intérieur du buste', () => {
+  const outward = [1, 0, 0];
+  // Bras plié, coude levé sur le côté : suivi tel quel.
+  near(elbowPole({ shoulder: [0, 0, 0], wrist: [0, 20, 0], elbow: [20, 10, 0], outward }), [1, 0, 0]);
+  // Bras presque tendu : le bruit de mesure ne décide pas, le coude va vers le bas et l’extérieur.
+  const straight = elbowPole({ shoulder: [0, 0, 0], wrist: [50, 0, 0], elbow: [25, 2, 1], outward });
+  assert.ok(straight[1] < -0.8 && straight[0] > 0.4, String(straight));
+  // Coude lu vers l’intérieur : cette part est retirée.
+  const inside = elbowPole({ shoulder: [0, 0, 0], wrist: [0, 0, 30], elbow: [-15, -15, 15], outward });
+  near(inside, [0, -1, 0]);
 });

@@ -33,7 +33,7 @@
       0,
       0
     ],
-    "maxAngleDeg": 30,
+    "maxAngleDeg": 22,
     "gain": 2.6,
     "lipGain": 4.5,
     "curve": 0.7
@@ -56,7 +56,8 @@
     ],
     "scale": 1,
     "blotch": 0.45,
-    "bump": 0.35
+    "warts": 0,
+    "bump": 0.25
   },
   "stabilize": {
     "noseHold": 0.85
@@ -67,25 +68,28 @@
     "noseSneerLeft": 2.4,
     "noseSneerRight": 2.4,
     "mouthUpperUpLeft": 2.0,
-    "mouthUpperUpRight": 2.0
+    "mouthUpperUpRight": 2.0,
+    "mouthSmileLeft": 1.6,
+    "mouthSmileRight": 1.6,
+    "browOuterUpLeft": 2.4,
+    "browOuterUpRight": 2.4,
+    "browInnerUp": 2.4,
+    "mouthPucker": 1.3
   },
-  "body": {
+  "avatar": {
     "model": "frog-body.glb",
-    "thickness": 1.0,
-    "depthGain": 0.6,
-    "restShoulder": 40,
-    "neckAnchor": [
-      0,
-      -13,
-      -3
-    ],
-    "neckBase": 0.12,
-    "lengths": {
-      "torso": 45,
-      "neck": 14,
-      "upperArm": 28,
-      "forearm": 26,
-      "hand": 10
-    }
+    "fit": 0.74,
+    "head": {
+      "scale": 1.3,
+      "at": [
+        0,
+        13,
+        7
+      ],
+      "snoutCm": 14,
+      "radiusCm": 17,
+      "heightCm": 11
+    },
+    "fistBend": 0.74
   }
 }
