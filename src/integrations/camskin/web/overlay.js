@@ -2,17 +2,12 @@
 // par le suivi (fenetre du compagnon). Cette page n'ouvre jamais la camera : une Source
 // navigateur OBS n'a pas de fenetre pour demander la permission. On la superpose a la
 // source camera d'OBS (dont la qualite native est donc conservee).
-import { SKINS, is3D } from './skins.js';
+import { SKINS } from './skins.js';
 import { createLazyLoader } from './lazy-loader.js';
 
 const params = new URLSearchParams(location.search);
-const canvas = document.getElementById('stage');
-const ctx = canvas.getContext('2d');
 const canvas3d = document.getElementById('stage3d');
-if (params.get('mirror') === '1') {
-  canvas.classList.add('mirror');
-  canvas3d.classList.add('mirror');
-}
+if (params.get('mirror') === '1') canvas3d.classList.add('mirror');
 
 // Rendu 3D charge a la demande : three.js n'est telecharge que si un skin 3D est utilise.
 // Un echec (contexte WebGL, import) est retente apres un delai (cf. lazy-loader.js).
@@ -57,20 +52,9 @@ function frame() {
 
 function drawFrame() {
   const face = state.face;
-  if (face && (canvas.width !== face.w || canvas.height !== face.h)) {
-    canvas.width = face.w;
-    canvas.height = face.h;
-  }
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
   const skin = state.skin && SKINS[state.skin];
   const live = Boolean(skin && face && performance.now() - state.faceAt < STALE_MS);
-  let drawn3d = false;
-  if (live && is3D(skin)) {
-    const renderer = renderer3d.get();
-    drawn3d = Boolean(renderer?.render(face, state.skin, skin.model));
-  } else if (live) {
-    if (!face.lost) skin.draw(ctx, face);
-  }
-  if (!drawn3d) renderer3d.current?.clear();
+  const drawn = live && renderer3d.get()?.render(face, state.skin, skin.model);
+  if (!drawn) renderer3d.current?.clear();
 }
 requestAnimationFrame(frame);

@@ -53,7 +53,7 @@ export default {
     streamerbot: { title: 'Streamer.bot', description: 'Trigger Streamer.bot actions.' },
     hue: { title: 'Philips Hue', description: 'Pair the bridge, choose the lights to use with Klixa and enable Hue.' },
     devices: { title: 'LAN devices', description: 'Third-party scripts and devices (Raspberry Pi, ESP...) connected to the companion.' },
-    camskin: { title: 'Camera skins', description: 'Frog, cat, flowers… on your camera, triggered from Klixa.' },
+    camskin: { title: 'Camera skins', description: 'Beta. A frog or a dragon in your place on camera, triggered from Klixa.' },
     captions: { title: 'Live captions', description: 'What you say into the microphone, written live on your stream. The audio never leaves this PC, only the text goes to Klixa.' },
     settings: { title: 'Settings', description: 'General companion settings.' }
   },
@@ -83,12 +83,18 @@ export default {
   },
   camskin: {
     enable: 'Enable camera skins',
-    obsUrl: 'OBS Browser Source URL',
-    copyUrl: 'Copy URL',
-    copied: 'Copied',
+    cameraHint: 'In OBS, add a “Video Capture Device” source, pick “Klixa Camera” and place it on top of your camera. The companion shows and hides it along with the skin. If OBS runs as administrator, it won’t show up in the list.',
     previewHeading: 'Preview',
-    preview: 'Open camera preview',
-    previewTitle: 'Klixa — Camera preview'
+    device: 'Camera',
+    plateTake: 'Take the photo',
+    plateRetake: 'Retake the photo',
+    plateMissing: 'No photo yet: without it, you stay visible behind the character.',
+    plateHint: 'Shown behind the character in your place. Retake it if your camera or lighting changes.',
+    plateOpening: 'Opening the camera…',
+    plateLeave: 'Step out of the frame.',
+    plateFailed: 'Could not take the photo: check that skins are enabled and your camera is free.',
+    previewStart: 'Show my camera',
+    previewStop: 'Stop preview'
   },
   captions: {
     settingsHeading: 'Settings',
@@ -269,7 +275,6 @@ export default {
     payloadNotObject: 'Invalid command parameters: JSON object expected',
     payloadFieldNotString: 'Invalid parameter %field%: text expected',
     payloadFieldTooLong: 'Parameter %field% too long (%max% characters at most)',
-    camskinPortInvalid: 'Invalid camera skins port',
     camskinUnknownSkin: 'Unknown skin: %skin%',
     camskinInvalidDuration: 'Invalid duration (integer in ms, between 0 and %max%)',
     commandNotAllowed: 'Command reserved to the local companion: %name%',

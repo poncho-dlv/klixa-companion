@@ -9,3 +9,5 @@ Colle ici :
 - `icon.png` — icône Linux, 512x512 recommandé (si un jour un build Linux est ajouté).
 
 Pour l'instant, seul `icon.ico` est nécessaire puisque le build cible Windows (`dist:win`).
+
+`installer.nsh` est pris automatiquement lui aussi : il retire la webcam virtuelle « Klixa Camera » à la désinstallation.

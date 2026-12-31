@@ -21,9 +21,9 @@ test('relayFaceFrame saute un overlay qui ne lit plus (file d’envoi pleine) et
 });
 
 test('le corps est calculé si le skin posé par Klixa en a un, quel que soit le skin de l’aperçu', () => {
-  assert.equal(needsBodyTracking({ body: true, serverSkin: 'dragon', override: 'cat' }), true);
-  assert.equal(needsBodyTracking({ body: true, serverSkin: 'cat', override: 'dragon' }), true);
-  assert.equal(needsBodyTracking({ body: true, serverSkin: 'cat', override: '' }), false);
+  assert.equal(needsBodyTracking({ body: true, serverSkin: 'dragon', override: '' }), true);
+  assert.equal(needsBodyTracking({ body: true, serverSkin: null, override: 'dragon' }), true);
+  assert.equal(needsBodyTracking({ body: true, serverSkin: 'inconnu', override: '' }), false);
   assert.equal(needsBodyTracking({ body: true, serverSkin: null, override: '' }), false);
   assert.equal(needsBodyTracking({ body: false, serverSkin: 'dragon', override: '' }), false);
 });

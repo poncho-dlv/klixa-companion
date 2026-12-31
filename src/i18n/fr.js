@@ -53,7 +53,7 @@ export default {
     streamerbot: { title: 'Streamer.bot', description: 'Déclenche des actions Streamer.bot.' },
     hue: { title: 'Philips Hue', description: 'Appaire le bridge, choisis les lampes à utiliser avec Klixa et active Hue.' },
     devices: { title: 'Appareils LAN', description: 'Scripts et appareils tiers (Raspberry Pi, ESP...) connectés au compagnon.' },
-    camskin: { title: 'Skins caméra', description: 'Grenouille, chat, fleurs… sur ta caméra, déclenchés depuis Klixa.' },
+    camskin: { title: 'Skins caméra', description: 'Bêta. Une grenouille ou un dragon à ta place devant la caméra, déclenchés depuis Klixa.' },
     captions: { title: 'Sous-titres en direct', description: 'Ce que tu dis au micro, écrit en direct sur ton live. Le son ne quitte pas ce PC, seul le texte part vers Klixa.' },
     settings: { title: 'Paramètres', description: 'Réglages généraux du compagnon.' }
   },
@@ -83,12 +83,18 @@ export default {
   },
   camskin: {
     enable: 'Activer les skins caméra',
-    obsUrl: 'URL de la Source navigateur OBS',
-    copyUrl: 'Copier l’URL',
-    copied: 'Copié',
+    cameraHint: 'Dans OBS : ajoute une source « Périphérique de capture vidéo », choisis « Klixa Camera » et place-la par-dessus ta caméra. Le compagnon l’affiche et la masque avec le skin. Si OBS est lancé en administrateur, elle n’apparaît pas dans la liste.',
     previewHeading: 'Aperçu',
-    preview: 'Ouvrir l’aperçu caméra',
-    previewTitle: 'Klixa — Aperçu caméra'
+    device: 'Caméra',
+    plateTake: 'Prendre la photo',
+    plateRetake: 'Refaire la photo',
+    plateMissing: 'Aucune photo pour l’instant : sans elle, tu restes visible derrière le personnage.',
+    plateHint: 'Affiché derrière le personnage à ta place. À reprendre si ta caméra ou ta lumière change.',
+    plateOpening: 'Ouverture de la caméra…',
+    plateLeave: 'Sors du champ.',
+    plateFailed: 'Photo impossible : vérifie que les skins sont activés et que ta caméra est libre.',
+    previewStart: 'Voir ma caméra',
+    previewStop: 'Arrêter l’aperçu'
   },
   captions: {
     settingsHeading: 'Réglages',
@@ -269,7 +275,6 @@ export default {
     payloadNotObject: 'Paramètres de commande invalides : objet JSON attendu',
     payloadFieldNotString: 'Paramètre %field% invalide : texte attendu',
     payloadFieldTooLong: 'Paramètre %field% trop long (%max% caractères au plus)',
-    camskinPortInvalid: 'Port des skins caméra invalide',
     camskinUnknownSkin: 'Skin inconnu : %skin%',
     camskinInvalidDuration: 'Durée invalide (entier en ms, entre 0 et %max%)',
     commandNotAllowed: 'Commande réservée au compagnon local : %name%',

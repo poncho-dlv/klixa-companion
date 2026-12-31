@@ -1,11 +1,14 @@
-// Suivi du visage + apercu. Tourne dans une fenetre du compagnon (cachee ou visible) : c'est
+// Suivi du visage + apercu. Tourne dans une fenetre cachee du compagnon (les reglages de la page ne
+// servent qu'a la mise au point, page ouverte a la main) : c'est
 // elle qui ouvre la camera (webcam, ou "OBS Virtual Camera" pour partager la vraie webcam
 // avec OBS) et envoie les donnees de visage a l'overlay OBS via le serveur local.
-import { createFaceEngine } from './engine.js';
-import { SKINS, is3D, needsBodyTracking } from './skins.js';
+import { createFaceEngine, handsOnlyFrame } from './engine.js';
+import { SKINS, needsBodyTracking } from './skins.js';
 import { BODY_JOINT } from './body-rig.js';
 import { createLazyLoader } from './lazy-loader.js';
 import { decodeCalibration, encodeCalibration, manifestFingerprint } from './calibration-store.js';
+import { sourceCameras } from './camera-list.js';
+import { createCameraOutput, ERASE_MODES } from './camera-output.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam');
@@ -15,6 +18,7 @@ const ctx = canvas.getContext('2d');
 const debugCanvas = $('stagedebug');
 const dctx = debugCanvas.getContext('2d');
 const CAMERA_KEY = 'camskin.camera';
+const ERASE_KEY = 'camskin.erase';
 
 const state = {
   override: '',
@@ -23,16 +27,140 @@ const state = {
   mirror: true,
   body: true,
   debug: false,
+  // Effacer la personne de l'image (remplacee par le decor vide) avant de dessiner le skin.
+  // Voir ERASE_MODES (camera-output.js).
+  // Par defaut le decor fige : rien a decouper, donc jamais de morceau de la personne a l'image.
+  erase: ERASE_MODES.includes(localStorage.getItem(ERASE_KEY)) ? localStorage.getItem(ERASE_KEY) : 'plate',
+  // Envoi force vers la camera virtuelle, sans skin pose par Klixa (reglage de la source dans OBS).
+  cameraTest: false,
   info3d: '',
+  notice: '',
   error: ''
 };
+
+// --- Image composee et camera virtuelle --------------------------------------------------
+// `window.klixaCamera` : pont vers le peripherique « Klixa Camera », pose par le prechargement de
+// la fenetre du compagnon. Sans lui (page ouverte dans un navigateur), l'image composee reste un apercu.
+let output = null;
+try {
+  output = createCameraOutput({ canvas: $('stageout'), sink: window.klixaCamera ?? null });
+} catch (error) {
+  console.error('Image composee indisponible', error);
+}
+
+function syncOutputUi() {
+  $('erase').value = state.erase;
+  $('erase').disabled = !output;
+  $('camera-test').hidden = !output?.available;
+}
+$('erase').onchange = (e) => {
+  state.erase = ERASE_MODES.includes(e.target.value) ? e.target.value : 'off';
+  localStorage.setItem(ERASE_KEY, state.erase);
+};
+$('camera-on').onchange = (e) => { state.cameraTest = e.target.checked; };
+// Vrai tant que quelqu'un regarde : cette page si elle est visible, sinon l'apercu du compagnon, qui
+// demande ses images une a une (il s'arrete donc tout seul).
+const PREVIEW_WIDTH = 640;
+const PREVIEW_IDLE_MS = 1000;
+let previewUntil = 0;
+const watched = () => !document.hidden || performance.now() < previewUntil;
+
+const previewCanvas = document.createElement('canvas');
+let previewReady = false;
+// Copie de ce qui part vers OBS ; sans skin, la camera telle quelle (le decor fige y montrerait une photo).
+function drawCompanionPreview(composing, layer) {
+  if (performance.now() >= previewUntil) return;
+  previewCanvas.width = PREVIEW_WIDTH;
+  previewCanvas.height = Math.round(PREVIEW_WIDTH * video.videoHeight / video.videoWidth);
+  const context = previewCanvas.getContext('2d');
+  const layers = layer && composing ? [$('stageout')] : [video, layer];
+  for (const source of layers) if (source) context.drawImage(source, 0, 0, previewCanvas.width, previewCanvas.height);
+  previewReady = true;
+}
+
+// Fonctions appelees par la page du compagnon (executeJavaScript). `ready` attend la premiere image de la
+// camera ; `capture` photographie le decor vide et rend le JPEG a garder.
+window.camskin = {
+  preview() {
+    if (!watched()) previewReady = false;
+    previewUntil = performance.now() + PREVIEW_IDLE_MS;
+    return {
+      image: previewReady ? previewCanvas.toDataURL('image/jpeg', 0.7) : '',
+      cameras: [...$('device').options].map(({ value, text }) => ({ id: value, label: text })),
+      camera: $('device').value,
+      failed: Boolean(state.error)
+    };
+  },
+  selectCamera,
+  async ready() {
+    while (!(cameraReady && video.readyState >= 2 && video.videoWidth > 0)) await new Promise((resolve) => setTimeout(resolve, 100));
+  },
+  capture: () => output.capturePlate(video, video.videoWidth, video.videoHeight)
+};
+syncOutputUi();
 
 $('skin').add(new Option('Auto (Klixa)', ''));
 for (const [id, skin] of Object.entries(SKINS)) $('skin').add(new Option(skin.label, id));
 $('skin').onchange = (e) => { state.override = e.target.value; };
-$('mirror').onchange = (e) => { state.mirror = e.target.checked; };
+// Vue de la camera d'origine en bas a droite, tant que les points sont affiches.
+function syncInset() {
+  const inset = $('cam-inset');
+  inset.hidden = !state.debug;
+  inset.classList.toggle('mirror', state.mirror);
+  const stream = state.debug ? video.srcObject : null;
+  if (inset.srcObject === stream) return;
+  inset.srcObject = stream;
+  if (stream) inset.play().catch(() => {});
+}
+$('mirror').onchange = (e) => {
+  state.mirror = e.target.checked;
+  syncInset();
+};
 $('body').onchange = (e) => { state.body = e.target.checked; };
-$('debug').onchange = (e) => { state.debug = e.target.checked; };
+$('debug').onchange = (e) => {
+  state.debug = e.target.checked;
+  $('record').hidden = !state.debug;
+  syncInset();
+};
+
+// --- Enregistrement de diagnostic --------------------------------------------------------
+// Dix secondes de ce que le suivi produit (les trames envoyees au rendu : visage, corps, mains),
+// telechargees en JSON : pour chercher l'origine d'un a-coup du modele sans deviner.
+const RECORD_MS = 10000;
+let recording = null;
+$('record').onclick = () => {
+  if (!recording) recording = { started: performance.now(), frames: [] };
+};
+
+function finishRecording() {
+  const data = {
+    width: video.videoWidth, height: video.videoHeight, skin: state.override || state.serverSkin || null,
+    erase: state.erase, body: state.body, frames: recording.frames
+  };
+  recording = null;
+  state.notice = '';
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  link.download = `camskin-suivi-${Date.now()}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+// `pose` : cadence et duree des mesures du corps au moment de la trame (elles arrivent d'un autre fil).
+function recordFrame(face, pose, frame) {
+  if (!recording) return;
+  const elapsed = performance.now() - recording.started;
+  // Silhouette mesuree a chaque trame enregistree, meme quand le suivi n'en a pas besoin : pour juger
+  // sa tenue (part de l'image qui differe du decor) dans toutes les situations.
+  let silhouette = null;
+  if (output) {
+    output.torsoBody(frame, video.videoWidth, video.videoHeight);
+    silhouette = output.torsoInfo();
+  }
+  recording.frames.push({ t: Math.round(elapsed * 10) / 10, videoTime: video.currentTime, pose, silhouette, face });
+  state.notice = `Enregistrement du suivi : ${Math.max(0, Math.ceil((RECORD_MS - elapsed) / 1000))} s`;
+  if (elapsed >= RECORD_MS) finishRecording();
+}
 
 // --- Rendu 3D (a la demande) et calibrage ----------------------------------------------
 // La sortie 3D est dessinee dans un canvas WebGL cache, puis recopiee dans l'apercu.
@@ -210,7 +338,7 @@ $('calib-reset').onclick = () => {
 
 // Panneau visible uniquement pour un skin 3D charge ; reconstruit quand le skin change.
 function syncCalibration(skinId) {
-  const wanted = skinId && is3D(SKINS[skinId]) && renderer3d?.isReady(skinId) ? skinId : null;
+  const wanted = skinId && renderer3d?.isReady(skinId) ? skinId : null;
   if (wanted === calibSkin) return;
   calibSkin = wanted;
   $('calib').hidden = !wanted;
@@ -222,6 +350,8 @@ function syncCalibration(skinId) {
 
 // --- Liaison avec le serveur local (etat du skin, envoi des visages) -------------------
 let socket = null;
+// Dernier etat de la camera virtuelle annonce au serveur (remis a zero a chaque connexion).
+let cameraReported = false;
 function connect() {
   socket = new WebSocket(`ws://${location.host}/ws?role=tracker`);
   socket.onmessage = (event) => {
@@ -232,6 +362,7 @@ function connect() {
       state.overlays = message.overlays ?? 0;
     } catch { /* trame invalide ignoree */ }
   };
+  socket.onopen = () => { cameraReported = false; };
   socket.onclose = () => setTimeout(connect, 1000);
 }
 connect();
@@ -239,9 +370,20 @@ const send = (face) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'face', face }));
 };
 
+// Vrai des que le skin a ete dessine une fois (modele charge, personne vue) depuis qu'il est demande.
+let skinDrawn = false;
+
+// Le compagnon affiche la source « Klixa Camera » dans OBS des que des images avec le skin partent, et la
+// masque a la fin du skin.
+function reportCamera(active) {
+  if (active === cameraReported || socket?.readyState !== WebSocket.OPEN) return;
+  cameraReported = active;
+  socket.send(JSON.stringify({ type: 'camera', active }));
+}
+
 // --- Camera -----------------------------------------------------------------------------
 async function listCameras(selectedId) {
-  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  const devices = sourceCameras(await navigator.mediaDevices.enumerateDevices());
   $('device').replaceChildren(...devices.map((d) => new Option(d.label || d.deviceId.slice(0, 8), d.deviceId, false, d.deviceId === selectedId)));
   return devices;
 }
@@ -251,11 +393,13 @@ async function openCamera(deviceId) {
   // resizeMode 'none' : sans ca Chrome recadre/etire l'image vers le ratio demande (16:9) au lieu
   // de garder le format natif de la camera (4:3...), d'ou un ratio different de celui d'OBS.
   const stream = await navigator.mediaDevices.getUserMedia({
-    video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, resizeMode: 'none' },
+    // 1080p demande : la camera virtuelle sort a la definition de l'image recue (720p si la camera n'a pas mieux).
+    video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 }, resizeMode: 'none' },
     audio: false
   });
   video.srcObject = stream;
   await video.play();
+  syncInset();
   return stream.getVideoTracks()[0].getSettings().deviceId;
 }
 
@@ -264,6 +408,15 @@ async function openCamera(deviceId) {
 async function startCamera() {
   let currentId = await openCamera();
   const devices = await listCameras(currentId);
+  // La camera par defaut de Windows peut etre « Klixa Camera » elle-meme.
+  if (!devices.some((d) => d.deviceId === currentId)) {
+    if (devices.length === 0) {
+      video.srcObject?.getTracks().forEach((t) => t.stop());
+      throw new Error('aucune autre camera que Klixa Camera');
+    }
+    currentId = await openCamera(devices[0].deviceId);
+    await listCameras(currentId);
+  }
   // La camera choisie la derniere fois (retrouvee par son libelle : l'id change d'une session a l'autre).
   const saved = localStorage.getItem(CAMERA_KEY);
   const wanted = saved && devices.find((d) => d.label === saved);
@@ -306,9 +459,9 @@ async function ensureCamera() {
 }
 navigator.mediaDevices.addEventListener?.('devicechange', () => { ensureCamera(); });
 
-$('device').onchange = async (e) => {
+async function selectCamera(deviceId) {
   try {
-    const id = await openCamera(e.target.value);
+    const id = await openCamera(deviceId);
     const label = (await listCameras(id)).find((d) => d.deviceId === id)?.label;
     if (label) localStorage.setItem(CAMERA_KEY, label);
     cameraReady = true;
@@ -317,7 +470,8 @@ $('device').onchange = async (e) => {
   } catch (error) {
     state.error = `${error.name} - ${error.message}`;
   }
-};
+}
+$('device').onchange = (e) => selectCamera(e.target.value);
 
 // --- Boucle : suivi + apercu ------------------------------------------------------------
 const stats = { frames: 0, lastLog: performance.now(), inferMs: [], text: '' };
@@ -372,9 +526,57 @@ function drawHandsDebug(ctx, hands, w, h) {
   }
 }
 
-function render(face, landmarks, body, hands) {
-  const w = video.videoWidth;
-  const h = video.videoHeight;
+// Diagnostic : les bras tels que le squelette les pose sur le modele (epaule, coude, poignet, bout de
+// la patte), en bleu clair ; trait plein si la main est suivie point par point, pointille sinon. Ils
+// doivent tomber sur les points du suivi (vert, jaune) : un ecart vient du calcul, pas du suivi.
+function drawArmsDebug(context, w, h) {
+  const arms = renderer3d?.armsOnImage(w / h);
+  if (!arms) return;
+  context.lineCap = 'round';
+  for (const arm of arms) {
+    context.setLineDash(arm.tracked ? [] : [10, 8]);
+    for (const [width, color] of [[9, 'rgba(0,0,0,.8)'], [5, '#4df']]) {
+      context.lineWidth = width;
+      context.strokeStyle = color;
+      context.beginPath();
+      arm.points.forEach(([x, y], index) => (index ? context.lineTo(x * w, y * h) : context.moveTo(x * w, y * h)));
+      context.stroke();
+    }
+    context.setLineDash([]);
+    context.fillStyle = '#4df';
+    for (const [x, y] of arm.points) {
+      context.beginPath();
+      context.arc(x * w, y * h, 8, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+}
+
+// Diagnostic : ce que la difference avec le decor prend pour la personne, en voile rouge (seulement
+// quand une mesure vient d'etre faite : enregistrement en cours, ou suivi du corps perdu).
+const silhouetteLayer = document.createElement('canvas');
+function drawSilhouetteDebug(w, h) {
+  // Seulement quand la silhouette sert vraiment : sinon le voile cache ce qu'on veut regarder.
+  const mask = silhouetteUsed ? output?.torsoMask() : null;
+  if (!mask) return;
+  if (silhouetteLayer.width !== mask.width || silhouetteLayer.height !== mask.height) {
+    silhouetteLayer.width = mask.width;
+    silhouetteLayer.height = mask.height;
+  }
+  const layerContext = silhouetteLayer.getContext('2d');
+  const image = layerContext.createImageData(mask.width, mask.height);
+  for (let i = 0; i < mask.data.length; i++) {
+    if (!mask.data[i]) continue;
+    image.data[i * 4] = 255;
+    image.data[i * 4 + 3] = 110;
+  }
+  layerContext.putImageData(image, 0, 0);
+  dctx.imageSmoothingEnabled = false;
+  dctx.drawImage(silhouetteLayer, 0, 0, w, h);
+}
+
+// Apercu simple (sans composition) : la camera seule, le skin 3D est un calque au-dessus.
+function drawPreview(w, h) {
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -386,25 +588,50 @@ function render(face, landmarks, body, hands) {
     ctx.scale(-1, 1);
   }
   ctx.drawImage(video, 0, 0, w, h);
-  const skin = state.override || state.serverSkin;
-  let drew3d = false;
-  if (face && skin) {
-    const def = SKINS[skin];
-    if (is3D(def)) {
-      const renderer = ensureRenderer3d();
-      drew3d = Boolean(renderer?.render(face, skin, def.model));
-      const cm = (v) => (v === null || v === undefined ? '?' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
-      const ahead = renderer?.handsAhead().map((hand) => (hand ? `${cm(hand.ahead)} (taille ${cm(hand.size)}, corps ${cm(hand.pose)})` : '-')).join(' / ');
-      state.info3d = renderer ? `3D ${renderer.status(skin)}${face.pose ? ` z=${face.pose[14]}` : ' sans pose'}${state.debug ? ` - mains ${ahead} cm` : ''}` : '3D chargement du moteur';
-    } else {
-      if (!face.lost) def.draw(ctx, face);
-    }
-  }
-  // Le canvas WebGL est superpose a l'apercu (comme dans l'overlay OBS), pas recopie dedans.
-  $('stage3d').classList.toggle('mirror', state.mirror);
-  if (!drew3d) renderer3d?.clear();
-  syncCalibration(skin && is3D(SKINS[skin]) ? skin : null);
   ctx.restore();
+}
+
+function info3dText(renderer, skin, face) {
+  if (!renderer) return '3D chargement du moteur';
+  const cm = (v) => (v === null || v === undefined ? '?' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
+  const ahead = renderer.handsAhead().map((hand) => (hand ? `${cm(hand.ahead)} (taille ${cm(hand.size)}, corps ${cm(hand.pose)})` : '-')).join(' / ');
+  return `3D ${renderer.status(skin)}${face.pose ? ` z=${face.pose[14]}` : ' sans pose'}${state.debug ? ` - mains ${ahead} cm` : ''}`;
+}
+
+/**
+ * Dessine l'image courante. `frame` : l'image qui a servi au suivi. `composing` : camera, silhouette
+ * effacee et skin fondus dans une seule image (apercu compose) ; `sending` : cette image part aussi
+ * vers la camera virtuelle, meme fenetre cachee.
+ */
+function render({ face, landmarks, body, hands }, frame, { composing, sending }) {
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  const visible = watched();
+  const skin = state.override || state.serverSkin;
+  const erasing = composing && output.willErase(state.erase, w, h);
+  let layer = null;
+  if (face && skin) {
+    const renderer = ensureRenderer3d();
+    // Personne effacee : plus de tete reelle a respecter, le cache de tete trouerait le modele.
+    renderer?.setOutput({ fullResolution: sending, occlusion: !erasing });
+    if (renderer?.render(face, skin, SKINS[skin].model)) layer = renderer.canvas;
+    if (visible) state.info3d = info3dText(renderer, skin, face);
+  }
+  if (layer) skinDrawn = true;
+  else renderer3d?.clear();
+  if (composing) {
+    output.compose({ frame, width: w, height: h, erase: state.erase, skin: layer, preview: visible, send: sending });
+  }
+  if (!visible) return;
+  // Image composee : elle contient deja le skin, le calque 3D seul n'est plus montre. Sinon le canvas
+  // WebGL est superpose a l'apercu (comme dans l'overlay OBS).
+  $('stageout').hidden = !composing;
+  $('stageout').classList.toggle('mirror', state.mirror);
+  $('stage3d').classList.toggle('composed', composing);
+  $('stage3d').classList.toggle('mirror', state.mirror);
+  if (!composing) drawPreview(w, h);
+  drawCompanionPreview(composing, layer);
+  syncCalibration(skin);
   if (debugCanvas.width !== w || debugCanvas.height !== h) {
     debugCanvas.width = w;
     debugCanvas.height = h;
@@ -415,8 +642,45 @@ function render(face, landmarks, body, hands) {
     dctx.fillStyle = 'rgba(0,255,255,.8)';
     for (const p of landmarks) dctx.fillRect(p.x * w - 1, p.y * h - 1, 2, 2);
   }
+  if (state.debug) drawSilhouetteDebug(w, h);
   if (body) drawBodyDebug(dctx, body, w, h);
   if (hands) drawHandsDebug(dctx, hands, w, h);
+  if (state.debug) drawArmsDebug(dctx, w, h);
+}
+
+// Le modele du corps ne voit plus personne (ni visage ni epaules : buste debout, tete sortie par le
+// haut) : le torse est retrouve par difference avec le decor vide, et le skin garde son corps.
+// Seulement quand la personne est effacee : c'est la qu'un decor existe et qu'un corps manquant se voit.
+let silhouetteUsed = false;
+function withTorsoFromSilhouette(result, frame) {
+  const face = result.face;
+  silhouetteUsed = false;
+  if (!output || state.erase === 'off' || !needsBodyTracking(state) || (face && (!face.handsOnly || face.body))) return result;
+  const body = output.torsoBody(frame, video.videoWidth, video.videoHeight);
+  if (!body) return result;
+  silhouetteUsed = true;
+  return { ...result, face: { ...(face ?? handsOnlyFrame(video.videoWidth, video.videoHeight)), body, fromSilhouette: true } };
+}
+
+// Image figee de la video (l'element <video>, lui, peut changer d'image entre deux lectures).
+function snapshot(source) {
+  try {
+    return new VideoFrame(source);
+  } catch {
+    return source;
+  }
+}
+
+// Etat de l'image composee pour la ligne de diagnostic.
+function outputText(composing, sending) {
+  if (!composing) return '';
+  const info = output.info();
+  let erase = '';
+  if (state.erase !== 'off' && !output.hasPlate) erase = ' - effacement sans decor';
+  else if (state.erase === 'plate') erase = ' - decor fige';
+  else if (state.erase === 'mask') erase = ` - silhouette ${info.silhouetteMs.toFixed(1)} ms`;
+  if (!sending) return erase;
+  return `${erase} - Klixa Camera ${info.failed ? 'envoi impossible' : `${info.rate.toFixed(0)}/s`}`;
 }
 
 // Le moteur de suivi est cree une seule fois, independamment de la camera : la boucle
@@ -436,48 +700,84 @@ async function createEngineWithRetry() {
   }
 }
 
+// Fin du skin : les images continuent le temps qu'OBS masque la source, au lieu de se figer a l'ecran.
+// Le processus principal garde la fenetre un peu plus longtemps (TRACKER_LINGER_MS, desktop/main.js).
+const CAMERA_TAIL_MS = 1000;
+
 async function main() {
   ensureCamera();
   const engine = await createEngineWithRetry();
   let lastVideoTime = -1;
 
   let lastStatus = '';
+  let wasSending = false;
+  let sendUntil = 0;
+
+  // Une image de la camera : suivi, puis apercu et/ou image composee.
+  const processFrame = (mode) => {
+    // Image composee : l'image est figee avant le suivi, pour que le suivi, la silhouette et la
+    // composition portent sur la MEME image (la video, elle, avance pendant le calcul).
+    const frame = mode.composing ? snapshot(video) : video;
+    try {
+      let result = { face: null, landmarks: null };
+      // Sans skin a afficher, on ne lance pas l'inference (la fenetre reste une simple camera).
+      if (state.override || state.serverSkin || state.debug) {
+        const t = performance.now();
+        // Le corps est calcule si le skin pose par Klixa (envoye a OBS) OU celui de l'apercu en a un :
+        // un skin d'apercu sans corps ne doit pas priver l'overlay OBS du torse et des bras.
+        result = engine.detect(video, state.debug, needsBodyTracking(state), frame);
+        stats.inferMs.push(performance.now() - t);
+        result = withTorsoFromSilhouette(result, frame);
+        recordFrame(result.face, engine.poseInfo(), frame);
+        // Camera virtuelle lue par OBS : le skin est deja dans l'image, l'overlay ne doit pas le redessiner.
+        // Personne ne la lit (source pas encore ajoutee dans OBS) : l'overlay garde le skin.
+        if (state.serverSkin) send(mode.sending && output.isWatched() ? null : result.face);
+      } else {
+        engine.reset();
+      }
+      // Fenetre cachee sans camera virtuelle (suivi pour l'overlay OBS seulement) : l'apercu n'est
+      // vu par personne, on economise le rendu.
+      if (watched() || mode.sending) render(result, frame, mode);
+    } finally {
+      if (frame !== video) frame.close();
+    }
+  };
+
   const loop = () => {
+    const wanted = Boolean(output?.available) && (Boolean(state.serverSkin) || state.cameraTest);
+    if (wanted) sendUntil = performance.now() + CAMERA_TAIL_MS;
+    const sending = wanted || performance.now() < sendUntil;
+    if (!wanted) skinDrawn = false;
+    reportCamera(wanted && output.delivering && (skinDrawn || state.cameraTest));
+    const composing = Boolean(output) && (sending || (state.erase !== 'off' && watched()));
+    if (wasSending && !sending) output.stop();
+    wasSending = sending;
+    // L'image precedente est relue AVANT de composer la suivante : sinon sa relecture est encore en
+    // attente au moment d'envoyer la nouvelle, et une image sur deux est perdue.
+    output?.flush();
     // Image prete (pas pendant un changement de camera) et nouvelle depuis le dernier passage.
     if (video.readyState >= 2 && video.videoWidth > 0 && video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
       stats.frames++;
       // Une erreur ponctuelle (image invalide, contexte graphique perdu...) ne doit pas arreter le suivi.
       try {
-        let result = { face: null, landmarks: null };
-        // Sans skin a afficher, on ne lance pas l'inference (la fenetre reste une simple camera).
-        if (state.override || state.serverSkin || state.debug) {
-          const t = performance.now();
-          // Le corps est calcule si le skin pose par Klixa (envoye a OBS) OU celui de l'apercu en a un :
-          // un skin d'apercu sans corps ne doit pas priver l'overlay OBS du torse et des bras.
-          result = engine.detect(video, state.debug, needsBodyTracking(state));
-          stats.inferMs.push(performance.now() - t);
-          if (state.serverSkin) send(result.face);
-        } else {
-          engine.reset();
-        }
-        // Fenetre cachee (suivi pour OBS seulement) : l'apercu n'est vu par personne, on economise le rendu.
-        if (!document.hidden) render(result.face, result.landmarks, result.body, result.hands);
+        processFrame({ composing, sending });
       } catch (error) {
         console.error('Suivi : image ignoree', error);
       }
     }
+    output?.flush();
     const now = performance.now();
     if (now - stats.lastLog >= 1000) {
       const avg = stats.inferMs.reduce((s, v) => s + v, 0) / (stats.inferMs.length || 1);
       const pose = engine.poseInfo();
       const poseText = ['worker', 'inline'].includes(pose.mode) ? ` - corps ${pose.mode} ${pose.rate.toFixed(0)}/s ${pose.ms.toFixed(0)} ms` : '';
-      stats.text = `${engine.delegate} - ${(stats.frames / ((now - stats.lastLog) / 1000)).toFixed(0)} fps - suivi ${avg.toFixed(1)} ms - ${video.videoWidth}x${video.videoHeight} ${poseText} - OBS : ${state.overlays} overlay${state.info3d ? ` - ${state.info3d}` : ''}`;
+      stats.text = `${engine.delegate} - ${(stats.frames / ((now - stats.lastLog) / 1000)).toFixed(0)} fps - suivi ${avg.toFixed(1)} ms - ${video.videoWidth}x${video.videoHeight} ${poseText} - OBS : ${state.overlays} overlay${outputText(composing, sending)}${state.info3d ? ` - ${state.info3d}` : ''}`;
       stats.frames = 0;
       stats.inferMs = [];
       stats.lastLog = now;
     }
-    const status = state.error ? `Erreur camera : ${state.error}${cameraReady ? '' : ' (nouvelle tentative automatique)'}` : stats.text;
+    const status = state.error ? `Erreur camera : ${state.error}${cameraReady ? '' : ' (nouvelle tentative automatique)'}` : (state.notice || stats.text);
     if (status !== lastStatus) {
       lastStatus = status;
       $('status').textContent = status;

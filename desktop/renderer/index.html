@@ -140,18 +140,23 @@
                 <p class="integration-status status-line" data-integration="camskin"><span></span></p>
               </div>
               <label class="switch-row"><input name="CAMSKIN_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="camskin.enable">Activer les skins caméra</span></label>
-              <label><span data-i18n="common.port">Port</span><input name="CAMSKIN_PORT" id="camskinPort" type="number" min="1" max="65535" placeholder="4777"></label>
-              <label><span data-i18n="camskin.obsUrl">URL de la Source navigateur OBS</span><input id="camskinUrl" readonly></label>
+              <p class="field-hint" data-i18n="camskin.cameraHint"></p>
               <div class="actions">
-                <button type="button" id="camskinCopyBtn" data-i18n="camskin.copyUrl">Copier l’URL</button>
                 <button type="submit" class="primary" data-integration="camskin" data-i18n="common.save">Enregistrer</button>
               </div>
             </div>
             <div class="card">
               <div class="card-head"><h3 data-i18n="camskin.previewHeading">Aperçu</h3></div>
-              <div class="camskin-figure"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg></div>
+              <div class="camskin-figure">
+                <svg class="icon" id="camskinPlateEmpty" aria-hidden="true"><use href="#i-face"/></svg>
+                <img id="camskinImage" alt="" hidden>
+                <strong id="camskinPlateCount" aria-live="assertive" hidden></strong>
+              </div>
+              <label id="camskinDeviceRow" hidden><span data-i18n="camskin.device">Caméra</span><select id="camskinDevice"></select></label>
+              <p class="field-hint" id="camskinPlateStatus" role="status"></p>
               <div class="actions">
-                <button type="button" id="camskinPreviewBtn" data-i18n="camskin.preview">Ouvrir l’aperçu caméra</button>
+                <button type="button" class="primary" id="camskinPlateBtn"></button>
+                <button type="button" id="camskinPreviewBtn"></button>
               </div>
             </div>
           </section>

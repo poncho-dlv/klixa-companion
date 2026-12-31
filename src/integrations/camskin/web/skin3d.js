@@ -8,7 +8,9 @@
 import * as THREE from '/vendor-three/three.module.js';
 import { GLTFLoader } from '/vendor-three-addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from '/vendor-three-addons/environments/RoomEnvironment.js';
-import { solveBody, solveArms, blendSkeleton, segmentFrame, limbFrame, handFrame, torsoFrame, clearTorso } from './body-rig.js';
+import { solveBody, solveArms, shoulderDepth, blendSkeleton, segmentFrame, limbFrame, handFrame, torsoFrame, clearTorso, limbClearance } from './body-rig.js';
+import { createAvatar } from './avatar3d.js';
+import { createExpressionRest } from './expression-rest.js';
 import { BLEND_NAMES, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, isBlendName } from './skin-manifest.js';
 
 const FOV = 63;
@@ -24,6 +26,17 @@ const FINGER_ANGLES = { knuckle: 65, curlBase: 35, curlTip: 85, thumbBase: 30, t
 const DIGIT_NAMES = ['Thumb', 'Finger1', 'Finger2', 'Finger3']; // meme ordre que fingerCurls : pouce, index, majeur, exterieur
 const BODY_TAU = 0.015; // s : lissage residuel du squelette (le filtre One Euro et la prediction font l'essentiel ; plus haut = retard sur les gestes)
 const RETRY_MS = 10000;
+// Racine au torse (tete hors champ) : ecart des articulations d'epaule (cm) et hauteur de la tete
+// au-dessus d'elles (cm) tant que rien n'a ete mesure ; lissage du repere retenu (s) et de la tete
+// quand elle suit le torse (s).
+const DEFAULT_SHOULDER_SPAN = 36;
+const DEFAULT_HEAD_RISE = 24;
+const ANCHOR_TAU = 1.5;
+const TORSO_HEAD_TAU = 0.08;
+// Main posee sur l'autre bras : distance gardee a son axe (en rayons de bras : le bras plus l'epaisseur de
+// la main), et part de l'avant-bras prise en compte depuis le coude.
+const HAND_CLEARANCE = 1.6;
+const FOREARM_SHARE = 0.7;
 // Taille du rendu par rapport a l'image de la camera : le skin est dessine a la taille reellement affichee
 // (source OBS en 1080p / 1440p pour une camera de suivi en 720p), sinon il est etire et flou.
 const MIN_RENDER_SCALE = 0.5;
@@ -83,33 +96,43 @@ function patchSkinMaterial(material, uniforms) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vSkinPos;\nuniform vec3 uSkinOffset;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinPos = position + uSkinOffset;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vSkinPos;\nuniform float uSkinScale;\nuniform float uSkinBlotch;\nuniform float uSkinBump;\nuniform float uSkinScales;\n${SKIN_NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSkinPos;\nuniform float uSkinScale;\nuniform float uSkinBlotch;\nuniform float uSkinBump;\nuniform float uSkinScales;\nuniform float uSkinWarts;\n${SKIN_NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        // Relief plus fin qu'un pixel : il s'efface au profit d'une peau mate, sinon chaque reflet scintille.
+        float sFade = 1.0 - smoothstep(0.12, 0.5, length(fwidth(vSkinPos)) * uSkinScale);
         float sBig = skinNoise(vSkinPos * 0.38 * uSkinScale + 3.1);
         float sMid = skinNoise(vSkinPos * 1.7 * uSkinScale);
         vec3 sQ = vSkinPos * 1.5 * uSkinScale + 11.0;
         vec3 sCell = floor(sQ);
         vec3 sCenter = vec3(skinHash(sCell), skinHash(sCell + 7.1), skinHash(sCell + 13.3)) * 0.6 + 0.2;
-        float sWart = (1.0 - smoothstep(0.1, 0.26, length(fract(sQ) - sCenter))) * step(0.55, skinHash(sCell + 3.7));
+        float sWart = (1.0 - smoothstep(0.1, 0.26, length(fract(sQ) - sCenter))) * step(0.55, skinHash(sCell + 3.7)) * uSkinWarts;
         float sBlotch = smoothstep(0.42, 0.72, sBig) * uSkinBlotch;
         diffuseColor.rgb *= mix(1.0, 0.58, sBlotch);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.12, 0.7), sWart * 0.55);
         diffuseColor.rgb *= 0.92 + 0.16 * sMid;
         float sScale = 1.0;
+        // Alpha des couleurs par sommet (facultatif) : part d'ecailles, pour un ventre a plaques ou une paume lisses.
+        float sAmount = uSkinScales;
+        #ifdef USE_COLOR_ALPHA
+        sAmount *= vColor.a;
+        diffuseColor.a = 1.0;
+        #endif
         if (uSkinScales > 0.001) {
           vec3 sCellInfo = skinCell(vSkinPos * 0.6 * uSkinScale);
           sScale = smoothstep(0.0, 0.24, sCellInfo.y - sCellInfo.x);
-          diffuseColor.rgb *= mix(1.0, mix(0.45, 1.0, sScale) * (0.8 + 0.4 * sCellInfo.z), uSkinScales);
+          diffuseColor.rgb *= mix(1.0, mix(0.45, 1.0, sScale) * (0.8 + 0.4 * sCellInfo.z), sAmount);
         }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(max(roughnessFactor, 0.9), roughnessFactor, sFade);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        float sH = skinNoise(vSkinPos * 4.2 * uSkinScale) * 0.16 + sMid * 0.1 + sWart + uSkinScales * sScale * 1.4;
+        float sH = skinNoise(vSkinPos * 4.2 * uSkinScale) * 0.16 + sMid * 0.1 + sWart + sAmount * sScale * 1.4;
         vec3 sSx = dFdx(-vViewPosition);
         vec3 sSy = dFdy(-vViewPosition);
         vec3 sR1 = cross(sSy, normal);
         vec3 sR2 = cross(normal, sSx);
         float sDet = dot(sSx, sR1);
         vec3 sGrad = sign(sDet) * (dFdx(sH) * sR1 + dFdy(sH) * sR2);
-        normal = normalize(abs(sDet) * normal - uSkinBump * sGrad);`);
+        normal = normalize(abs(sDet) * normal - uSkinBump * sFade * sGrad);`);
   };
   material.customProgramCacheKey = () => 'klixa-skin-texture';
   material.needsUpdate = true;
@@ -170,6 +193,9 @@ export function createSkin3DRenderer({ canvas } = {}) {
   const skins = new Map(); // id -> { status, manifest, root, morphs, jawNode, jawRest, failedAt }
   let active = null;
   let debug = false;
+  // Mode de sortie (voir setOutput).
+  let fullResolution = false;
+  let occlusion = true;
 
   const pose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(1, 1, 1) };
   const target = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(1, 1, 1) };
@@ -177,6 +203,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
   let hasPose = false;
   let lastTime = performance.now();
   const blendNow = {};
+  const expressionRest = createExpressionRest();
   let lipNow = 0;
   const clean = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(1, 1, 1), valid: false };
 
@@ -193,11 +220,12 @@ export function createSkin3DRenderer({ canvas } = {}) {
     entry.textureUniforms.uSkinBlotch.value = t?.blotch ?? 0;
     entry.textureUniforms.uSkinBump.value = t?.bump ?? 0;
     entry.textureUniforms.uSkinScales.value = t?.scales ?? 0;
+    entry.textureUniforms.uSkinWarts.value = t?.warts ?? 1;
   }
 
   function applyOccluder(entry) {
     const o = entry.manifest.occluder;
-    occluder.visible = o.enabled;
+    occluder.visible = o.enabled && occlusion && !entry.avatar;
     occluder.position.copy(v(o.position));
     occluder.scale.copy(v(o.radii));
     occluder.material.colorWrite = debug;
@@ -207,6 +235,8 @@ export function createSkin3DRenderer({ canvas } = {}) {
 
   // --- Corps : pieces rigides pilotees par le squelette (pose MediaPipe) -----------------------
   let skeleton = null;
+  // Bras reellement poses sur le modele a la derniere image (apres sortie du volume du torse) : diagnostic.
+  let shownArms = null;
   const basis = new THREE.Matrix4();
   const bx = new THREE.Vector3();
   const by = new THREE.Vector3();
@@ -352,6 +382,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
 
   function hideBody(entry) {
     skeleton = null;
+    shownArms = null;
     if (entry?.body?.group) entry.body.group.visible = false;
   }
 
@@ -463,6 +494,84 @@ export function createSkin3DRenderer({ canvas } = {}) {
     body.group.visible = arms.some(Boolean);
   }
 
+  // --- Racine au torse --------------------------------------------------------------------------
+  // Tant que la tete est suivie, on retient ou elle se trouve par rapport aux epaules et l'ecart reel
+  // de celles-ci. Quand le visage sort du champ, ces deux mesures suffisent a garder le corps : le
+  // torse se place seul, et la tete du skin le suit (elle sort de l'image avec la vraie tete).
+  const anchor = { offset: new THREE.Vector3(0, DEFAULT_HEAD_RISE, 0), span: DEFAULT_SHOULDER_SPAN, known: false };
+  const anchorNow = new THREE.Vector3();
+
+  function rememberAnchor(sk, spec, dt) {
+    anchorNow.copy(pose.position).sub(bx.fromArray(sk.shoulderMid));
+    const span = sk.shoulderWidth / spec.shoulderSpread;
+    if (!anchor.known) {
+      anchor.offset.copy(anchorNow);
+      anchor.span = span;
+      anchor.known = true;
+      return;
+    }
+    // Moyenne lente : une tete penchee ou une epaule avancee un instant ne deplace pas le repere.
+    const k = smoothingFactor(dt, ANCHOR_TAU);
+    anchor.offset.lerp(anchorNow, k);
+    anchor.span += (span - anchor.span) * k;
+  }
+
+  function followTorso(sk, dt) {
+    target.position.fromArray(sk.shoulderMid).add(anchor.offset);
+    if (hasPose) {
+      pose.position.lerp(target.position, smoothingFactor(dt, TORSO_HEAD_TAU));
+    } else {
+      // Skin pose sans que la tete ait jamais ete vue : tete droite, face a la camera.
+      pose.position.copy(target.position);
+      pose.quaternion.identity();
+      pose.scale.set(1, 1, 1);
+      hasPose = true;
+    }
+    // La pose n'est plus mesuree : au retour du visage, le repere « sain » repart de la mesure.
+    clean.valid = false;
+    head.matrix.compose(pose.position, pose.quaternion, pose.scale);
+    head.matrixWorldNeedsUpdate = true;
+    head.visible = true;
+  }
+
+  // Squelette de la personne pour cette image, lisse ; null si ses epaules ne sont pas vues.
+  function measureSkeleton(face, spec, dt) {
+    const view = { w: face.w, h: face.h };
+    const rooted = Boolean(face.handsOnly);
+    const depth = rooted ? (face.body ? shoulderDepth(face.body, view, anchor.span, FOV) : null) : -pose.position.z;
+    const raw = face.body && depth !== null
+      ? solveBody(face.body, view, depth, {
+        fov: FOV, depthGain: spec.depthGain, restShoulder: spec.restShoulder, shoulderSpread: spec.shoulderSpread, lengths: spec.lengths, ...handOptions(spec),
+        eyeSpan: face.u > 0 && face.w > 0 ? face.u / face.w : 0, rootAtShoulders: rooted
+      }, face.hands ?? null)
+      : null;
+    if (!raw) return null;
+    skeleton = blendSkeleton(skeleton, raw, smoothingFactor(dt, BODY_TAU), dt);
+    if (rooted) followTorso(skeleton, dt);
+    else rememberAnchor(skeleton, spec, dt);
+    return skeleton;
+  }
+
+  function updateAvatar(entry, face, dt) {
+    const spec = entry.manifest.avatar.body;
+    let sk = measureSkeleton(face, spec, dt);
+    if (!sk && !face.handsOnly) {
+      // Visage seul (epaules hors champ ou suivi du corps coupe) : buste sous la tete, bras au repos.
+      const mid = pose.position.clone().sub(anchor.offset).toArray();
+      const width = anchor.span * spec.shoulderSpread;
+      const scale = width / spec.restShoulder;
+      const down = (p, l) => [p[0], p[1] - l * scale, p[2]];
+      sk = { scale, shoulderWidth: width, shoulderMid: mid, arms: [1, -1].map((side) => {
+        const shoulder = [mid[0] + (side * width) / 2, mid[1], mid[2]];
+        const elbow = down(shoulder, 28);
+        const wrist = down(elbow, 26);
+        return { outward: [side, 0, 0], shoulder, elbow, wrist, tip: down(wrist, 14), thumb: null, curls: null };
+      }) };
+    }
+    entry.root.visible = Boolean(sk);
+    shownArms = sk ? entry.avatar.update(sk, pose, dt) : null;
+  }
+
   function updateBody(entry, face, dt) {
     const body = entry.body;
     const spec = entry.manifest.body;
@@ -473,20 +582,15 @@ export function createSkin3DRenderer({ canvas } = {}) {
       hideBody(entry);
       return;
     }
-    // Sans tete suivie (mains seules), la profondeur de la tete n'a pas de sens : pas de squelette.
-    const raw = face.body && !face.handsOnly
-      ? solveBody(face.body, { w: face.w, h: face.h }, -pose.position.z, {
-        fov: FOV, depthGain: spec.depthGain, restShoulder: spec.restShoulder, shoulderSpread: spec.shoulderSpread, lengths: spec.lengths, ...handOptions(spec),
-        eyeSpan: face.u > 0 && face.w > 0 ? face.u / face.w : 0
-      }, face.hands ?? null)
-      : null;
-    if (!raw) {
+    // Tete non suivie (sortie du champ) mais epaules vues : le torse devient la racine. Sa distance est
+    // deduite de l'ecart des epaules a l'image, et la tete du skin est replacee au-dessus (voir
+    // followTorso) : le corps tient en place au lieu de disparaitre avec le visage.
+    if (!measureSkeleton(face, spec, dt)) {
       // Pas de corps exploitable (personne presque sortie du champ...) : on garde ce qui est reellement vu des bras.
       if (face.hands || face.body) updatePartial(body, face, spec, dt);
       else hideBody(entry);
       return;
     }
-    skeleton = blendSkeleton(skeleton, raw, smoothingFactor(dt, BODY_TAU));
     const thick = skeleton.scale * spec.thickness;
     // Bras, mains et articulations : epaisseur propre (multiplie celle du corps).
     const armThick = thick * spec.armThickness;
@@ -533,14 +637,35 @@ export function createSkin3DRenderer({ canvas } = {}) {
         bottom: box.max.y * stretch
       };
       const radius = spec.armRadius * armThick;
-      arms = arms.map((arm) => ({
-        ...arm,
-        elbow: clearTorso(arm.elbow, torso, shape, radius),
-        wrist: clearTorso(arm.wrist, torso, shape, radius),
-        tip: clearTorso(arm.tip, torso, shape, radius)
-      }));
+      // La main sort du torse d'un seul bloc : poignet et bout de la patte sont rapproches de la camera
+      // du MEME facteur (le plus fort des deux). Chacun reste sur son pixel et la patte garde sa taille
+      // a l'image. Avances separement, ils changeaient la longueur et l'inclinaison de la patte : mesure
+      // sur une vraie webcam, une main devant le buste donnait une patte jusqu'a 3,5 fois trop longue.
+      const pull = (from, to) => Math.hypot(...to) / Math.max(1e-6, Math.hypot(...from));
+      arms = arms.map((arm) => {
+        const closer = Math.min(pull(arm.wrist, clearTorso(arm.wrist, torso, shape, radius)), pull(arm.tip, clearTorso(arm.tip, torso, shape, radius)));
+        return {
+          ...arm,
+          elbow: clearTorso(arm.elbow, torso, shape, radius),
+          wrist: arm.wrist.map((c) => c * closer),
+          tip: arm.tip.map((c) => c * closer)
+        };
+      });
     }
 
+    // Puis chaque main que la camera voit est sortie de l'autre bras (bras croises). L'avant-bras s'arrete
+    // avant son poignet : deux mains jointes ne se repoussent pas l'une l'autre.
+    const reach = spec.armRadius * armThick * HAND_CLEARANCE;
+    arms = arms.map((arm, i) => {
+      if (!arm.thumb) return arm;
+      const other = arms[1 - i];
+      const hand = [0, 0.5, 1].map((t) => arm.wrist.map((c, k) => c + (arm.tip[k] - c) * t));
+      const foreEnd = other.elbow.map((c, k) => c + (other.wrist[k] - c) * FOREARM_SHARE);
+      const closer = Math.min(limbClearance(hand, other.shoulder, other.elbow, reach), limbClearance(hand, other.elbow, foreEnd, reach));
+      return closer < 1 ? { ...arm, wrist: arm.wrist.map((c) => c * closer), tip: arm.tip.map((c) => c * closer) } : arm;
+    });
+
+    shownArms = arms;
     arms.forEach((arm, i) => {
       const upper = limbFrame(arm.shoulder, arm.elbow, arm.outward);
       const fore = limbFrame(arm.elbow, arm.wrist, arm.outward);
@@ -577,7 +702,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       entry.root = new THREE.Group();
       entry.root.add(gltf.scene);
       entry.morphs = [];
-      entry.textureUniforms = { uSkinScale: { value: 1 }, uSkinBlotch: { value: 0 }, uSkinBump: { value: 0 }, uSkinScales: { value: 0 } };
+      entry.textureUniforms = { uSkinScale: { value: 1 }, uSkinBlotch: { value: 0 }, uSkinBump: { value: 0 }, uSkinScales: { value: 0 }, uSkinWarts: { value: 1 } };
       gltf.scene.updateMatrixWorld(true);
       const sceneInverse = gltf.scene.matrixWorld.clone().invert();
       entry.jawNode = null;
@@ -600,7 +725,23 @@ export function createSkin3DRenderer({ canvas } = {}) {
       }
       if (entry.manifest.jaw && !entry.jawNode) console.warn(`Skin ${id} : noeud de machoire "${entry.manifest.jaw.node}" introuvable`);
       entry.jawRest = entry.jawNode?.quaternion.clone() ?? null;
-      applyManifest(entry);
+      if (entry.manifest.avatar) {
+        const spec = entry.manifest.avatar;
+        const whole = spec.model ? (await loader.loadAsync(resolveModelUrl(manifestUrl, spec.model))).scene : gltf.scene;
+        if (spec.model) {
+          whole.updateMatrixWorld(true);
+          const bodyInverse = whole.matrixWorld.clone().invert();
+          whole.traverse((node) => applySkinTexture(entry, node, bodyInverse));
+        }
+        entry.avatar = createAvatar(whole, spec);
+        if (spec.model) {
+          applyManifest(entry);
+          entry.avatar.attachHead(entry.root);
+        }
+        entry.root = entry.avatar.group;
+      } else {
+        applyManifest(entry);
+      }
       applyTexture(entry);
       entry.status = 'ready';
       if (entry.manifest.body) loadBody(entry, manifestUrl);
@@ -627,10 +768,10 @@ export function createSkin3DRenderer({ canvas } = {}) {
 
   function activate(entry) {
     if (active === entry) return;
-    if (active) head.remove(active.root);
+    active?.root.removeFromParent();
     if (active?.body?.group) scene.remove(active.body.group);
     active = entry;
-    head.add(entry.root);
+    (entry.avatar ? scene : head).add(entry.root);
     if (entry.body?.status === 'ready') scene.add(entry.body.group);
     applyOccluder(entry);
     applyLight(entry);
@@ -649,7 +790,8 @@ export function createSkin3DRenderer({ canvas } = {}) {
   let renderHeight = 0;
   function resize(w, h) {
     const el = renderer.domElement;
-    const shown = el.clientWidth > 0 && el.clientHeight > 0 ? Math.min(el.clientWidth / w, el.clientHeight / h) * (window.devicePixelRatio || 1) : 1;
+    const fitted = el.clientWidth > 0 && el.clientHeight > 0 ? Math.min(el.clientWidth / w, el.clientHeight / h) * (window.devicePixelRatio || 1) : 1;
+    const shown = fullResolution ? Math.max(1, fitted) : fitted;
     const scale = Math.min(MAX_RENDER_SCALE, MAX_RENDER_WIDTH / w, Math.max(MIN_RENDER_SCALE, shown));
     const rw = Math.round(w * scale);
     const rh = Math.round(h * scale);
@@ -740,8 +882,9 @@ export function createSkin3DRenderer({ canvas } = {}) {
       resize(face.w, face.h);
       head.visible = !handsOnly;
       if (!face.lost) smoothPose(face.pose, dt, poseHoldWeight(face.blend, entry.manifest.stabilize));
-      updateBody(entry, face, dt);
-      animate(entry, face.blend ?? {}, smoothingFactor(dt, BLEND_TAU), smoothingFactor(dt, FAST_TAU), face.lip);
+      if (entry.avatar) updateAvatar(entry, face, dt);
+      else updateBody(entry, face, dt);
+      animate(entry, face.blend && !face.lost ? expressionRest.update(face.blend, dt) : {}, smoothingFactor(dt, BLEND_TAU), smoothingFactor(dt, FAST_TAU), face.lip);
       renderer.render(scene, camera);
       return true;
     },
@@ -755,6 +898,18 @@ export function createSkin3DRenderer({ canvas } = {}) {
     /** Avance de chaque main suivie sur le plan du visage, en cm (diagnostic) : [gauche, droite], null si non suivie ; `size` et `pose` = les deux indices. */
     handsAhead() {
       return skeleton ? skeleton.arms.map((arm) => (arm.thumb ? { ahead: arm.handAhead, size: arm.handAheadSize, pose: arm.handAheadPose } : null)) : [null, null];
+    },
+    /**
+     * Bras poses sur le modele, projetes dans l'image (diagnostic) : par bras, les points epaule, coude,
+     * poignet et bout de la patte en coordonnees d'image (0..1), et si la main est suivie point par
+     * point. null sans corps complet. A comparer aux points du suivi : un ecart vient du calcul du
+     * squelette, pas du suivi.
+     */
+    armsOnImage(aspect) {
+      if (!shownArms) return null;
+      const k = Math.tan((FOV * Math.PI) / 360);
+      const project = ([x, y, z]) => [(x / (k * aspect * -z) + 1) / 2, (1 - y / (k * -z)) / 2];
+      return shownArms.map((arm) => ({ points: [arm.shoulder, arm.elbow, arm.wrist, arm.tip].map(project), tracked: Boolean(arm.thumb) }));
     },
     /** Etat du chargement du skin : idle, loading, ready ou failed (diagnostic). */
     status(id) {
@@ -780,6 +935,17 @@ export function createSkin3DRenderer({ canvas } = {}) {
         applyOccluder(entry);
         applyLight(entry);
       }
+    },
+    /**
+     * Mode de sortie. `fullResolution` : rendu au moins a la definition de la camera, meme dans une
+     * petite fenetre (camera virtuelle). `occlusion: false` coupe le cache de tete : quand la personne
+     * est effacee de l'image, il n'y a plus de tete reelle derriere laquelle cacher le modele.
+     */
+    setOutput({ fullResolution: full = false, occlusion: occlude = true } = {}) {
+      fullResolution = full;
+      if (occlusion === occlude) return;
+      occlusion = occlude;
+      if (active) applyOccluder(active);
     },
     /** Affiche l'occluder en fil de fer (calibrage). */
     setDebug(on) {

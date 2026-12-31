@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import {
   BLEND_NAMES, isBlendName, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, sanitizePoseAndBlend
 } from '../src/integrations/camskin/web/skin-manifest.js';
+import { mapBones } from '../src/integrations/camskin/web/avatar-rig.js';
 
-const skinDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'camskin', 'skins', 'dragon');
+const skinsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'camskin', 'skins');
 
 test('BLEND_NAMES : 51 blendshapes MediaPipe uniques, sans _neutral', () => {
   assert.equal(BLEND_NAMES.length, 51);
@@ -71,29 +72,32 @@ test('adaptivePoseTau : lissage fort au repos, leger pendant un geste, continu e
   assert.ok(Math.abs(adaptivePoseTau(5, 0, { rest: 0.2, moving: 0.05 }) - 0.05) < 1e-9);
 });
 
-test('corps du dragon : maillage skinne, os a plat et phalanges attendus par le moteur', () => {
-  const buffer = fs.readFileSync(path.join(skinDir, 'dragon-body.glb'));
-  const json = JSON.parse(buffer.subarray(20, 20 + buffer.readUInt32LE(12)).toString('utf8'));
-  const joints = new Set(json.skins.flatMap((skin) => skin.joints));
-  const names = [...joints].map((index) => json.nodes[index].name);
-  const flat = ['Torso', 'Neck', 'WingL', 'WingR'];
-  const digits = [];
-  for (const tag of ['L', 'R']) {
-    flat.push(`Shoulder${tag}`, `UpperArm${tag}`, `Elbow${tag}`, `Forearm${tag}`, `Hand${tag}`);
-    for (const digit of ['Thumb', 'Finger1', 'Finger2', 'Finger3']) digits.push([`${digit}A${tag}`, `${digit}B${tag}`, `Hand${tag}`]);
-  }
-  for (const name of [...flat, ...digits.flatMap(([a, b]) => [a, b])]) assert.ok(names.includes(name), name);
-  const childrenOf = (name) => (json.nodes.find((node) => node.name === name).children ?? []).map((index) => json.nodes[index].name);
-  // Les os places par le moteur n'ont pas de parent : il les pose directement dans le repere de la camera.
-  const parented = new Set([...joints].flatMap((index) => (json.nodes[index].children ?? []).filter((child) => joints.has(child))).map((index) => json.nodes[index].name));
-  for (const name of flat) assert.ok(!parented.has(name), name);
-  // Phalanges : main -> base du doigt -> bout du doigt (seule leur rotation locale est reglee).
-  for (const [a, b, hand] of digits) {
-    assert.ok(childrenOf(hand).includes(a), a);
-    assert.ok(childrenOf(a).includes(b), b);
-  }
-  for (const name of ['HandMeshL', 'HandMeshR', 'TorsoMesh']) assert.ok(json.nodes.some((node) => node.name === name && node.skin !== undefined), name);
-});
+const readGltf = (skin, file) => {
+  const buffer = fs.readFileSync(path.join(skinsDir, skin, file));
+  return JSON.parse(buffer.subarray(20, 20 + buffer.readUInt32LE(12)).toString('utf8'));
+};
+
+for (const [skin, extraBones] of [['dragon', ['WingL', 'WingR']], ['frog', []]]) {
+  test(`${skin} : squelette humanoïde complet, doigts compris`, () => {
+    const { avatar } = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, skin, 'manifest.json'), 'utf8')));
+    const json = readGltf(skin, avatar.model);
+    const names = [...new Set(json.skins.flatMap((s) => s.joints))].map((index) => json.nodes[index].name);
+    const { missing, spine, fingers } = mapBones(names);
+    assert.deepEqual(missing, []);
+    assert.equal(spine.length, 3);
+    for (const side of ['L', 'R']) assert.equal(fingers[side].filter((chain) => chain.length === 3).length, 4, `pouce et trois doigts ${side}`);
+    for (const name of extraBones) assert.ok(names.includes(name), name);
+    // L'alpha des couleurs porte la part d'ecailles : la matiere ne doit pas devenir transparente.
+    for (const material of json.materials) assert.ok(!material.alphaMode || material.alphaMode === 'OPAQUE', material.name);
+  });
+
+  test(`${skin} : expressions du visage présentes`, () => {
+    const targets = new Set(readGltf(skin, `${skin}.glb`).meshes.flatMap((mesh) => mesh.extras?.targetNames ?? []));
+    for (const name of ['eyeBlinkLeft', 'eyeBlinkRight', 'mouthSmileLeft', 'mouthSmileRight', 'mouthPucker', 'browInnerUp', 'browDownLeft', 'noseSneerLeft', 'cheekPuff', 'nostrilBreath']) {
+      assert.ok(targets.has(name), name);
+    }
+  });
+}
 
 test('jawAngle et smoothingFactor', () => {
   const jaw = { node: 'J', axis: [1, 0, 0], maxAngleDeg: 20 };
@@ -101,9 +105,11 @@ test('jawAngle et smoothingFactor', () => {
   assert.ok(Math.abs(jawAngle(1, jaw) - (20 * Math.PI) / 180) < 1e-9);
   assert.equal(jawAngle(5, jaw), jawAngle(1, jaw));
   assert.equal(jawAngle(1, null), 0);
+  // Levres serrees : les quelques centiemes qui restent n'ouvrent pas la bouche.
+  assert.equal(jawAngle(0.04, jaw), 0);
   // Le gain amplifie l'ouverture mesuree (plafonnee a 1).
   const boosted = { ...jaw, gain: 3 };
-  assert.ok(Math.abs(jawAngle(0.2, boosted) - jawAngle(0.6, jaw)) < 1e-9);
+  assert.ok(Math.abs(jawAngle(0.2, boosted) - jawAngle(0.5, jaw)) < 1e-9);
   assert.equal(jawAngle(0.9, boosted), jawAngle(1, jaw));
   assert.equal(smoothingFactor(0, 0.04), 1);
   const slow = smoothingFactor(0.016, 0.04);
@@ -120,8 +126,8 @@ test('sanitizePoseAndBlend : absents acceptes, mal formes refuses', () => {
 });
 
 test('skin dragon : manifeste valide et modele glTF binaire coherent', () => {
-  const manifest = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinDir, 'manifest.json'), 'utf8')));
-  const glb = fs.readFileSync(path.join(skinDir, manifest.model));
+  const manifest = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, 'dragon', 'manifest.json'), 'utf8')));
+  const glb = fs.readFileSync(path.join(skinsDir, 'dragon', manifest.model));
   assert.equal(glb.toString('ascii', 0, 4), 'glTF');
   assert.equal(glb.readUInt32LE(8), glb.length, 'longueur declaree = taille reelle');
   const jsonLength = glb.readUInt32LE(12);
@@ -157,7 +163,7 @@ test('gazeAngles : yaw vers +X pour "Out" a gauche et "In" a droite, pitch negat
 test('normalizeSkinManifest : respiration (breath) et texture de peau', () => {
   const m = normalizeSkinManifest({ model: 'a.glb', breath: { morph: 'nostrilBreath' }, texture: { materials: ['peau'] } });
   assert.deepEqual(m.breath, { morph: 'nostrilBreath', periodSec: 3.6, amount: 0.6 });
-  assert.deepEqual(m.texture, { materials: ['peau'], scale: 1, blotch: 0.45, bump: 0.35, scales: 0 });
+  assert.deepEqual(m.texture, { materials: ['peau'], scale: 1, blotch: 0.45, bump: 0.35, scales: 0, warts: 1 });
   assert.equal(normalizeSkinManifest({ model: 'a.glb' }).breath, null);
   assert.equal(normalizeSkinManifest({ model: 'a.glb' }).texture, null);
   assert.equal(normalizeSkinManifest({ model: 'a.glb', breath: { morph: 'x', periodSec: 99, amount: 5 } }).breath.periodSec, 12);

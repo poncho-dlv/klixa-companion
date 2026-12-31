@@ -8,6 +8,11 @@ the origin of the software.
 The desktop window embeds the Rubik font (desktop/renderer/assets/fonts), licensed
 under the SIL Open Font License 1.1 (see OFL.txt in the same folder).
 
+The Klixa Camera virtual camera (native/klixa-camera) is derived from softcam by
+tshino (MIT License, see native/klixa-camera/LICENSE-softcam) and from the Microsoft
+DirectShow base classes. Camera skins use MediaPipe models by Google (Apache
+License 2.0), including the selfie segmentation model used to erase the silhouette.
+
 Live captions (src/captions) run on sherpa-onnx (Apache License 2.0, k2-fsa) and
 ONNX Runtime (MIT License, Microsoft), bundled with the application. On first use
 the application downloads two models to the user's computer:

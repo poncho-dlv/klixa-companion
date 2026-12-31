@@ -102,6 +102,44 @@ function normalizeBody(raw) {
 }
 
 /**
+ * Avatar complet : `model` est un humanoide entier avec son squelette (Mixamo, Unreal ou VRM), qui garde ses
+ * proportions ; il remplace tete accrochee et corps. `bones` : os que la reconnaissance automatique ne trouve pas.
+ */
+function normalizeAvatar(raw) {
+  if (raw.avatar === undefined || raw.avatar === null) return null;
+  const bones = {};
+  const body = normalizeBody({ ...raw.avatar, model: raw.model });
+  for (const [key, name] of Object.entries(raw.avatar.bones ?? {}).slice(0, 40)) {
+    if (typeof name === 'string' && name) bones[key] = name;
+  }
+  // Corps dans un fichier a part : `model` du skin reste une tete (expressions, machoire, yeux), fixee dessus.
+  let head = null;
+  if (raw.avatar.model !== undefined) {
+    if (typeof raw.avatar.model !== 'string' || !/^[\w./-]{1,120}\.(glb|gltf)$/i.test(raw.avatar.model) || raw.avatar.model.includes('..')) {
+      throw new Error('avatar.model invalide (chemin relatif vers un .glb/.gltf attendu)');
+    }
+    head = {
+      scale: optionalNumber(raw.avatar.head?.scale, 0.01, 0.0001, 10), // unites du corps par cm de la tete
+      at: vec3(raw.avatar.head?.at, [0, 0, 0], 1000), // centre de la tete depuis l'os de la tete (unites du corps)
+      snoutCm: optionalNumber(raw.avatar.head?.snoutCm, 12, 5, 60), // avancee du museau (cm)
+      radiusCm: optionalNumber(raw.avatar.head?.radiusCm, 11, 5, 40), // demi-largeur de la tete, ou se posent les mains (cm)
+      heightCm: optionalNumber(raw.avatar.head?.heightCm, optionalNumber(raw.avatar.head?.radiusCm, 11, 5, 40), 5, 40) // demi-hauteur, pour une tete plus large que haute (cm)
+    };
+  }
+  return {
+    model: raw.avatar.model ?? null,
+    head,
+    bones,
+    fit: optionalNumber(raw.avatar.fit, 1, 0.3, 3), // taille du modele par rapport a la carrure de la personne
+    offset: vec3(raw.avatar.offset, [0, 0, 0], 60), // decalage des epaules (cm)
+    armRadius: optionalNumber(raw.avatar.armRadius, 0.12, 0.02, 0.6), // rayon d'un bras / largeur d'epaules du modele
+    fistBend: optionalNumber(raw.avatar.fistBend, 1, 0.4, 1.2), // repli des doigts poing ferme (gros doigts : moins, sinon ils traversent la paume)
+    wings: body.wings,
+    body
+  };
+}
+
+/**
  * Valide et complete le manifeste d'un skin 3D (`manifest.json`). Unites : centimetres, dans le
  * repere "visage canonique" de MediaPipe (origine au centre de la tete, +Y vers le haut, +Z
  * vers l'avant du visage). Les angles sont en degres.
@@ -118,7 +156,7 @@ function normalizeBody(raw) {
  *   morphGains: Record<string, number>,
  *   eyes: { left: string|null, right: string|null, maxYawDeg: number, maxPitchDeg: number, gain: number }|null,
  *   breath: { morph: string, periodSec: number, amount: number }|null,
- *   texture: { materials: string[], scale: number, blotch: number, bump: number, scales: number }|null,
+ *   texture: { materials: string[], scale: number, blotch: number, bump: number, scales: number, warts: number }|null,
  *   morphGain: number, light: { ambient: number, key: number, rim: number, env: number } }}
  * @throws {Error} manifeste invalide
  */
@@ -174,6 +212,7 @@ export function normalizeSkinManifest(raw) {
       materials: list.slice(0, 8),
       scale: optionalNumber(raw.texture.scale, 1, 0.2, 5),
       blotch: optionalNumber(raw.texture.blotch, 0.45, 0, 1),
+      warts: optionalNumber(raw.texture.warts, 1, 0, 1),
       bump: optionalNumber(raw.texture.bump, 0.35, 0, 2),
       scales: optionalNumber(raw.texture.scales, 0, 0, 1)
     };
@@ -191,7 +230,8 @@ export function normalizeSkinManifest(raw) {
       morphGains[name] = optionalNumber(value, 1, 0, 6);
     }
   }
-  const body = normalizeBody(raw.body);
+  const avatar = normalizeAvatar(raw);
+  const body = avatar ? null : normalizeBody(raw.body);
   const light = raw.light ?? {};
   return {
     model: raw.model,
@@ -209,6 +249,7 @@ export function normalizeSkinManifest(raw) {
     texture,
     stabilize,
     body,
+    avatar,
     morphGains,
     morphGain: optionalNumber(raw.morphGain, 1, 0, 4),
     light: {
@@ -237,6 +278,8 @@ export function resolveModelUrl(manifestUrl, model) {
 
 // Sous ce rapport (ecart des levres / ecart des yeux), les levres sont considerees fermees.
 const LIP_DEADZONE = 0.02;
+// Levres serrees ou rentrees, `jawOpen` garde quelques centiemes : amplifies, ils ouvriraient la bouche.
+const JAW_DEADZONE = 0.05;
 
 /**
  * Angle (radians) de la machoire. L'ouverture est la plus grande de deux mesures : le blendshape
@@ -246,7 +289,7 @@ const LIP_DEADZONE = 0.02;
  */
 export function jawAngle(jawOpen, jaw, lip = 0) {
   if (!jaw) return 0;
-  const fromBlend = (jawOpen ?? 0) * (jaw.gain ?? 1);
+  const fromBlend = (Math.max(0, (jawOpen ?? 0) - JAW_DEADZONE) / (1 - JAW_DEADZONE)) * (jaw.gain ?? 1);
   const fromLip = Math.max(0, (lip ?? 0) - LIP_DEADZONE) * (jaw.lipGain ?? 0);
   const open = clamp(Math.max(fromBlend, fromLip), 0, 1);
   return (open ** (jaw.curve ?? 1) * jaw.maxAngleDeg * Math.PI) / 180;

@@ -61,6 +61,70 @@ Fenêtre de suivi (`tracker.html`), skin 3D actif : panneau « Calibrage 3D » (
 navigateur pour l'aperçu ; **« Copier le manifeste »** produit le JSON à coller dans
 `manifest.json` pour que l'overlay OBS les utilise aussi.
 
+## Sortie « caméra virtuelle » et effacement de la silhouette
+
+Sortie par défaut (`CAMSKIN_CAMERA=false` revient à la Source navigateur, sans réglage dans l'interface).
+La page « Skins caméra » du compagnon a l'aperçu en direct, le choix de la caméra et la photo du décor ;
+`tracker.html` ouverte dans un navigateur garde les outils de mise au point. Au lieu d'envoyer des
+nombres à l'overlay de la Source navigateur, la fenêtre de suivi compose elle-même l'image et la
+pousse vers le périphérique « Klixa Camera » (`native/klixa-camera`), qu'OBS lit comme une webcam.
+
+- **Une seule image** : la caméra est figée (`VideoFrame`) avant le suivi ; le suivi, la silhouette
+  et la composition portent sur cette même image. Le skin ne peut plus être en retard sur la
+  personne.
+- **Effacement** (`silhouette.js`, `compositor.js`) : le modèle « selfie » de MediaPipe donne le
+  masque de la personne, remplacée par le **décor vide**, une photo prise une fois depuis la page
+  « Skins caméra » du compagnon (compte à rebours de 5 s pour sortir du champ). Elle est gardée dans
+  `camskin/plate.jpg` du dossier de données et servie en `/plate.jpg` ; elle est ignorée si la caméra change de format d'image. Caméra et
+  éclairage doivent rester fixes : sinon le décor ne colle plus et il faut le reprendre.
+- **Cache de tête coupé** quand la personne est effacée (`setOutput({ occlusion: false })`) : il n'y
+  a plus de tête réelle derrière laquelle cacher le modèle. Les modèles pensés comme un masque
+  posé sur la personne peuvent alors montrer des vides (arrière de la tête, jointures du corps).
+- **Définition** : celle de l'image de la caméra (1080p demandé, 720p si la caméra n'a pas mieux),
+  largeur et hauteur multiples de 4. Le skin est rendu à cette définition même fenêtre cachée.
+- **Pont** : `desktop/camskin/camera-preload.cjs` pose `window.klixaCamera` (`send`, `stop`) ; la
+  fenêtre de suivi sort du bac à sable dans ce mode seulement, la page reste isolée. Quand un
+  logiciel lit la caméra virtuelle, l'overlay ne reçoit plus les visages (le skin serait dessiné deux fois).
+- **Diagnostic** : la ligne d'état de la fenêtre de suivi donne la durée du calcul de la silhouette
+  et le nombre d'images envoyées par seconde.
+
+- **Modes d'effacement** (`ERASE_MODES`) : `plate`, le décor figé, par défaut (la photo remplace toute
+  l'image, jamais de morceau de la personne) ; `mask`, le décor en direct (seule la silhouette est
+  remplacée) ; `off`.
+
+### Bras, mains et torse
+
+- **Attribution des mains** (`hand-assign.js`) : poignet du corps bien vu, puis veto anatomique (bras
+  croisés), continuité, épaule la plus proche, côté annoncé. Une main ne sert qu'un bras.
+- **Suivi qui décroche** (`hand-hold.js`) : la main garde sa position jusqu'à 2 s, puis le bras glisse
+  vers le repos (`blendSkeleton`).
+- **Main posée sur l'autre bras** (`limbClearance`) : une main que la caméra voit est ramenée devant le
+  bras qu'elle recouvre, d'après `armRadius` du manifeste. Elle reste sur les mêmes pixels.
+- **Points cachés** : le modèle du corps les invente ; sous 0,35 de visibilité ils ne comptent pas.
+- **Tête hors champ** : le torse devient la racine (`shoulderDepth`) ; debout, sans épaules, il est
+  retrouvé par différence avec le décor (`plate-silhouette.js`).
+- **Toute personne, tout modèle** : les distances de reconnaissance des mains sont rapportées à la
+  largeur d'épaules (`bodyScale`) et ce qui est propre à un modèle reste dans son manifeste. Vérifier
+  tout changement sur le dragon ET la grenouille.
+- **Diagnostic** : case « Points » (tracés, vue de la caméra, « Enregistrer 10 s de suivi »).
+
+### Installation et OBS
+
+- **Périphérique** : `desktop/camskin/camera-device.js` l'enregistre au démarrage pour l'utilisateur
+  courant (HKCU, sans administrateur), à partir d'une copie de la DLL dans
+  `%LOCALAPPDATA%\klixa-camera` (OBS tient la sienne ouverte, ce qui bloquerait les mises à jour).
+  Décocher la sortie le retire ; `build/installer.nsh` fait de même à la désinstallation. Un OBS lancé
+  en administrateur ne voit pas le périphérique.
+- **Source affichée pendant le skin** : la fenêtre de suivi annonce au serveur local que des images
+  avec le skin partent (`{ type: 'camera', active }`), et `obs.set-klixa-camera-visible` (portée locale,
+  `src/integrations/obs-klixa-camera.js`) affiche ou masque les sources « Klixa Camera » de toutes les
+  scènes et de tous les groupes. Avant d'afficher, elle réapplique leurs réglages : OBS n'ouvre un
+  périphérique qu'une fois, au format du moment. À la fin du skin, les images continuent une seconde,
+  le temps du masquage. Les canevas séparés (Aitum Vertical) ne sont pas parcourus.
+- **DLL** : `scripts/build-klixa-camera.ps1`, lancé aussi par la CI avant l'installeur.
+
+Essayé avec une vraie webcam (1080p) et lu par OBS, sur une seule personne.
+
 ## Budget de performance (Source navigateur OBS)
 
 ~10 à 30 k triangles, textures ≤ 1024 px, un seul matériau si possible. Le skin est rendu à la taille réellement
@@ -104,7 +168,7 @@ bouche, hauteur de la mâchoire), relie les coupes en un seul maillage fermé pu
   `jawLeft/Right/Forward`, `noseSneer*`, `browDown*`, `browInnerUp`, `browOuterUp*`, `eyeSquint*`,
   `cheekSquint*`, `cheekPuff`, `nostrilBreath` (les clignements restent sur les paupières).
 
-La grenouille utilise encore l'ancienne méthode ci-dessous.
+Méthode précédente, par fusion de volumes :
 
 Des volumes qui se croisent (crâne + museau, arcades, pommettes) laissent des arêtes vives à leur intersection : `camskin_lib.merge_blend` les fusionne en un seul maillage (union par remaillage voxel) puis les adoucit (lissage de Taubin) en gardant net le bord de la bouche, qui doit coller à la mâchoire. Les clés de forme sont ajoutées après la fusion. Attention : chaque shape key duplique les sommets, un voxel trop fin (0,3 cm) fait passer le `.glb` à plus de 5 Mo.
 
@@ -117,7 +181,7 @@ bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et
   et de l'écart réel des lèvres `x lipGain` l'emporte ; `curve` < 1 amplifie les faibles ouvertures.
 - `eyes` : `{ left, right, maxYawDeg, maxPitchDeg, gain }` — nœuds de globes pilotés par `eyeLook*`.
 - `breath` : `{ morph, periodSec, amount }` — morph target animé par le temps (narines).
-- `texture` : `{ materials[], scale, blotch, bump, scales }` — peau procédurale (taches, grain, verrues, et
+- `texture` : `{ materials[], scale, blotch, bump, scales, warts }` — peau procédurale (taches, grain, verrues, et
   écailles cellulaires avec `scales` > 0) injectée dans les matériaux nommés, sans UV ni image.
 - `stabilize.noseHold` : MediaPipe calcule la pose avec des points du nez, un froncement fait glisser
   toute la tête ; la pose reste proche de la dernière pose saine pendant `noseSneer*`.
@@ -126,6 +190,35 @@ bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et
 Joues (`Joues`, dragon) : voile de chair skinne entre les deux machoires, du coin de la gueule vers l'avant
 (`CHEEK_FRONT` dans `make_dragon.py`). Replie derriere les levres gueule fermee, il ferme les cotes du fond de
 la gueule quand elle s'ouvre : sans lui, de trois-quarts, on voit le corps a travers les deux rangees de dents.
+Le `Gosier` (meme script) est un voile noir tendu du palais au plancher : il cache le cou, qui traverse le plancher
+de la gueule quand la machoire descend ou que la tete se leve.
+
+## Avatar complet (dragon, grenouille)
+
+Section `avatar` du manifeste : un humanoide entier, avec son squelette, qui **garde ses proportions** quelle que soit la
+personne. Remplace `body` (ignore si les deux sont presents). C'est la forme a preferer pour tout nouveau modele.
+
+- Le squelette est reconnu par ses noms d'os (Mixamo, Unreal, VRM : `mapBones` dans `avatar-rig.js`) ; `avatar.bones`
+  corrige les noms qui ne le sont pas. Os facultatifs : doigts, clavicules, `WingL` / `WingR` (battement `avatar.wings`).
+- `avatar.model` : corps dans un `.glb` a part ; `model` reste une tete habituelle (expressions, machoire, yeux), fixee sur
+  l'os de la tete. `head.scale` = unites du corps par cm de tete, `head.at` = centre du visage depuis l'os, `head.snoutCm` =
+  avancee du museau, `head.radiusCm` = demi-largeur de la tete, la ou se posent les mains, `head.heightCm` = sa demi-hauteur (defaut : `radiusCm`). Sans `avatar.model`, `model`
+  contient tout.
+- Le visage au repos est appris pour chaque personne puis retire (`web/expression-rest.js`) : MediaPipe lit souvent des
+  sourcils fronces a 30-55 % sur un visage neutre.
+- `fit` : taille du modele par rapport a la personne ; `offset` : decalage (cm) ; `armRadius` : rayon du bras / carrure. `fistBend` : repli des doigts poing ferme (1 ; moins pour de gros doigts, sinon ils traversent la paume).
+
+Gestes (`avatar3d.js`, calculs purs testes dans `avatar-rig.js`) : le milieu de la main vise l'endroit equivalent DU MODELE
+(sa tete, son buste, ou la distance a son epaule), puis le bras suit par cinematique inverse. Une main avancee vers la
+camera pour passer devant un museau ou un ventre est reduite d'autant, sinon elle devient geante a l'image. Tout reglage
+se fait dans le manifeste ou de facon generale : controler un changement sur le dragon ET un mannequin humain.
+
+Corps du dragon : `make_dragon_body.py`, un champ de distance (muscles en volumes fondus) converti en maillage par OpenVDB
+(fourni avec Blender) ; les poids des os viennent des memes volumes. L'alpha des couleurs par sommet porte la part
+d'ecailles de la peau procedurale (ventre et paumes plus lisses), ce n'est pas une transparence.
+
+Corps de la grenouille : `make_frog_body.py`, sur les outils communs `avatar_lib.py` (a utiliser pour un nouveau corps) ; ses
+vetements sont des coques decalees du meme champ de distance. Generer la tete (`make_frog.py`) avant le corps.
 
 ## Corps (torse, cou, bras)
 
@@ -137,7 +230,7 @@ fenetre de suivi). Les points utiles (nez, oreilles, epaules, coudes, poignets, 
 
 Deux formes de corps sont acceptees, dans un second `.glb` declare par la section `body` du manifeste :
 
-- **Corps skinne** (dragon, `make_dragon_body.py`) : maillage continu attache a des os SANS parent, nommes
+- **Corps skinne** (plus aucun skin fourni depuis que le dragon est un avatar) : maillage continu attache a des os SANS parent, nommes
   `Torso`, `Neck`, `UpperArmL/R`, `ForearmL/R`, `HandL/R` et, facultatifs, `WingL/R` (`L` = gauche de la personne,
   +X du modele). Le moteur place chaque os exactement comme une piece rigide (origine sur l'articulation, +Y vers
   la suivante, echelle propre) : le repere de repos de l'os doit donc etre celui que le moteur calcule pour la
@@ -154,11 +247,11 @@ Deux formes de corps sont acceptees, dans un second `.glb` declare par la sectio
   +X pour la droite, -X pour la gauche), dans des maillages `HandMeshL` / `HandMeshR` que le moteur passe au
   premier plan devant la tete. Une partie non vue (mains seules, bras partiel) est repliee sur la derniere
   articulation visible (os a l'echelle 0).
-- **Pieces rigides** (grenouille) : un noeud glTF par piece, sans armature, decrit ci-dessous.
+- **Pieces rigides** (plus aucun skin livre) : un noeud glTF par piece, sans armature, decrit ci-dessous.
 
 ```json
 "body": {
-  "model": "dragon-body.glb",
+  "model": "mon-corps.glb",
   "thickness": 1.1, "depthGain": 0.6, "restShoulder": 40,
   "neckAnchor": [0, -13, -3], "neckBase": 0.12,
   "lengths": { "torso": 45, "neck": 14, "upperArm": 28, "forearm": 26, "hand": 10 }
@@ -191,7 +284,7 @@ la peau procedurale du manifeste s'applique aussi au corps.
 ### Patron de patte (`body.hand`, `body.armRadius`, `body.front`)
 
 Tout ce qui relie les points suivis de la main au maillage `Hand` est dans le manifeste, pour qu'un nouveau
-modele se regle sans toucher au code. Les defauts sont ceux du dragon ; **a ajuster pour chaque nouvelle patte** :
+modele se regle sans toucher au code. Les defauts sont ceux de l'ancien dragon ; **a ajuster pour chaque nouvelle patte** :
 
 | Champ | Defaut | Role | Quand l'ajuster |
 |---|---|---|---|
@@ -214,6 +307,5 @@ ce que la patte recouvre la main ; « Copier le manifeste » exporte les valeurs
 
 - Membres hors champ ou peu visibles : le bras pend le long du corps ; hanches non
   visibles : torse estime vers le bas. Epaules non visibles : pas de corps du tout.
-- Generer le modele : `blender -b -P scripts/blender/make_dragon_body.py` (`--render DOSSIER` pour
-  un apercu des pieces). Le panneau de calibrage a les reglages « Corps » (epaisseur, profondeur,
+- Le panneau de calibrage a les reglages « Corps » (epaisseur, profondeur,
   accroche du cou) ; « Copier le manifeste » les inclut.

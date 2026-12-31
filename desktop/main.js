@@ -25,6 +25,7 @@ import {
   planRuntimeUpdate,
   resolvePairingBaseUrl
 } from './main-helpers.js';
+import { createCameraDevice } from './camskin/camera-device.js';
 import { createPairingPoller, PAIRING_REQUEST_TIMEOUT_MS } from './pairing-poller.js';
 import electronUpdaterPkg from 'electron-updater';
 import { SIGNATURE_FIELD, verifyUpdateFile } from './update-signature.js';
@@ -91,8 +92,8 @@ function showWindow() {
 
 // --- Skins camera : fenetre de suivi du visage -------------------------------------------
 // La page `tracker.html` (servie par l'integration camskin) ouvre la camera, fait le suivi
-// et envoie les donnees a l'overlay OBS. Elle vit dans une fenetre du compagnon : cachee
-// tant qu'un skin est actif, visible (apercu) a la demande, detruite des qu'elle ne sert
+// et envoie les donnees a l'overlay OBS. Elle vit dans une fenetre du compagnon toujours cachee,
+// ouverte pour un skin, l'apercu ou la photo du decor, detruite des qu'elle ne sert
 // plus (la camera est alors liberee). `backgroundThrottling: false` : sans ca, Chromium
 // ralentit une fenetre cachee a ~1 image/s.
 let trackerWindow = null;
@@ -100,6 +101,9 @@ let trackerWindow = null;
 // chargée vise un serveur qui n'existe plus (et une origine qui n'a plus la caméra).
 let trackerWindowPort = null;
 let trackingDemand = false;
+// Fin d'un skin sur la caméra virtuelle : la fenêtre envoie encore des images le temps qu'OBS masque la source.
+const TRACKER_LINGER_MS = 1500;
+let trackerCloseTimer = null;
 let camskinPort = 4777;
 
 function isCamskinOrigin(value) {
@@ -116,34 +120,45 @@ function destroyTrackerWindow() {
   trackerWindow = null;
 }
 
+// Sortie « caméra virtuelle » (réglage CAMSKIN_CAMERA) : la fenêtre de suivi pousse l'image
+// composée vers le périphérique « Klixa Camera ». Le préchargement charge la DLL du périphérique,
+// ce qu'un bac à sable interdit : la fenêtre n'est sortie du bac à sable que dans ce mode, et la
+// page reste isolée (contextIsolation), elle ne reçoit que `window.klixaCamera`.
+let camskinCamera = false;
+let trackerWindowCamera = false;
+
+function cameraDllPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'klixa-camera', 'klixa-camera.dll')
+    : path.join(directory, '..', 'native', 'klixa-camera', 'dist', 'klixa-camera.dll');
+}
+
+function trackerWebPreferences() {
+  const base = { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false };
+  if (!camskinCamera) return base;
+  return {
+    ...base,
+    sandbox: false,
+    preload: path.join(directory, 'camskin', 'camera-preload.cjs'),
+    additionalArguments: [`--klixa-camera-dll=${cameraDllPath()}`]
+  };
+}
+
 function ensureTrackerWindow() {
   if (trackerWindow && !trackerWindow.isDestroyed()) {
-    if (trackerWindowPort === camskinPort) return trackerWindow;
+    if (trackerWindowPort === camskinPort && trackerWindowCamera === camskinCamera) return trackerWindow;
     destroyTrackerWindow();
   }
   trackerWindowPort = camskinPort;
+  trackerWindowCamera = camskinCamera;
   const created = new BrowserWindow({
     width: 960,
     height: 600,
-    title: t('camskin.previewTitle'),
     show: false,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false
-    }
+    webPreferences: trackerWebPreferences()
   });
   trackerWindow = created;
-  created.setMenuBarVisibility(false);
   created.loadURL(`http://127.0.0.1:${camskinPort}/tracker.html`);
-  created.on('close', (event) => {
-    // Un skin est actif : on garde le suivi, la fenetre se cache seulement.
-    if (!quitting && trackingDemand) {
-      event.preventDefault();
-      created.hide();
-    }
-  });
   // `closed` d'une fenêtre remplacée (port changé) arrive après la création de la
   // suivante : ne pas oublier celle-ci, qui tiendrait la caméra hors de tout contrôle.
   created.on('closed', () => { if (trackerWindow === created) trackerWindow = null; });
@@ -155,17 +170,96 @@ function ensureTrackerWindow() {
 // Appelee par l'integration camskin : un skin vient d'etre active (true) ou retire (false).
 function setTrackingDemand(needed) {
   trackingDemand = needed;
-  if (needed) {
-    ensureTrackerWindow();
-  } else if (trackerWindow && !trackerWindow.isDestroyed() && !trackerWindow.isVisible()) {
-    trackerWindow.destroy();
+  clearTimeout(trackerCloseTimer);
+  if (needed) ensureTrackerWindow();
+  else if (trackerWindowCamera) trackerCloseTimer = setTimeout(closeIdleTracker, TRACKER_LINGER_MS);
+  else closeIdleTracker();
+}
+
+function closeIdleTracker() {
+  if (!takingPlate && !previewing && !trackingDemand) destroyTrackerWindow();
+}
+
+// --- Photo du décor vide -------------------------------------------------------------------
+// Prise depuis la page « Skins caméra » : la fenêtre de suivi, cachée, ouvre la caméra, puis un compte
+// à rebours laisse au streamer le temps de sortir du champ.
+const PLATE_COUNTDOWN_S = 5;
+const PLATE_CAMERA_TIMEOUT_MS = 20000;
+let takingPlate = false;
+
+const plateFile = () => path.join(app.getPath('userData'), 'camskin', 'plate.jpg');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Vignette de la photo gardée, vide s'il n'y en a pas.
+function plateThumbnail() {
+  const image = nativeImage.createFromPath(plateFile());
+  return image.isEmpty() ? '' : image.resize({ width: 640 }).toDataURL();
+}
+
+async function takePlate() {
+  if (takingPlate) return { ok: false };
+  takingPlate = true;
+  try {
+    const page = ensureTrackerWindow().webContents;
+    const failed = sleep(PLATE_CAMERA_TIMEOUT_MS).then(() => { throw new Error('caméra sans image'); });
+    failed.catch(() => {});
+    await Promise.race([page.executeJavaScript('window.camskin.ready()'), failed]);
+    for (let left = PLATE_COUNTDOWN_S; left > 0; left--) {
+      window?.webContents.send('camskin:plate-countdown', left);
+      await sleep(1000);
+    }
+    const photo = await page.executeJavaScript('window.camskin.capture()');
+    await mkdir(path.dirname(plateFile()), { recursive: true });
+    await writeFile(plateFile(), Buffer.from(photo.slice(photo.indexOf(',') + 1), 'base64'));
+    return { ok: true, thumbnail: plateThumbnail() };
+  } catch (error) {
+    log.warn('Photo du décor impossible', error.message);
+    return { ok: false };
+  } finally {
+    takingPlate = false;
+    closeIdleTracker();
   }
 }
 
-function openCameraPreview() {
-  const preview = ensureTrackerWindow();
-  preview.show();
-  preview.focus();
+// Vrai tant que des images partent vers « Klixa Camera » : la source n'est visible dans OBS qu'à ce moment.
+let cameraOutput = false;
+
+function syncObsCamera() {
+  runtime?.dispatch('obs.set-klixa-camera-visible', { visible: cameraOutput })
+    .catch((error) => log.warn('Source Klixa Camera non basculée dans OBS', error.message));
+}
+
+function onCameraOutput(active) {
+  cameraOutput = active;
+  syncObsCamera();
+}
+
+let cameraDevice = null;
+const cameraDeviceQueue = createSerialQueue();
+
+// Déclare (ou retire) la caméra virtuelle auprès de Windows selon les réglages : elle s'installe donc avec
+// la mise à jour, sans action du streamer.
+function syncCameraDevice(enabled) {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return;
+  cameraDevice ??= createCameraDevice({ dllPath: cameraDllPath(), baseDir: path.join(process.env.LOCALAPPDATA, 'klixa-camera') });
+  cameraDeviceQueue.run(() => (enabled ? cameraDevice.install() : cameraDevice.remove()))
+    .catch((error) => log.error('Klixa Camera non enregistrée', error.message));
+}
+
+// Aperçu de la page « Skins caméra » : elle demande les images une à une ; sans demande, la caméra se referme.
+const PREVIEW_IDLE_MS = 2000;
+let previewing = false;
+let previewTimer = null;
+
+function cameraPreview() {
+  previewing = true;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    previewing = false;
+    closeIdleTracker();
+  }, PREVIEW_IDLE_MS);
+  const page = ensureTrackerWindow().webContents;
+  return page.isLoading() ? { image: '', cameras: [], camera: '', failed: false } : page.executeJavaScript('window.camskin.preview()');
 }
 
 // --- Sous-titres en direct -----------------------------------------------------------------
@@ -398,8 +492,14 @@ function buildRuntimeConfig(values) {
   camskinPort = runtimeConfig.camskin.port;
   // Port changé : l'ancienne fenêtre (même ouverte en aperçu) tourne à vide sur l'ancien
   // serveur avec la caméra ouverte. Elle sera recréée au prochain besoin.
-  if (trackerWindowPort !== null && trackerWindowPort !== camskinPort) destroyTrackerWindow();
+  camskinCamera = runtimeConfig.camskin.camera;
+  if (trackerWindowPort !== null && (trackerWindowPort !== camskinPort || trackerWindowCamera !== camskinCamera)) destroyTrackerWindow();
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
+  runtimeConfig.camskin.onCameraOutput = onCameraOutput;
+  runtimeConfig.camskin.plateFile = plateFile();
+  // La source peut être restée visible dans OBS (compagnon fermé pendant un skin).
+  runtimeConfig.obs.onConnected = () => { if (camskinCamera) syncObsCamera(); };
+  syncCameraDevice(runtimeConfig.camskin.enabled && camskinCamera);
   runtimeConfig.captions = { backend: captionsBackend };
   runtimeConfig.obs.onMicrophoneState = onObsMicrophoneState;
   return runtimeConfig;
@@ -580,14 +680,6 @@ function registerIpc() {
     const huePort = Number.parseInt(submitted.HUE_BRIDGE_PORT || '443', 10);
     if (!Number.isInteger(huePort) || huePort < 1 || huePort > 65535) throw new Error(t('errors.huePortInvalid'));
     normalizedSubmitted.HUE_BRIDGE_PORT = String(huePort);
-    // Port de la page des skins camera (vide = defaut 4777).
-    if (String(submitted.CAMSKIN_PORT ?? '').trim() !== '') {
-      const camskinPortValue = Number.parseInt(submitted.CAMSKIN_PORT, 10);
-      if (!Number.isInteger(camskinPortValue) || camskinPortValue < 1 || camskinPortValue > 65535) throw new Error(t('errors.camskinPortInvalid'));
-      normalizedSubmitted.CAMSKIN_PORT = String(camskinPortValue);
-    } else {
-      normalizedSubmitted.CAMSKIN_PORT = '';
-    }
     // Sélection des lampes Hue utilisées avec Klixa (assistant du compagnon) : chaîne vide =
     // jamais choisie (Klixa garde sa sélection d'avant), sinon tableau JSON d'identifiants
     // normalisé (dédupliqué, borné) — un choix explicite peut être `[]`.
@@ -765,7 +857,10 @@ function registerIpc() {
     await restartRuntime(next);
     return publicConfig(next);
   }));
-  handle('camskin:preview', () => openCameraPreview());
+  handle('camskin:preview', () => cameraPreview());
+  handle('camskin:select-camera', (_event, id) => ensureTrackerWindow().webContents.executeJavaScript(`window.camskin.selectCamera(${JSON.stringify(String(id))})`));
+  handle('camskin:plate', () => plateThumbnail());
+  handle('camskin:take-plate', () => takePlate());
   handle('captions:state', () => captions.getState());
   handle('captions:refresh', () => captions.refresh());
   handle('captions:set-prefs', (_event, prefs) => captions.setPrefs(prefs));

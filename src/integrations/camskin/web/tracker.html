@@ -7,15 +7,24 @@
 </head>
 <body class="tracker">
 <canvas id="stage"></canvas>
+<canvas id="stageout" hidden></canvas>
 <canvas id="stage3d"></canvas>
 <canvas id="stagedebug"></canvas>
 <video id="cam" playsinline muted></video>
+<video id="cam-inset" playsinline muted hidden></video>
 <div id="ui">
   <select id="device"></select>
   <select id="skin"></select>
   <label><input type="checkbox" id="mirror" checked> Miroir</label>
   <label><input type="checkbox" id="body" checked> Corps</label>
   <label><input type="checkbox" id="debug"> Points</label>
+  <button type="button" id="record" hidden>Enregistrer 10 s de suivi</button>
+  <select id="erase">
+    <option value="off">Me laisser a l'image</option>
+    <option value="plate">M'effacer : decor fige</option>
+    <option value="mask">M'effacer : decor en direct</option>
+  </select>
+  <label id="camera-test" hidden><input type="checkbox" id="camera-on"> Envoyer vers Klixa Camera</label>
   <span id="status">...</span>
 </div>
 <details id="calib" hidden>
