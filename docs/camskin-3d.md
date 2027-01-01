@@ -11,6 +11,14 @@ transformation faciale de MediaPipe, plus un petit **manifeste JSON**. Rendu par
 3. Côté Klixa : ajouter l'id à `shared/js/cam-skins-catalog.js` et la clé `automations.camSkin_<id>`
    dans les deux fichiers i18n de l'admin.
 
+## Skins du store
+
+Les skins installés depuis le store de Klixa ne sont pas dans ce dépôt. Klixa envoie la liste de ceux de
+l'espace (`camskin.sync-skins`, cf. `protocol/messages.md`) ; `skin-store.js` télécharge chaque modèle, vérifie
+sa taille et son empreinte, et le garde dans `userData/camskin/store` : il reste utilisable hors ligne. Les pages
+les reçoivent avec les skins livrés (champ `skins` du message `state`) et les lisent sous `/models/store/`.
+Leur norme est dans le dépôt Klixa (`docs/skin-package-norme.md`).
+
 ## Repère du modèle
 
 - Unités : **centimètres**. Origine : centre de la tête (repère « visage canonique » MediaPipe).

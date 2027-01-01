@@ -277,6 +277,7 @@ export default {
     payloadFieldTooLong: 'Parameter %field% too long (%max% characters at most)',
     camskinUnknownSkin: 'Unknown skin: %skin%',
     camskinInvalidDuration: 'Invalid duration (integer in ms, between 0 and %max%)',
+    camskinInvalidList: 'Invalid skin list',
     commandNotAllowed: 'Command reserved to the local companion: %name%',
     healthcheckTimeout: 'Healthcheck timed out after %timeoutMs% ms',
     obsConnectTimeout: 'Connection timeout (10s)',

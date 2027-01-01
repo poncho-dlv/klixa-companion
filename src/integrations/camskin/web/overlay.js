@@ -2,7 +2,7 @@
 // par le suivi (fenetre du compagnon). Cette page n'ouvre jamais la camera : une Source
 // navigateur OBS n'a pas de fenetre pour demander la permission. On la superpose a la
 // source camera d'OBS (dont la qualite native est donc conservee).
-import { SKINS } from './skins.js';
+import { toCatalog } from './skins.js';
 import { createLazyLoader } from './lazy-loader.js';
 
 const params = new URLSearchParams(location.search);
@@ -18,7 +18,7 @@ const renderer3d = createLazyLoader(
 
 // Sans nouvelles du suivi depuis ce delai, le skin disparait plutot que de rester fige.
 const STALE_MS = 400;
-const state = { skin: null, face: null, faceAt: 0 };
+const state = { skin: null, catalog: toCatalog(), face: null, faceAt: 0 };
 
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws?role=overlay`);
@@ -26,7 +26,8 @@ function connect() {
     try {
       const message = JSON.parse(event.data);
       if (message.type === 'state') {
-        state.skin = Object.hasOwn(SKINS, message.skin) ? message.skin : null;
+        state.catalog = toCatalog(message.skins);
+        state.skin = state.catalog[message.skin] ? message.skin : null;
         if (!state.skin) state.face = null;
       } else if (message.type === 'face') {
         state.face = message.face;
@@ -52,7 +53,7 @@ function frame() {
 
 function drawFrame() {
   const face = state.face;
-  const skin = state.skin && SKINS[state.skin];
+  const skin = state.skin && state.catalog[state.skin];
   const live = Boolean(skin && face && performance.now() - state.faceAt < STALE_MS);
   const drawn = live && renderer3d.get()?.render(face, state.skin, skin.model);
   if (!drawn) renderer3d.current?.clear();
