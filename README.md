@@ -38,7 +38,7 @@ le script/firmware qui se connecte AU compagnon, pas le contraire — même logi
   générique pour tout script/firmware tiers (nano-ordinateur, microcontrôleur Wi-Fi...) qui se connecte au
   compagnon et s'annonce avec ses éléments pilotables.
 - **Skins caméra** (`src/integrations/camskin*`) — page locale (suivi du visage et
-  du corps, skins Grenouille et Dragon) servie sur
+  du corps ; les skins viennent du store de Klixa) servie sur
   `http://127.0.0.1:4777/`. L'image sort sur la webcam virtuelle « Klixa Camera »,
   installée par l'application, ou sur une Source navigateur OBS. Klixa
   choisit le skin via les commandes `camskin.*`.

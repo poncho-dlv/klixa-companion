@@ -9,7 +9,6 @@ import { t } from '../i18n/core.js';
 import { userError } from '../public-error.js';
 import { isAllowedOrigin, isAllowedRequestHost } from '../local-server.js';
 import { ignoreSocketErrors, parseRequestUrl } from '../ws-safety.js';
-import { SKINS } from './camskin/web/skins.js';
 import { STORE_PREFIX, cloudOrigin, createSkinStore } from './camskin/skin-store.js';
 import { TRIAL_PREFIX } from './camskin/skin-trial.js';
 import { sanitizePoseAndBlend } from './camskin/web/skin-manifest.js';
@@ -91,24 +90,16 @@ function rewriteThreeImports(source) {
   return source.replace(THREE_BARE_IMPORT, '$1$2/vendor-three/three.module.js$2');
 }
 
-/** Skins livres avec l'application (id + libelle), dans l'ordre de la page. */
-export function listSkins() {
-  return Object.entries(SKINS).map(([id, skin]) => ({ id, label: skin.label }));
-}
-
-const noStoreSkin = () => false;
-
 /**
- * Valide `skin` : '' / 'none' / null = retirer le skin, sinon un id connu (livre avec l'application, ou du
- * store : `isStoreSkin`, casse comprise).
+ * Valide `skin` : '' / 'none' / null = retirer le skin, sinon l'id d'un skin telecharge.
+ * @param {unknown} value
+ * @param {(id: string) => boolean} isKnownSkin
  * @returns {string|null} id du skin, ou null pour "aucun"
  */
-export function normalizeSkin(value, isStoreSkin = noStoreSkin) {
-  if (value === undefined || value === null) return null;
-  if (isStoreSkin(String(value).trim())) return String(value).trim();
-  const skin = String(value).trim().toLowerCase();
-  if (skin === '' || skin === 'none') return null;
-  if (!Object.hasOwn(SKINS, skin)) {
+export function normalizeSkin(value, isKnownSkin) {
+  const skin = String(value ?? '').trim();
+  if (skin === '' || skin.toLowerCase() === 'none') return null;
+  if (!isKnownSkin(skin)) {
     const error = userError(t('errors.camskinUnknownSkin', { skin }));
     error.code = 'INVALID_SKIN';
     throw error;
@@ -224,24 +215,21 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
   const overlays = new Set();
   const trackers = new Set();
 
-  // Absent hors de l'application de bureau (aucun dossier) : seuls les skins livres sont proposes.
+  // Absent hors de l'application de bureau (aucun dossier) : aucun skin n'est propose.
   const store = cfg.skinsDir
     ? createSkinStore({ dir: cfg.skinsDir, origin: cloudOrigin(cfg.cloudUrl), fetchImpl: cfg.fetchImpl, onChange: onSkinsChange })
     : null;
-  const isStoreSkin = (id) => Boolean(store?.has(id));
+  const isKnownSkin = (id) => Boolean(store?.has(id));
 
   function onSkinsChange() {
     // Skin retire de l'espace pendant qu'il est a l'antenne.
-    if (state.skin && !Object.hasOwn(SKINS, state.skin) && !isStoreSkin(state.skin)) applySkin(null, 0);
+    if (state.skin && !isKnownSkin(state.skin)) applySkin(null, 0);
     else broadcastState();
   }
 
   /** Tout ce que les pages peuvent afficher, avec l'adresse de chaque modele. */
   function pageSkins() {
-    return [
-      ...Object.entries(SKINS).map(([id, skin]) => ({ id, ...skin })),
-      ...(store?.list() ?? []).map((skin) => ({ id: skin.id, label: skin.name, model: store.manifestUrl(skin), body: true }))
-    ];
+    return (store?.list() ?? []).map((skin) => ({ id: skin.id, label: skin.name, model: store.manifestUrl(skin), body: true }));
   }
 
   function publicState() {
@@ -504,7 +492,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     },
     commands: {
       'camskin.set-skin': async (payload = {}) => {
-        const skin = normalizeSkin(payload.skin, isStoreSkin);
+        const skin = normalizeSkin(payload.skin, isKnownSkin);
         const durationMs = skin ? normalizeDuration(payload.durationMs) : 0;
         applySkin(skin, durationMs);
         return publicState();

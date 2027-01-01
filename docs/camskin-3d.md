@@ -6,17 +6,16 @@ transformation faciale de MediaPipe, plus un petit **manifeste JSON**. Rendu par
 
 ## Ajouter un skin
 
-1. Déposer `assets/camskin/skins/<id>/<modele>.glb` et `manifest.json`.
-2. Déclarer le skin dans `web/skins.js` : `{ label, model: '/models/skins/<id>/manifest.json' }`.
-3. Côté Klixa : ajouter l'id à `shared/js/cam-skins-catalog.js` et la clé `automations.camSkin_<id>`
-   dans les deux fichiers i18n de l'admin.
+L'application n'en livre aucun : un skin se dépose sur le store de Klixa. Les sources du dragon et de la grenouille
+(modèle et manifeste) sont dans `skins/`, hors de l'installeur : elles servent aux tests et à préparer une nouvelle version
+pour le store.
 
 ## Skins du store
 
 Les skins installés depuis le store de Klixa ne sont pas dans ce dépôt. Klixa envoie la liste de ceux de
 l'espace (`camskin.sync-skins`, cf. `protocol/messages.md`) ; `skin-store.js` télécharge chaque modèle, vérifie
 sa taille et son empreinte, et le garde dans `userData/camskin/store` : il reste utilisable hors ligne. Les pages
-les reçoivent avec les skins livrés (champ `skins` du message `state`) et les lisent sous `/models/store/`.
+les reçoivent (champ `skins` du message `state`) et les lisent sous `/models/store/`.
 Leur norme est dans le dépôt Klixa (`docs/skin-package-norme.md`).
 
 ## Essayer un fichier
@@ -243,7 +242,7 @@ affichée de la page (source OBS en 1080p : rendu en 1080p, même si la caméra 
 ## Générer un modèle avec Blender (sans modéliser à la main)
 
 `scripts/blender/make_frog.py` et `make_dragon.py` construisent les skins par code, tête et corps
-compris, et remplacent le `.glb` de l'application (`--sortie <dossier>` pour un essai) ; les outils communs de la tête
+compris, et remplacent le `.glb` de `skins/` (`--sortie <dossier>` pour un essai) ; les outils communs de la tête
 (primitives, yeux, clés de forme) sont dans `scripts/blender/camskin_lib.py`.
 
 ```
@@ -348,7 +347,7 @@ deux bords attendus » le dit). Nouveau skin : ecrire `<skin>_head.py` et `<skin
 
 Un skin peut avoir un corps : le moteur suit alors aussi le corps de la personne (MediaPipe
 **Pose Landmarker**, `assets/camskin/pose_landmarker_heavy.task` (GPU ; repli CPU sur `pose_landmarker_full.task`), lance en plus du visage, une image
-sur deux, seulement si le skin l'a demande : `body: true` dans `skins.js`, case « Corps » de la
+sur deux, seulement si le skin l'a demande : `body: true` dans le catalogue, case « Corps » de la
 fenetre de suivi). Les points utiles (nez, oreilles, epaules, coudes, poignets, mains, hanches ;
 `BODY_LANDMARKS`) voyagent dans la trame `face.body`, valides cote serveur par `sanitizeBody`.
 

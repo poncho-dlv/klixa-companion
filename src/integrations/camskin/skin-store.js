@@ -15,7 +15,7 @@ import { normalizeSkinManifest } from './web/skin-manifest.js';
 
 const log = createLogger('camskin-store');
 
-/** Adresse locale des skins du store, sous `/models/` comme ceux livrés avec l'application. */
+/** Adresse locale des skins du store. */
 export const STORE_PREFIX = '/models/store/';
 export const MODEL_FILE = 'model.glb';
 export const MODEL_MAX_BYTES = 24 * 1024 * 1024;

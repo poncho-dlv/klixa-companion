@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { relayFaceFrame, MAX_OVERLAY_BUFFERED_BYTES } from '../src/integrations/camskin.js';
-import { SKINS, needsBodyTracking, toCatalog } from '../src/integrations/camskin/web/skins.js';
+import { needsBodyTracking, toCatalog } from '../src/integrations/camskin/web/skins.js';
 import { createLazyLoader } from '../src/integrations/camskin/web/lazy-loader.js';
 import { decodeCalibration, encodeCalibration, manifestFingerprint } from '../src/integrations/camskin/web/calibration-store.js';
 
@@ -21,15 +21,16 @@ test('relayFaceFrame saute un overlay qui ne lit plus (file d’envoi pleine) et
 });
 
 test('le corps est calculé si le skin posé par Klixa en a un, quel que soit le skin de l’aperçu', () => {
-  const catalog = toCatalog([...Object.entries(SKINS).map(([id, skin]) => ({ id, ...skin })), { id: 'ci_AbCdEfGhIjKl', body: true }]);
+  const catalog = toCatalog([{ id: 'ci_AbCdEfGhIjKl', body: true }, { id: 'sans-corps', body: false }]);
   const needs = (state) => needsBodyTracking({ catalog, ...state });
-  assert.equal(needs({ body: true, serverSkin: 'ci_AbCdEfGhIjKl', override: '' }), true, 'skin du store');
+  assert.equal(needs({ body: true, serverSkin: 'ci_AbCdEfGhIjKl', override: '' }), true);
+  assert.equal(needs({ body: true, serverSkin: 'sans-corps', override: '' }), false);
   assert.equal(needs({ body: true, serverSkin: 'constructor', override: '' }), false);
-  assert.equal(needs({ body: true, serverSkin: 'dragon', override: '' }), true);
-  assert.equal(needs({ body: true, serverSkin: null, override: 'dragon' }), true);
+  assert.equal(needs({ body: true, serverSkin: 'ci_AbCdEfGhIjKl', override: 'sans-corps' }), true);
+  assert.equal(needs({ body: true, serverSkin: null, override: 'ci_AbCdEfGhIjKl' }), true);
   assert.equal(needs({ body: true, serverSkin: 'inconnu', override: '' }), false);
   assert.equal(needs({ body: true, serverSkin: null, override: '' }), false);
-  assert.equal(needs({ body: false, serverSkin: 'dragon', override: '' }), false);
+  assert.equal(needs({ body: false, serverSkin: 'ci_AbCdEfGhIjKl', override: '' }), false);
 });
 
 test('le chargeur paresseux retente après un échec, une fois le délai écoulé', async () => {

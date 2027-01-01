@@ -53,7 +53,7 @@ export default {
     streamerbot: { title: 'Streamer.bot', description: 'Trigger Streamer.bot actions.' },
     hue: { title: 'Philips Hue', description: 'Pair the bridge, choose the lights to use with Klixa and enable Hue.' },
     devices: { title: 'LAN devices', description: 'Third-party scripts and devices (Raspberry Pi, ESP...) connected to the companion.' },
-    camskin: { title: 'Camera skins', description: 'Beta. A frog or a dragon in your place on camera, triggered from Klixa.' },
+    camskin: { title: 'Camera skins', description: 'Beta. A character from the store in your place on camera, triggered from Klixa.' },
     captions: { title: 'Live captions', description: 'What you say into the microphone, written live on your stream. The audio never leaves this PC, only the text goes to Klixa.' },
     settings: { title: 'Settings', description: 'General companion settings.' }
   },

@@ -168,13 +168,13 @@ test('intégration : skin du store posé, servi aux pages, puis retiré de la ca
     for (let i = 0; i < 200 && !check(states.at(-1)); i++) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.ok(check(states.at(-1)), JSON.stringify(states.at(-1)));
   };
-  await until((state) => state?.skins.length === 2);
+  await until((state) => state?.skins.length === 0);
 
   await commands['camskin.sync-skins']({ skins: [skin(content)] });
-  await until((state) => state.skins.length === 3);
-  const entry = states.at(-1).skins[2];
+  await until((state) => state.skins.length === 1);
+  const entry = states.at(-1).skins[0];
   assert.deepEqual(entry, { id: ID, label: 'Renard', model: `/models/store/${ID}/1.0.0/manifest.json`, body: true });
-  assert.deepEqual((await commands['camskin.list-skins']()).skins[2], { id: ID, label: 'Renard' });
+  assert.deepEqual((await commands['camskin.list-skins']()).skins[0], { id: ID, label: 'Renard' });
   assert.equal((await commands['camskin.status']()).storeSkins[0].state, 'ready');
 
   const manifest = await get(camskin.port, entry.model);
@@ -185,7 +185,7 @@ test('intégration : skin du store posé, servi aux pages, puis retiré de la ca
 
   assert.equal((await commands['camskin.set-skin']({ skin: ID })).skin, ID);
   await commands['camskin.sync-skins']({ skins: [] });
-  await until((state) => state.skin === null && state.skins.length === 2);
+  await until((state) => state.skin === null && state.skins.length === 0);
 });
 
 test('hors de l’application de bureau : pas de skins du store', async () => {

@@ -127,7 +127,7 @@ test('intégration : annoncé au suivi seul, jamais à l’overlay, ni posable p
   assert.equal((await fetch(at.replace('/trial/', '/trial/9'))).status, 404);
 
   assert.equal(JSON.stringify(overlay).includes('trial'), false);
-  assert.equal((await camskin.commands['camskin.list-skins']()).skins.length, 2);
+  assert.equal((await camskin.commands['camskin.list-skins']()).skins.length, 0);
   await assert.rejects(camskin.commands['camskin.set-skin']({ skin: 'trial' }), (error) => error.code === 'INVALID_SKIN');
 
   skinTrial.close();
