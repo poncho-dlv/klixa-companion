@@ -234,18 +234,28 @@ cloth("Foulard", scarf, (-26, -46, -30), (26, -14, 18), "tissu", lambda P, M: mi
 for name, field in (("BraceletA", cuff(0.38, 0.86, 0.55)), ("BraceletB", cuff(0.22, 0.31, 0.5))):
     cloth(name, field, (-74, -76, -24), (74, -36, 14), "cuir", leather, triangles=7000, smoothing=1)
 
+def settle(names, w, P):
+    """Epaules haussees : pres du cou, peau, gilet et foulard restent au buste ; plus loin ils montent ensemble."""
+    j = names.index("Shoulder")
+    still = w[:, j] * (1 - smooth(9, 17, np.abs(P[:, 0])))
+    w[:, j] -= still
+    w[:, names.index("Spine2")] += still
+
+
 rig = av.armature(CENTER, SIDE)
 for piece in meshes:
     P = av.geometry(piece)[0]
-    if piece.name == "Foulard":      # il tient au buste, le menton passe devant
-        av.bind(piece, rig, {"Spine2": 1 - 0.45 * smooth(-30, -16, P[:, 1]), "Neck": 0.45 * smooth(-30, -16, P[:, 1])})
-        continue
     names, w = body.weights(P, SOFT)
-    if piece.name in ("Gilet", "Jean"):  # le bras ne tire pas le cuir de l'emmanchure
+    settle(names, w, P)
+    if piece.name in ("Gilet", "Jean", "Foulard"):  # le bras ne tire pas le cuir de l'emmanchure
         keep = A([n in TRUNK for n in names])
         w = w * keep
         w[w.sum(1) < 1e-6, names.index("Spine2")] = 1
         w /= w.sum(1, keepdims=True)
+    if piece.name == "Foulard":      # il tient au buste et aux epaules, le menton passe devant
+        side = w[:, names.index("Shoulder")]
+        neck = 0.45 * smooth(-30, -16, P[:, 1])
+        names, w = ["Shoulder", "Neck", "Spine2"], np.stack([side, (1 - side) * neck, (1 - side) * (1 - neck)], 1)
     av.bind(piece, rig, av.two_sided(names, w, P, SIDE))
 
 
