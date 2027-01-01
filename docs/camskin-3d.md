@@ -291,7 +291,7 @@ de la gueule quand la machoire descend ou que la tete se leve.
 Section `avatar` du manifeste : un humanoide entier, avec son squelette, qui **garde ses proportions** quelle que soit la
 personne. Remplace `body` (ignore si les deux sont presents). C'est la forme a preferer pour tout nouveau modele.
 
-- Le squelette est reconnu par ses noms d'os (Mixamo, Unreal, VRM : `mapBones` dans `avatar-rig.js`) ; `avatar.bones`
+- Le squelette est reconnu par ses noms d'os (Mixamo, Unreal, VRM, VRoid : `mapBones` dans `avatar-rig.js`) ; `avatar.bones`
   corrige les noms qui ne le sont pas. Os facultatifs : doigts, clavicules, `WingL` / `WingR` (battement `avatar.wings`).
 - Un seul fichier : `model` contient le corps ET la tete avec ses expressions, sa machoire et ses yeux.
 - `avatar.head` (facultatif) : mesures de la tete donnees a la main, quand celles que le moteur prend sur le maillage ne

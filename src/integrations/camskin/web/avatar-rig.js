@@ -357,6 +357,19 @@ export function armLength({ shoulder, elbow, wrist, hasElbow, hasWrist }, usual)
   return hasElbow && hasWrist ? length(sub(elbow, shoulder)) + length(sub(wrist, elbow)) : usual;
 }
 
+/**
+ * Un point par case de cote `size` : pour mesurer une forme sans que ses parties au maillage serre (dents, langue, yeux)
+ * comptent plus que le reste. `points` : { x, y, z }.
+ */
+export function onePerCell(points, size) {
+  const cells = new Map();
+  for (const point of points) {
+    const cell = [point.x, point.y, point.z].map((c) => Math.round(c / size)).join();
+    if (!cells.has(cell)) cells.set(cell, point);
+  }
+  return [...cells.values()];
+}
+
 // Extension du bras (distance epaule-poignet / longueur) a partir de laquelle il est tenu pour tendu.
 const STRAIGHT = [0.85, 0.97];
 
@@ -378,7 +391,7 @@ export function straighten(shoulder, wrist, arm, weight) {
 }
 
 // Noms des os reconnus, une fois la casse, les separateurs et le prefixe Mixamo retires : squelettes Mixamo,
-// Unreal (Epic) et VRM. `l` / `r` : cote de la personne representee.
+// Unreal (Epic), VRM et VRoid. `l` / `r` : cote de la personne representee.
 const SINGLE = {
   hips: ['hips', 'pelvis'], neck: ['neck', 'neck01'], head: ['head']
 };
@@ -387,7 +400,9 @@ const PAIRED = {
   clavicle: ['shoulder', 'clavicle'], upper: ['upperarm', 'arm'], lower: ['lowerarm', 'forearm'], hand: ['hand']
 };
 const DIGITS = ['thumb', 'index', 'middle', 'ring', 'pinky'];
-const simplify = (name) => String(name).toLowerCase().replace(/^mixamorig\d*:?/, '').replace(/[^a-z0-9]/g, '');
+// VRoid : `J_Bip_L_Little1` devient `Pinky01L`, `J_Bip_C_Hips` devient `Hips`.
+const fromVroid = (name) => name.replace(/^J_Bip_([CLR])_(.+)$/, (_, side, part) => part.replace('Little', 'Pinky').replace(/(\d)$/, '0$1') + (side === 'C' ? '' : side));
+const simplify = (name) => fromVroid(String(name)).toLowerCase().replace(/^mixamorig\d*:?/, '').replace(/[^a-z0-9]/g, '');
 
 /**
  * Reconnait les os d'un squelette humanoide. `names` : noms des os ; `overrides` : { cle: nom } du manifeste
