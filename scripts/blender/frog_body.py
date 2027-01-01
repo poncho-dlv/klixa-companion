@@ -1,27 +1,14 @@
-"""Corps de la grenouille Klixa en avatar complet : crapaud trapu en gilet de cuir, pour la tete de make_frog.py.
+"""Corps de la grenouille Klixa, construit a l'import (voir make_frog.py) : crapaud trapu en gilet de cuir.
 
 Methode et reperes : voir avatar_lib.py. Le gilet, le jean, le foulard et les bracelets sont des coques decalees du meme
 champ que le corps : ils suivent ses os et ne le traversent pas.
-
-    blender -b -P scripts/blender/make_frog_body.py -- [--sortie <fichier.glb>] [--render <dossier>]
-
-L'apercu pose dessus la tete `frog.glb` rangee dans le dossier de sortie.
 """
 import math
-import os
-import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import avatar_lib as av  # noqa: E402
-from avatar_lib import A, along, capsule, ellipsoid, lerp, norm, noise, smooth  # noqa: E402
-
-ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.abspath(ARGS[ARGS.index("--sortie") + 1] if "--sortie" in ARGS else os.path.join(HERE, "..", "..", "assets", "camskin", "skins", "frog", "frog-body.glb"))
-HEAD_SCALE = 1.3  # comme `avatar.head.scale` du manifeste : tete aussi large que les epaules
-RENDER = os.path.abspath(ARGS[ARGS.index("--render") + 1]) if "--render" in ARGS else None
+import avatar_lib as av
+from avatar_lib import A, along, capsule, ellipsoid, lerp, norm, noise, smooth
 
 # --- Squelette (cote gauche de la personne, x > 0) -------------------------------------------------------------------
 SHOULDER = A([17.5, -28.0, -9.0])
@@ -167,7 +154,6 @@ def dome(center, normal, radius, height, around=10, notch=0.0):
     return verts, faces
 
 
-av.reset_scene()
 av.material("peau", 0.5)
 av.material("cuir", 0.5)
 av.material("tissu", 0.85)
@@ -248,18 +234,28 @@ cloth("Foulard", scarf, (-26, -46, -30), (26, -14, 18), "tissu", lambda P, M: mi
 for name, field in (("BraceletA", cuff(0.38, 0.86, 0.55)), ("BraceletB", cuff(0.22, 0.31, 0.5))):
     cloth(name, field, (-74, -76, -24), (74, -36, 14), "cuir", leather, triangles=7000, smoothing=1)
 
+def settle(names, w, P):
+    """Epaules haussees : pres du cou, peau, gilet et foulard restent au buste ; plus loin ils montent ensemble."""
+    j = names.index("Shoulder")
+    still = w[:, j] * (1 - smooth(9, 17, np.abs(P[:, 0])))
+    w[:, j] -= still
+    w[:, names.index("Spine2")] += still
+
+
 rig = av.armature(CENTER, SIDE)
 for piece in meshes:
     P = av.geometry(piece)[0]
-    if piece.name == "Foulard":      # il tient au buste, le menton passe devant
-        av.bind(piece, rig, {"Spine2": 1 - 0.45 * smooth(-30, -16, P[:, 1]), "Neck": 0.45 * smooth(-30, -16, P[:, 1])})
-        continue
     names, w = body.weights(P, SOFT)
-    if piece.name in ("Gilet", "Jean"):  # le bras ne tire pas le cuir de l'emmanchure
+    settle(names, w, P)
+    if piece.name in ("Gilet", "Jean", "Foulard"):  # le bras ne tire pas le cuir de l'emmanchure
         keep = A([n in TRUNK for n in names])
         w = w * keep
         w[w.sum(1) < 1e-6, names.index("Spine2")] = 1
         w /= w.sum(1, keepdims=True)
+    if piece.name == "Foulard":      # il tient au buste et aux epaules, le menton passe devant
+        side = w[:, names.index("Shoulder")]
+        neck = 0.45 * smooth(-30, -16, P[:, 1])
+        names, w = ["Shoulder", "Neck", "Spine2"], np.stack([side, (1 - side) * neck, (1 - side) * (1 - neck)], 1)
     av.bind(piece, rig, av.two_sided(names, w, P, SIDE))
 
 
@@ -305,7 +301,3 @@ stud("Hips", False, on(jeans, [0, -60.5, 40], [0, 0, -1]), [0, 0, 1], 3.0, 0.7, 
 metal = av.make("Metal", MV, MF, "metal")
 count = len(metal.data.vertices)
 av.bind(metal, rig, {name: np.isin(np.arange(count), idx).astype(float) for name, idx in MB.items()})
-
-av.export(OUT)
-if RENDER:
-    av.render(RENDER, os.path.join(os.path.dirname(OUT), "frog.glb"), 150, -30, HEAD_SCALE)

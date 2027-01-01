@@ -226,16 +226,16 @@ affichée de la page (source OBS en 1080p : rendu en 1080p, même si la caméra 
 
 ## Générer un modèle avec Blender (sans modéliser à la main)
 
-`scripts/blender/make_frog.py` et `make_dragon.py` construisent les skins par code et exportent le
-`.glb` ; les outils communs (primitives, yeux, clés de forme, export, aperçus) sont dans
-`scripts/blender/camskin_lib.py`.
+`scripts/blender/make_frog.py` et `make_dragon.py` construisent les skins par code, tête et corps
+compris, et remplacent le `.glb` de l'application (`--sortie <dossier>` pour un essai) ; les outils communs de la tête
+(primitives, yeux, clés de forme) sont dans `scripts/blender/camskin_lib.py`.
 
 ```
 "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b -P scripts/blender/make_dragon.py -- --render <dossier>
 ```
 
-`--render` produit des aperçus PNG (face, trois-quarts, bouche ouverte, profil) ; `--hide <prefixe>`
-masque des objets dans ces aperçus (debug). Conventions à respecter pour qu'un skin soit animé
+`--render` produit des aperçus PNG : modèle entier, puis cou de près, tête levée, baissée, tournée, penchée et gueule
+ouverte. Conventions à respecter pour qu'un skin soit animé
 sans code : nœud `Jaw` (mâchoire), nœuds `EyeLeft`/`EyeRight` (globes, +X = œil « Left »), shape
 keys nommées comme les blendshapes MediaPipe (`eyeBlinkLeft/Right`, `cheekPuff`, `noseSneer*`,
 `mouthUpperUp*`) et `nostrilBreath`. Pièges : Blender crée les shape keys à la valeur **1.0** (le
@@ -245,7 +245,7 @@ n'est pas identique au bit près d'une exécution à l'autre.
 ### Tête en maillage continu (dragon)
 
 Le dragon n'est plus un assemblage de volumes : `camskin_lib.build_lofted_head` dessine la tête **coupe par
-coupe**, de la nuque au bout du museau (table `RINGS` de `make_dragon.py` : largeur du crâne, hauteur, ligne de
+coupe**, de la nuque au bout du museau (table `RINGS` de `dragon_head.py` : largeur du crâne, hauteur, ligne de
 bouche, hauteur de la mâchoire), relie les coupes en un seul maillage fermé puis le lisse par subdivision.
 
 - **Gueule** : en avant de la commissure, la ligne de bouche est une fente dont les deux lèvres sont reliées à
@@ -281,7 +281,7 @@ bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et
 - `morphGains` : gain par blendshape (ex. `eyeBlinkLeft: 1.6`, car `eyeBlink` dépasse rarement 0,8).
 
 Joues (`Joues`, dragon) : voile de chair skinne entre les deux machoires, du coin de la gueule vers l'avant
-(`CHEEK_FRONT` dans `make_dragon.py`). Replie derriere les levres gueule fermee, il ferme les cotes du fond de
+(`CHEEK_FRONT` dans `dragon_head.py`). Replie derriere les levres gueule fermee, il ferme les cotes du fond de
 la gueule quand elle s'ouvre : sans lui, de trois-quarts, on voit le corps a travers les deux rangees de dents.
 Le `Gosier` (meme script) est un voile noir tendu du palais au plancher : il cache le cou, qui traverse le plancher
 de la gueule quand la machoire descend ou que la tete se leve.
@@ -293,10 +293,11 @@ personne. Remplace `body` (ignore si les deux sont presents). C'est la forme a p
 
 - Le squelette est reconnu par ses noms d'os (Mixamo, Unreal, VRM : `mapBones` dans `avatar-rig.js`) ; `avatar.bones`
   corrige les noms qui ne le sont pas. Os facultatifs : doigts, clavicules, `WingL` / `WingR` (battement `avatar.wings`).
-- `avatar.model` : corps dans un `.glb` a part ; `model` reste une tete habituelle (expressions, machoire, yeux), fixee sur
-  l'os de la tete. `head.scale` = unites du corps par cm de tete, `head.at` = centre du visage depuis l'os, `head.snoutCm` =
-  avancee du museau, `head.radiusCm` = demi-largeur de la tete, la ou se posent les mains, `head.heightCm` = sa demi-hauteur (defaut : `radiusCm`). Sans `avatar.model`, `model`
-  contient tout.
+- Un seul fichier : `model` contient le corps ET la tete avec ses expressions, sa machoire et ses yeux.
+- `avatar.head` (facultatif) : mesures de la tete donnees a la main, quand celles que le moteur prend sur le maillage ne
+  conviennent pas (cornes, long museau). `scale` = unites du modele par cm de tete, `at` = centre du visage depuis l'os de la
+  tete, `snoutCm` = avancee du museau, `radiusCm` = demi-largeur de la tete, la ou se posent les mains, `heightCm` = sa
+  demi-hauteur (defaut : `radiusCm`).
 - Le visage au repos est appris pour chaque personne puis retire (`web/expression-rest.js`) : MediaPipe lit souvent des
   sourcils fronces a 30-55 % sur un visage neutre.
 - `fit` : taille du modele par rapport a la personne ; `offset` : decalage (cm) ; `armRadius` : rayon du bras / carrure. `fistBend` : repli des doigts poing ferme (1 ; moins pour de gros doigts, sinon ils traversent la paume).
@@ -306,12 +307,26 @@ Gestes (`avatar3d.js`, calculs purs testes dans `avatar-rig.js`) : le milieu de 
 camera pour passer devant un museau ou un ventre est reduite d'autant, sinon elle devient geante a l'image. Tout reglage
 se fait dans le manifeste ou de facon generale : controler un changement sur le dragon ET un mannequin humain.
 
-Corps du dragon : `make_dragon_body.py`, un champ de distance (muscles en volumes fondus) converti en maillage par OpenVDB
+Corps du dragon : `dragon_body.py`, un champ de distance (muscles en volumes fondus) converti en maillage par OpenVDB
 (fourni avec Blender) ; les poids des os viennent des memes volumes. L'alpha des couleurs par sommet porte la part
 d'ecailles de la peau procedurale (ventre et paumes plus lisses), ce n'est pas une transparence.
 
-Corps de la grenouille : `make_frog_body.py`, sur les outils communs `avatar_lib.py` (a utiliser pour un nouveau corps) ; ses
-vetements sont des coques decalees du meme champ de distance. Generer la tete (`make_frog.py`) avant le corps.
+Corps de la grenouille : `frog_body.py`, sur les outils communs `avatar_lib.py` (a utiliser pour un nouveau corps) ; ses
+vetements sont des coques decalees du meme champ de distance.
+
+### Une seule peau, un seul fichier (`skin_lib.py`)
+
+`make_<skin>.py` construit la tete (`<skin>_head.py`) puis le corps (`<skin>_body.py`) dans la meme scene, et `skin_lib` les
+reunit avant l'export :
+
+- **un squelette** : l'os `Jaw` passe sous l'os `Head` du corps, cornes, dents et yeux s'y accrochent ;
+- **une peau** (`weld`) : la tete et le cou se croisent ; la peau enfermee dans l'autre piece est retiree, un raccord est
+  tendu entre les deux bords, puis la forme, les couleurs, les poids des os et les expressions y sont fondus. L'interieur de la
+  gueule (groupe `inner`) n'est pas touche ;
+- la meme matiere `peau` sert a la tete et au corps : le motif procedural est continu.
+
+Conditions : le cou du corps doit entrer dans la tete, et le croisement former UN tour complet (sinon l'erreur « raccord :
+deux bords attendus » le dit). Nouveau skin : ecrire `<skin>_head.py` et `<skin>_body.py`, puis copier `make_frog.py`.
 
 ## Corps (torse, cou, bras)
 

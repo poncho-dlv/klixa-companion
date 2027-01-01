@@ -149,10 +149,10 @@ test('fausse main vue sur le menton : écartée ; vraie main au visage : gardée
   assert.ok(assignHands([hand], real, [null, null])[1]);
 });
 
-test('avatar : tête à part sur un corps, chemin du corps contrôlé', () => {
-  const { avatar } = normalizeSkinManifest({ model: 'tete.glb', avatar: { model: 'corps.glb', head: { scale: 0.0145, at: [0, 0.1, 0], snoutCm: 25 } } });
+test('avatar : mesures de la tête prises au manifeste, sinon laissées au moteur', () => {
+  const { avatar } = normalizeSkinManifest({ model: 'x.glb', avatar: { head: { scale: 0.0145, at: [0, 0.1, 0], snoutCm: 25 } } });
   assert.deepEqual(avatar.head, { scale: 0.0145, at: [0, 0.1, 0], snoutCm: 25, radiusCm: 11, heightCm: 11 });
-  assert.throws(() => normalizeSkinManifest({ model: 'tete.glb', avatar: { model: '../corps.glb' } }), /avatar.model/);
+  assert.equal(normalizeSkinManifest({ model: 'x.glb', avatar: {} }).avatar.head, null);
 });
 
 test('avatar : le coude suit celui de la personne, jamais vers l’intérieur du buste', () => {

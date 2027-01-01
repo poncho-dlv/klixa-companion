@@ -79,9 +79,14 @@ const readGltf = (skin, file) => {
 
 for (const [skin, extraBones] of [['dragon', ['WingL', 'WingR']], ['frog', []]]) {
   test(`${skin} : squelette humanoïde complet, doigts compris`, () => {
-    const { avatar } = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, skin, 'manifest.json'), 'utf8')));
-    const json = readGltf(skin, avatar.model);
+    const { model, jaw, eyes } = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, skin, 'manifest.json'), 'utf8')));
+    const json = readGltf(skin, model);
     const names = [...new Set(json.skins.flatMap((s) => s.joints))].map((index) => json.nodes[index].name);
+    // La tete est dans le meme fichier : un seul os `Head`, et tout le visage accroche dessous.
+    assert.equal(json.nodes.filter((node) => node.name === 'Head').length, 1);
+    const under = (index) => [json.nodes[index].name, ...(json.nodes[index].children ?? []).flatMap(under)];
+    const face = under(json.nodes.findIndex((node) => node.name === 'Head'));
+    for (const name of [jaw.node, eyes.left, eyes.right]) assert.ok(face.includes(name), name);
     const { missing, spine, fingers } = mapBones(names);
     assert.deepEqual(missing, []);
     assert.equal(spine.length, 3);
@@ -96,6 +101,33 @@ for (const [skin, extraBones] of [['dragon', ['WingL', 'WingR']], ['frog', []]])
     for (const name of ['eyeBlinkLeft', 'eyeBlinkRight', 'mouthSmileLeft', 'mouthSmileRight', 'mouthPucker', 'browInnerUp', 'browDownLeft', 'noseSneerLeft', 'cheekPuff', 'nostrilBreath']) {
       assert.ok(targets.has(name), name);
     }
+  });
+
+  test(`${skin} : une seule peau, du crâne au bassin`, () => {
+    const buffer = fs.readFileSync(path.join(skinsDir, skin, `${skin}.glb`));
+    const json = readGltf(skin, `${skin}.glb`);
+    const start = 28 + buffer.readUInt32LE(12);
+    const read = (index, Type, width) => {
+      const accessor = json.accessors[index];
+      const offset = start + (json.bufferViews[accessor.bufferView].byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+      return new Type(buffer.buffer.slice(buffer.byteOffset + offset, buffer.byteOffset + offset + accessor.count * width * Type.BYTES_PER_ELEMENT));
+    };
+    const peau = json.materials.findIndex((material) => material.name === 'peau');
+    const skinMesh = json.meshes.find((mesh) => mesh.name === 'Corps');
+    // Sommets reunis par position (l'export les dedouble), puis morceaux relies par les triangles.
+    const parent = new Map();
+    const root = (key) => { while (parent.get(key) !== key) key = parent.get(key); return key; };
+    for (const { material, attributes, indices } of skinMesh.primitives) {
+      if (material !== peau) continue;
+      const points = read(attributes.POSITION, Float32Array, 3);
+      const faces = read(indices, json.accessors[indices].componentType === 5125 ? Uint32Array : Uint16Array, 1);
+      const key = (i) => points.subarray(3 * i, 3 * i + 3).join();
+      for (let i = 0; i < points.length / 3; i += 1) if (!parent.has(key(i))) parent.set(key(i), key(i));
+      for (let i = 0; i < faces.length; i += 3) for (const j of [1, 2]) parent.set(root(key(faces[i + j])), root(key(faces[i])));
+    }
+    assert.equal(new Set([...parent.keys()].map(root)).size, 1);
+    const heights = [...parent.keys()].map((k) => Number(k.split(',')[1]));
+    assert.ok(Math.max(...heights) > 5 && Math.min(...heights) < -80, `${Math.min(...heights)} / ${Math.max(...heights)}`);
   });
 }
 

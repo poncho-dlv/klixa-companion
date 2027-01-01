@@ -746,18 +746,7 @@ export function createSkin3DRenderer({ canvas } = {}) {
       if (entry.manifest.jaw && !entry.jawNode) console.warn(`Skin ${id} : noeud de machoire "${entry.manifest.jaw.node}" introuvable`);
       entry.jawRest = entry.jawNode?.quaternion.clone() ?? null;
       if (entry.manifest.avatar) {
-        const spec = entry.manifest.avatar;
-        const whole = spec.model ? (await loader.loadAsync(resolveModelUrl(manifestUrl, spec.model))).scene : gltf.scene;
-        if (spec.model) {
-          whole.updateMatrixWorld(true);
-          const bodyInverse = whole.matrixWorld.clone().invert();
-          whole.traverse((node) => applySkinTexture(entry, node, bodyInverse));
-        }
-        entry.avatar = createAvatar(whole, spec);
-        if (spec.model) {
-          applyManifest(entry);
-          entry.avatar.attachHead(entry.root);
-        }
+        entry.avatar = createAvatar(gltf.scene, entry.manifest.avatar);
         entry.root = entry.avatar.group;
       } else {
         applyManifest(entry);

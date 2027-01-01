@@ -71,7 +71,6 @@
     "mouthUpperUpRight": 2.0
   },
   "avatar": {
-    "model": "dragon-body.glb",
     "fit": 0.78,
     "head": { "scale": 1, "at": [0, 12, 7], "snoutCm": 25, "radiusCm": 14 },
     "wings": { "restDeg": 4, "flapDeg": 5, "periodSec": 3.2 }

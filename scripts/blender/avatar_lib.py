@@ -10,7 +10,7 @@ import struct
 import bpy
 import numpy as np
 import openvdb
-from mathutils import Vector
+from mathutils import Euler, Quaternion, Vector
 
 A = np.array
 rng = np.random.RandomState(7)
@@ -124,13 +124,12 @@ def polygonize(field, lo, hi, voxel):
     return A(points) * voxel + A(lo, float), [f[::-1] for f in quads.tolist()] + [f[::-1] for f in triangles.tolist()]
 
 
-def reset_scene():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    MAT.clear()
-
-
 def material(name, rough, colour=None, metallic=0.0):
-    """Matiere ; sans `colour`, elle lit la couleur par sommet, dont l'alpha porte la part d'ecailles."""
+    """Matiere ; sans `colour`, elle lit la couleur par sommet, dont l'alpha porte la part d'ecailles. Une matiere
+    deja creee par la tete (« peau ») est reprise."""
+    if name in bpy.data.materials:
+        MAT[name] = bpy.data.materials[name]
+        return
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
@@ -244,7 +243,11 @@ def two_sided(names, w, V, side):
 
 def export(path):
     print("TRIANGLES", {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"})
-    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_animations=False, export_apply=False)
+    # Une matiere qui lit les couleurs par sommet lit aussi leur alpha, sinon il n'est pas exporte.
+    for m in bpy.data.materials:
+        for n in [n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeVertexColor"]:
+            m.node_tree.links.new(n.outputs["Alpha"], m.node_tree.nodes["Principled BSDF"].inputs["Alpha"])
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_animations=False, export_apply=False, export_morph_normal=True)
     # L'alpha des couleurs n'est pas une transparence : les matieres restent opaques.
     with open(path, "rb") as f:
         glb = f.read()
@@ -259,24 +262,14 @@ def export(path):
         f.write(struct.pack("<4sIIII", b"glTF", 2, 20 + len(text) + len(rest), len(text), 0x4E4F534A) + text + rest)
 
 
-def render(folder, head, width=168, centre=-34, head_scale=1.0):
-    """Apercus (face, trois quarts, profil, dos), avec la tete `head` posee dessus si le fichier existe."""
+def render(folder, rig, neck_y):
+    """Apercus du modele entier, puis du cou (hauteur `neck_y`, cm) sous plusieurs poses de la tete et de la machoire."""
     os.makedirs(folder, exist_ok=True)
-    for m in MAT.values():
+    for m in bpy.data.materials:
         for link in list(m.node_tree.links):
             if link.to_socket.name == "Alpha":
                 m.node_tree.links.remove(link)
         m.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 1
-    if os.path.exists(head):
-        bpy.ops.import_scene.gltf(filepath=head)
-        holder = bpy.data.objects.new("Tete", None)
-        bpy.context.collection.objects.link(holder)
-        for o in list(bpy.context.selected_objects):
-            if o.name.startswith("Icosphere"):
-                bpy.data.objects.remove(o)
-            elif o.parent is None:
-                o.parent = holder
-        holder.scale = (head_scale,) * 3
     sc = bpy.context.scene
     sc.world = bpy.data.worlds.new("w")
     sc.world.use_nodes = True
@@ -286,13 +279,28 @@ def render(folder, head, width=168, centre=-34, head_scale=1.0):
         light.data.energy, light.rotation_euler = energy, rot
         sc.collection.objects.link(light)
     cam = bpy.data.objects.new("c", bpy.data.cameras.new("c"))
-    cam.data.type, cam.data.ortho_scale, cam.data.clip_end = "ORTHO", width, 2000
+    cam.data.type, cam.data.clip_end = "ORTHO", 2000
     sc.collection.objects.link(cam)
     sc.camera = cam
-    sc.render.resolution_x, sc.render.resolution_y = 900, 700
-    for n, angle in (("face", 0), ("troisquarts", 38), ("profil", 90), ("dos", 180)):
-        a = math.radians(angle)
-        cam.location = (600 * math.sin(a), -600 * math.cos(a), centre)
-        cam.rotation_euler = (math.pi / 2, 0, a)
-        sc.render.filepath = os.path.join(folder, f"{n}.png")
+    sc.render.resolution_x, sc.render.resolution_y = 700, 560
+    rest = (0, 0, 0)
+    shots = [(n, angle, 0, 168, -34, rest, 0) for n, angle in (("face", 0), ("troisquarts", 38), ("profil", 90), ("dos", 180))]
+    # Tete : (baissee, tournee, penchee) en degres, puis ouverture de la machoire.
+    shots += [(f"cou-{n}", angle, dive, 75, neck_y, pose, jaw) for n, angle, dive, pose, jaw in (
+        ("face", 0, 0, rest, 0), ("dessous", 30, -25, rest, 0), ("profil", 90, 0, rest, 0), ("nuque", 150, 15, rest, 0),
+        ("gueule", 40, -5, rest, 22), ("leve", 60, -10, (-25, 0, 0), 0), ("baisse", 125, 15, (25, 0, 0), 0), ("tourne", 0, 0, (0, 40, 0), 0), ("penche", 0, 0, (0, 0, 22), 10))]
+    for name, angle, dive, width, centre, pose, jaw in shots:
+        turn = Euler([math.radians(v) for v in (pose[0], pose[2], pose[1])], "XYZ").to_matrix()
+        for bone, share in (("Neck", 0.4), ("Head", 0.6)):
+            b = rig.pose.bones[bone]
+            b.rotation_mode = "QUATERNION"
+            basis = b.bone.matrix_local.to_3x3()
+            b.rotation_quaternion = Quaternion().slerp((basis.inverted() @ turn @ basis).to_quaternion(), share)
+        b = rig.pose.bones["Jaw"]
+        b.rotation_mode, b.rotation_euler = "XYZ", (math.radians(jaw), 0, 0)
+        a, d = math.radians(angle), math.radians(dive)
+        cam.data.ortho_scale = width
+        cam.location = (600 * math.sin(a) * math.cos(d), -600 * math.cos(a) * math.cos(d), centre + 600 * math.sin(d))
+        cam.rotation_euler = (math.pi / 2 - d, 0, a)
+        sc.render.filepath = os.path.join(folder, f"{name}.png")
         bpy.ops.render.render(write_still=True)
