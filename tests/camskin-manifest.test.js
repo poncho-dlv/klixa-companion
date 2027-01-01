@@ -8,7 +8,7 @@ import {
 } from '../src/integrations/camskin/web/skin-manifest.js';
 import { mapBones } from '../src/integrations/camskin/web/avatar-rig.js';
 
-const skinsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'camskin', 'skins');
+const skinsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skins');
 
 test('BLEND_NAMES : 51 blendshapes MediaPipe uniques, sans _neutral', () => {
   assert.equal(BLEND_NAMES.length, 51);

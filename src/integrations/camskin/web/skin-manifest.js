@@ -260,7 +260,7 @@ export function normalizeSkinManifest(raw) {
 /**
  * Resout l'URL du modele depuis celle du manifeste. Le resultat doit rester sous `/models/` :
  * un manifeste ne peut pas pointer ailleurs sur le serveur local.
- * @returns {string} chemin absolu (ex. /models/skins/dragon/dragon.glb)
+ * @returns {string} chemin absolu (ex. /models/store/<id>/<version>/model.glb)
  * @throws {Error} chemin hors de /models/
  */
 export function resolveModelUrl(manifestUrl, model) {

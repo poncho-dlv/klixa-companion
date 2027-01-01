@@ -2,7 +2,7 @@
 
     blender -b -P scripts/blender/make_dragon.py -- [--sortie DOSSIER] [--render DOSSIER]
 
-Sans `--sortie`, remplace le modele de l'application (assets/camskin/skins/dragon/dragon.glb).
+Sans `--sortie`, remplace le modele source (skins/dragon/dragon.glb), a deposer ensuite sur le store de Klixa.
 """
 import os
 import sys

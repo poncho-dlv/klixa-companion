@@ -321,10 +321,10 @@ def assemble(head_objects, skull, inner, head_rig, body, rig, field, scale=1.0, 
 
 
 def finish(name, rig, neck_y):
-    """Exporte `<name>.glb` dans les skins de l'application (`--sortie DOSSIER` : ailleurs), puis les apercus (`--render DOSSIER`)."""
+    """Exporte `<name>.glb` dans les sources des skins (`--sortie DOSSIER` : ailleurs), puis les apercus (`--render DOSSIER`)."""
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     option = lambda key, default: os.path.abspath(args[args.index(key) + 1]) if key in args else default
-    folder = option("--sortie", os.path.join(lib.ROOT, "assets", "camskin", "skins", name))
+    folder = option("--sortie", os.path.join(lib.ROOT, "skins", name))
     os.makedirs(folder, exist_ok=True)
     av.export(os.path.join(folder, f"{name}.glb"))
     pictures = option("--render", None)

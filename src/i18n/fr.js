@@ -53,7 +53,7 @@ export default {
     streamerbot: { title: 'Streamer.bot', description: 'Déclenche des actions Streamer.bot.' },
     hue: { title: 'Philips Hue', description: 'Appaire le bridge, choisis les lampes à utiliser avec Klixa et active Hue.' },
     devices: { title: 'Appareils LAN', description: 'Scripts et appareils tiers (Raspberry Pi, ESP...) connectés au compagnon.' },
-    camskin: { title: 'Skins caméra', description: 'Bêta. Une grenouille ou un dragon à ta place devant la caméra, déclenchés depuis Klixa.' },
+    camskin: { title: 'Skins caméra', description: 'Bêta. Un personnage du store à ta place devant la caméra, déclenché depuis Klixa.' },
     captions: { title: 'Sous-titres en direct', description: 'Ce que tu dis au micro, écrit en direct sur ton live. Le son ne quitte pas ce PC, seul le texte part vers Klixa.' },
     settings: { title: 'Paramètres', description: 'Réglages généraux du compagnon.' }
   },

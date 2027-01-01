@@ -1,15 +1,28 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
-import { createCamskinIntegration, listSkins, normalizeSkin, normalizeDuration, sanitizeFace, MAX_DURATION_MS } from '../src/integrations/camskin.js';
+import { createCamskinIntegration, normalizeSkin, normalizeDuration, sanitizeFace, MAX_DURATION_MS } from '../src/integrations/camskin.js';
 import { createIntegrationRegistry } from '../src/integration-registry.js';
 
+// Deux skins du store deja telecharges, lus au demarrage comme apres un redemarrage de l'application.
+const DRAGON = 'ci_DragonDragon';
+const FROG = 'ci_FrogFrogFrog';
+const skinsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'klixa-camskin-'));
+after(() => fs.rm(skinsDir, { recursive: true, force: true }));
+const model = Buffer.from('glTF');
+const sha256 = createHash('sha256').update(model).digest('hex');
+await fs.writeFile(path.join(skinsDir, `${sha256}.glb`), model);
+await fs.writeFile(path.join(skinsDir, 'skins.json'), JSON.stringify(
+  [[DRAGON, 'Dragon'], [FROG, 'Grenouille']].map(([id, name]) => ({ id, name, version: '1.0.0', sha256, bytes: model.length, settings: {} }))
+));
+
 async function start(options, cfg = {}) {
-  const integration = createCamskinIntegration({ port: 0, ...cfg }, options);
+  const integration = createCamskinIntegration({ port: 0, skinsDir, ...cfg }, options);
   await integration.start();
   return integration;
 }
@@ -26,19 +39,11 @@ function get(port, path, headers = {}) {
   });
 }
 
-test('listSkins expose les skins de la page avec leur libelle', () => {
-  const skins = listSkins();
-  assert.deepEqual(skins.map((s) => s.id), ['frog', 'dragon']);
-  assert.ok(skins.every((s) => s.label));
-});
-
 test('normalizeSkin : vide / none = aucun skin, inconnu = erreur', () => {
-  assert.equal(normalizeSkin(''), null);
-  assert.equal(normalizeSkin('none'), null);
-  assert.equal(normalizeSkin(undefined), null);
-  assert.equal(normalizeSkin(' Frog '), 'frog');
-  assert.throws(() => normalizeSkin('licorne'), (err) => err.code === 'INVALID_SKIN');
-  assert.throws(() => normalizeSkin('__proto__'), (err) => err.code === 'INVALID_SKIN');
+  const isKnown = (id) => id === FROG;
+  for (const nothing of ['', 'none', ' None ', null, undefined]) assert.equal(normalizeSkin(nothing, isKnown), null);
+  assert.equal(normalizeSkin(` ${FROG} `, isKnown), FROG);
+  for (const unknown of ['licorne', 'frog', '__proto__', FROG.toLowerCase()]) assert.throws(() => normalizeSkin(unknown, isKnown), (err) => err.code === 'INVALID_SKIN');
 });
 
 test('normalizeDuration : absent = permanent, bornes strictes', () => {
@@ -54,10 +59,10 @@ test('normalizeDuration : absent = permanent, bornes strictes', () => {
 test('set-skin met a jour l\'etat, status le reflete', async () => {
   const camskin = await start();
   try {
-    const state = await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
-    assert.deepEqual(state, { skin: 'dragon', expiresAt: null });
+    const state = await camskin.commands['camskin.set-skin']({ skin: DRAGON });
+    assert.deepEqual(state, { skin: DRAGON, expiresAt: null });
     const status = await camskin.commands['camskin.status']();
-    assert.equal(status.skin, 'dragon');
+    assert.equal(status.skin, DRAGON);
     assert.equal(status.port, camskin.port);
     assert.equal(status.url, `http://127.0.0.1:${camskin.port}/`);
     const reset = await camskin.commands['camskin.set-skin']({ skin: 'none' });
@@ -70,9 +75,9 @@ test('set-skin met a jour l\'etat, status le reflete', async () => {
 test('set-skin refuse un skin inconnu sans modifier l\'etat', async () => {
   const camskin = await start();
   try {
-    await camskin.commands['camskin.set-skin']({ skin: 'frog' });
+    await camskin.commands['camskin.set-skin']({ skin: FROG });
     await assert.rejects(camskin.commands['camskin.set-skin']({ skin: 'licorne' }));
-    assert.equal((await camskin.commands['camskin.status']()).skin, 'frog');
+    assert.equal((await camskin.commands['camskin.status']()).skin, FROG);
   } finally {
     await camskin.stop();
   }
@@ -82,7 +87,7 @@ test('une duree retire le skin a l\'echeance et previent le cloud', async () => 
   const sent = [];
   const camskin = await start({ emitEvent: (e) => sent.push(e) });
   try {
-    const state = await camskin.commands['camskin.set-skin']({ skin: 'frog', durationMs: 40 });
+    const state = await camskin.commands['camskin.set-skin']({ skin: FROG, durationMs: 40 });
     assert.ok(state.expiresAt > Date.now() - 1);
     await new Promise((r) => setTimeout(r, 120));
     assert.equal((await camskin.commands['camskin.status']()).skin, null);
@@ -95,10 +100,10 @@ test('une duree retire le skin a l\'echeance et previent le cloud', async () => 
 test('un nouveau set-skin annule l\'echeance precedente', async () => {
   const camskin = await start();
   try {
-    await camskin.commands['camskin.set-skin']({ skin: 'frog', durationMs: 40 });
-    await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
+    await camskin.commands['camskin.set-skin']({ skin: FROG, durationMs: 40 });
+    await camskin.commands['camskin.set-skin']({ skin: DRAGON });
     await new Promise((r) => setTimeout(r, 120));
-    assert.equal((await camskin.commands['camskin.status']()).skin, 'dragon');
+    assert.equal((await camskin.commands['camskin.status']()).skin, DRAGON);
   } finally {
     await camskin.stop();
   }
@@ -132,10 +137,7 @@ test('le serveur sert la page, le modele et le wasm ; refuse la traversee de che
     assert.equal(loaderSource.status, 200);
     assert.doesNotMatch(loaderSource.body, /from\s*'three'/, 'l import nu "three" est reecrit (pas d import map : CSP)');
     assert.match(loaderSource.body, /from\s*'\/vendor-three\/three\.module\.js'/);
-    const manifest = await get(camskin.port, '/models/skins/dragon/manifest.json');
-    assert.equal(manifest.status, 200);
-    assert.match(manifest.headers['content-type'], /application\/json/);
-    assert.equal((await get(camskin.port, '/models/skins/dragon/dragon.glb')).headers['content-type'], 'model/gltf-binary');
+    assert.equal((await get(camskin.port, '/models/skins/dragon/manifest.json')).status, 404, 'aucun skin livre');
     assert.equal((await get(camskin.port, '/vendor-three-addons/..%2f..%2fpackage.json')).status, 404);
     assert.equal((await get(camskin.port, '/..%2f..%2fpackage.json')).status, 404);
     assert.equal((await get(camskin.port, '/vendor/../../package.json')).status, 404);
@@ -206,11 +208,11 @@ test('WebSocket : l overlay recoit letat courant puis chaque changement', async 
   try {
     const overlay = await connectWs(camskin.port, 'overlay');
     await wait(30);
-    await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
+    await camskin.commands['camskin.set-skin']({ skin: DRAGON });
     await wait(30);
     const skins = overlay.messages.filter((m) => m.type === 'state').map((m) => m.skin);
     assert.deepEqual(skins.slice(0, 1), [null]);
-    assert.equal(skins.at(-1), 'dragon');
+    assert.equal(skins.at(-1), DRAGON);
     assert.equal((await camskin.commands['camskin.status']()).overlays, 1);
     overlay.ws.close();
   } finally {
@@ -272,10 +274,10 @@ test('onTrackingDemand : demande quand un skin est actif, retire quand il dispar
   const calls = [];
   const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
   try {
-    await camskin.commands['camskin.set-skin']({ skin: 'dragon' });
-    await camskin.commands['camskin.set-skin']({ skin: 'frog' });
+    await camskin.commands['camskin.set-skin']({ skin: DRAGON });
+    await camskin.commands['camskin.set-skin']({ skin: FROG });
     await camskin.commands['camskin.set-skin']({ skin: 'none' });
-    await camskin.commands['camskin.set-skin']({ skin: 'frog', durationMs: 30 });
+    await camskin.commands['camskin.set-skin']({ skin: FROG, durationMs: 30 });
     await wait(100);
     assert.deepEqual(calls, [true, false, true, false]);
   } finally {
@@ -286,7 +288,7 @@ test('onTrackingDemand : demande quand un skin est actif, retire quand il dispar
 test('arrêter l’intégration pendant un skin actif retire la demande de suivi (webcam libérée)', async () => {
   const calls = [];
   const camskin = await start(undefined, { onTrackingDemand: (needed) => calls.push(needed) });
-  await camskin.commands['camskin.set-skin']({ skin: 'dragon', durationMs: 60000 });
+  await camskin.commands['camskin.set-skin']({ skin: DRAGON, durationMs: 60000 });
   await camskin.stop();
   assert.deepEqual(calls, [true, false]);
 });
@@ -364,8 +366,8 @@ test('les commandes sont accessibles depuis le cloud via le registre', async () 
   try {
     registry.register(camskin);
     assert.ok(registry.listCommands({ source: 'cloud' }).includes('camskin.set-skin'));
-    const result = await registry.dispatch('camskin.set-skin', { skin: 'dragon', durationMs: 1000 }, { source: 'cloud' });
-    assert.equal(result.skin, 'dragon');
+    const result = await registry.dispatch('camskin.set-skin', { skin: DRAGON, durationMs: 1000 }, { source: 'cloud' });
+    assert.equal(result.skin, DRAGON);
     const skins = await registry.dispatch('camskin.list-skins', {}, { source: 'cloud' });
     assert.equal(skins.skins.length, 2);
   } finally {

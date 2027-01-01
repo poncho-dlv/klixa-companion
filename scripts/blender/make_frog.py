@@ -2,7 +2,7 @@
 
     blender -b -P scripts/blender/make_frog.py -- [--sortie DOSSIER] [--render DOSSIER]
 
-Sans `--sortie`, remplace le modele de l'application (assets/camskin/skins/frog/frog.glb).
+Sans `--sortie`, remplace le modele source (skins/frog/frog.glb), a deposer ensuite sur le store de Klixa.
 """
 import os
 import sys
