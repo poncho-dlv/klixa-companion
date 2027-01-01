@@ -21,12 +21,24 @@ export default {
     previous: 'Previous',
     cancel: 'Cancel'
   },
+  tally: {
+    connected: 'Connected',
+    live: 'Live',
+    offline: 'Not connected',
+    notLinked: 'Not linked'
+  },
+  summary: {
+    obs: 'Connected to OBS',
+    streamerbot: 'Connected to Streamer.bot',
+    camskin: 'Camera skins enabled',
+    hue: 'Bridge connected',
+    disabledHint: 'Turn it on to use it from Klixa.'
+  },
   status: {
     starting: 'Starting...',
     restarting: 'Restarting...',
     activeCloud: 'Companion active',
     activeLocal: 'Active in local mode',
-    connected: 'Companion connected',
     error: 'Error: %message%',
     localPortInUse: 'Active, but local port %port% is already in use: LAN devices unavailable (taken by another program)',
     localServerError: 'Active, but the local server is unavailable: %message%',
@@ -36,9 +48,8 @@ export default {
   },
   nav: {
     connexion: 'Connection',
-    integrationsGroup: 'Integrations',
-    devices: 'LAN devices',
-    camskin: 'Camera skins',
+    devices: 'Devices',
+    camskin: 'Skins',
     captions: 'Captions',
     settings: 'Settings',
     premiumBadge: 'Premium'
@@ -83,8 +94,11 @@ export default {
   },
   camskin: {
     enable: 'Enable camera skins',
-    cameraHint: 'In OBS, add a “Video Capture Device” source, pick “Klixa Camera” and place it on top of your camera. The companion shows and hides it along with the skin. If OBS runs as administrator, it won’t show up in the list.',
+    cameraHint: 'Add a “Video Capture Device” source, pick “Klixa Camera” and place it on top of your camera. The companion shows and hides it along with the skin. If OBS runs as administrator, it won’t show up in the list.',
     previewHeading: 'Preview',
+    plateHeading: 'Background photo',
+    obsHeading: 'In OBS',
+    previewFailed: 'Preview unavailable: check that skins are enabled and your camera is free.',
     device: 'Camera',
     plateTake: 'Take the photo',
     plateRetake: 'Retake the photo',
@@ -104,7 +118,9 @@ export default {
     trial_failed: 'This file cannot be displayed. The store’s preparation tool (store.klixa.live/skin-builder) shows what is missing.'
   },
   captions: {
-    settingsHeading: 'Settings',
+    listenHeading: 'Listening',
+    usageHeading: 'Text usage',
+    autoStartHint: 'Starts and stops with your OBS stream.',
     textHeading: 'Recognized text',
     measuresHeading: 'Measurements',
     microphone: 'Microphone',
@@ -215,6 +231,8 @@ export default {
     noElements: 'no element announced'
   },
   settings: {
+    linkHeading: 'Klixa console',
+    linkHint: 'This companion is linked to your Klixa space.',
     autoLaunch: 'Launch automatically with Windows',
     startupHeading: 'Startup',
     appearanceHeading: 'Appearance',

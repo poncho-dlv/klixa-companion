@@ -20,34 +20,29 @@
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1"/></symbol>
     <symbol id="i-captions" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM7 11h4M14 11h3M7 14h6"/></symbol>
-    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/></symbol>
   </svg>
 
   <div class="app-layout" hidden>
-    <header class="topbar">
-      <svg class="logo" viewBox="90 0 845 1024" aria-hidden="true"><path class="logo-main" d="M100 235 330 5V398L258 468V862L100 1018zM382 748 510 633H544L925 1010H640z"/><path class="logo-play" d="M320 508 445 628 320 745z"/><path class="logo-arm" d="M383 505 605 283H890L544 627H510z"/></svg>
-      <h1 class="app-title">Klixa Companion</h1>
-      <p id="status" class="status-line app-status" role="status"><span id="statusMessage">Démarrage...</span></p>
-    </header>
-
     <aside class="sidebar">
+      <svg class="logo" viewBox="90 0 845 1024" aria-hidden="true"><path class="logo-main" d="M100 235 330 5V398L258 468V862L100 1018zM382 748 510 633H544L925 1010H640z"/><path class="logo-play" d="M320 508 445 628 320 745z"/><path class="logo-arm" d="M383 505 605 283H890L544 627H510z"/></svg>
       <nav id="navList" class="config-list">
-        <button type="button" class="config-button" data-page="connexion"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-i18n="nav.connexion">Connexion</span></button>
-        <span class="nav-group-label" data-i18n="nav.integrationsGroup">Intégrations</span>
-        <button type="button" class="config-button" data-page="obs"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>OBS</span></button>
-        <button type="button" class="config-button" data-page="streamerbot"><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg><span>Streamer.bot</span></button>
-        <button type="button" class="config-button" data-page="hue"><svg class="icon" aria-hidden="true"><use href="#i-lamp"/></svg><span>Philips Hue</span></button>
-        <button type="button" class="config-button" data-page="devices"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span data-i18n="nav.devices">Appareils LAN</span></button>
-        <button type="button" class="config-button" data-page="camskin"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg><span data-i18n="nav.camskin">Skins caméra</span></button>
-        <button type="button" class="config-button" data-page="captions"><svg class="icon" aria-hidden="true"><use href="#i-captions"/></svg><span data-i18n="nav.captions">Sous-titres</span></button>
+        <button type="button" class="config-button" data-page="connexion"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></span><span class="nav-label" data-i18n="nav.connexion">Connexion</span></button>
+        <button type="button" class="config-button" data-page="obs"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><span class="nav-label">OBS</span></button>
+        <button type="button" class="config-button" data-page="streamerbot"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg></span><span class="nav-label">Streamer.bot</span></button>
+        <button type="button" class="config-button" data-page="hue"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-lamp"/></svg></span><span class="nav-label">Hue</span></button>
+        <button type="button" class="config-button" data-page="devices"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg></span><span class="nav-label" data-i18n="nav.devices">Appareils</span></button>
+        <button type="button" class="config-button" data-page="camskin"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg></span><span class="nav-label" data-i18n="nav.camskin">Skins</span></button>
+        <button type="button" class="config-button" data-page="captions"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-captions"/></svg></span><span class="nav-label" data-i18n="nav.captions">Sous-titres</span></button>
         <span class="nav-spacer"></span>
-        <button type="button" class="config-button" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span data-i18n="nav.settings">Paramètres</span></button>
+        <button type="button" class="config-button" data-page="settings"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg></span><span class="nav-label" data-i18n="nav.settings">Paramètres</span></button>
       </nav>
-      <button type="button" id="disconnectBtn" class="disconnect-btn" hidden>
-        <svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg>
-        <span data-i18n="common.disconnect">Déconnecter</span>
-      </button>
     </aside>
+
+    <header class="topbar">
+      <p id="status" class="tally" role="status"><span id="statusMessage">Démarrage...</span><strong id="statusClock" role="timer" aria-live="off" hidden></strong></p>
+      <h1 class="app-title">Klixa Companion</h1>
+      <p id="statusDetail" class="app-status-detail"></p>
+    </header>
 
     <main class="main-content">
       <div id="updateBanner" class="banner" role="status" hidden>
@@ -94,12 +89,13 @@
           </section>
 
           <section class="page" data-page="obs">
+            <label class="summary">
+              <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+              <span class="summary-text"><strong data-summary="obs"></strong><small></small></span>
+              <input name="OBS_ENABLED" type="checkbox" data-i18n-label="obs.enable">
+            </label>
             <div class="card">
-              <div class="card-head">
-                <h3 data-i18n="obs.heading">Connexion à OBS</h3>
-                <p class="integration-status status-line" data-integration="obs"><span></span></p>
-              </div>
-              <label class="switch-row"><input name="OBS_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="obs.enable">Activer OBS</span></label>
+              <div class="card-head"><h3 data-i18n="obs.heading">Connexion à OBS</h3></div>
               <div class="row"><label><span data-i18n="common.ipOrHost">IP ou hôte</span><input name="OBS_WS_HOST" placeholder="127.0.0.1"></label><label><span data-i18n="common.port">Port</span><input name="OBS_WS_PORT" type="number" min="1" max="65535" placeholder="4455"></label></div>
               <label><span data-i18n="common.password">Mot de passe</span><input name="OBS_WS_PASSWORD" id="obsWsPassword" type="password" autocomplete="new-password"></label>
               <div class="actions">
@@ -110,12 +106,13 @@
           </section>
 
           <section class="page" data-page="streamerbot">
+            <label class="summary">
+              <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
+              <span class="summary-text"><strong data-summary="streamerbot"></strong><small></small></span>
+              <input name="SB_ENABLED" type="checkbox" data-i18n-label="streamerbot.enable">
+            </label>
             <div class="card">
-              <div class="card-head">
-                <h3 data-i18n="streamerbot.heading">Connexion à Streamer.bot</h3>
-                <p class="integration-status status-line" data-integration="streamerbot"><span></span></p>
-              </div>
-              <label class="switch-row"><input name="SB_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="streamerbot.enable">Activer Streamer.bot</span></label>
+              <div class="card-head"><h3 data-i18n="streamerbot.heading">Connexion à Streamer.bot</h3></div>
               <div class="row"><label><span data-i18n="common.host">Hôte</span><input name="SB_HOST" placeholder="127.0.0.1"></label><label><span data-i18n="common.port">Port</span><input name="SB_PORT" type="number" min="1" max="65535" placeholder="8080"></label></div>
               <label><span data-i18n="common.password">Mot de passe</span><input name="SB_PASSWORD" id="sbPassword" type="password" autocomplete="new-password"></label>
               <div class="actions">
@@ -134,17 +131,11 @@
           </section>
 
           <section class="page" data-page="camskin">
-            <div class="card">
-              <div class="card-head">
-                <h3 data-i18n="nav.camskin">Skins caméra</h3>
-                <p class="integration-status status-line" data-integration="camskin"><span></span></p>
-              </div>
-              <label class="switch-row"><input name="CAMSKIN_ENABLED" type="checkbox"><span class="switch-label-text" data-i18n="camskin.enable">Activer les skins caméra</span></label>
-              <p class="field-hint" data-i18n="camskin.cameraHint"></p>
-              <div class="actions">
-                <button type="submit" class="primary" data-integration="camskin" data-i18n="common.save">Enregistrer</button>
-              </div>
-            </div>
+            <label class="summary">
+              <svg class="icon" aria-hidden="true"><use href="#i-face"/></svg>
+              <span class="summary-text"><strong data-summary="camskin"></strong><small></small></span>
+              <input name="CAMSKIN_ENABLED" type="checkbox" data-i18n-label="camskin.enable">
+            </label>
             <div class="card">
               <div class="card-head"><h3 data-i18n="camskin.previewHeading">Aperçu</h3></div>
               <div class="camskin-figure">
@@ -153,51 +144,74 @@
                 <strong id="camskinPlateCount" aria-live="assertive" hidden></strong>
               </div>
               <label id="camskinDeviceRow" hidden><span data-i18n="camskin.device">Caméra</span><select id="camskinDevice"></select></label>
-              <p class="field-hint" id="camskinPlateStatus" role="status"></p>
+              <p class="field-hint" id="camskinPreviewStatus" role="status"></p>
               <div class="actions">
-                <button type="button" class="primary" id="camskinPlateBtn"></button>
-                <button type="button" id="camskinPreviewBtn"></button>
+                <button type="button" class="primary" id="camskinPreviewBtn"></button>
                 <button type="button" id="camskinTrialBtn"></button>
+              </div>
+            </div>
+            <div class="card-column">
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="camskin.plateHeading">Photo du décor</h3></div>
+                <p class="field-hint" id="camskinPlateStatus" role="status"></p>
+                <div class="actions">
+                  <button type="button" id="camskinPlateBtn"></button>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="camskin.obsHeading">Dans OBS</h3></div>
+                <p class="field-hint" data-i18n="camskin.cameraHint"></p>
               </div>
             </div>
           </section>
 
           <section class="page" data-page="captions">
+            <label class="summary">
+              <svg class="icon" aria-hidden="true"><use href="#i-captions"/></svg>
+              <span class="summary-text"><strong id="captionsStatus"></strong><small></small></span>
+              <input id="captionsAutoStart" type="checkbox" data-i18n-label="captions.autoStart">
+            </label>
             <div class="card-column">
-            <div class="card">
-              <div class="card-head">
-                <h3 data-i18n="captions.settingsHeading">Réglages</h3>
-                <p id="captionsStatus" class="integration-status status-line"><span></span></p>
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="captions.listenHeading">Écoute</h3></div>
+                <label><span data-i18n="captions.microphone">Micro</span><select id="captionsMic"></select></label>
+                <p id="captionsMicHint" class="field-hint"></p>
+                <label><span data-i18n="captions.obsSource">Pause quand cette source d’OBS est coupée</span><select id="captionsObsSource"></select></label>
+                <p id="captionsObsHint" class="field-hint"></p>
+                <label><span data-i18n="captions.language">Langue parlée</span><select id="captionsLanguage"></select></label>
               </div>
-              <label class="switch-row"><input id="captionsAutoStart" type="checkbox"><span class="switch-label-text" data-i18n="captions.autoStart">Activer</span></label>
-              <label><span data-i18n="captions.microphone">Micro</span><select id="captionsMic"></select></label>
-              <p id="captionsMicHint" class="field-hint"></p>
-              <label><span data-i18n="captions.obsSource">Pause quand cette source d’OBS est coupée</span><select id="captionsObsSource"></select></label>
-              <p id="captionsObsHint" class="field-hint"></p>
-              <label><span data-i18n="captions.language">Langue parlée</span><select id="captionsLanguage"></select></label>
-              <label class="switch-row"><input id="captionsNative" type="checkbox"><span class="switch-label-text" data-i18n="captions.nativeCaptions">Sous-titres natifs de Twitch et YouTube (bouton CC)</span></label>
-              <label class="switch-row"><input id="captionsClips" type="checkbox"><span class="switch-label-text" data-i18n="captions.clipsData">Utiliser mes sous-titres pour mes clips</span></label>
-              <p class="field-hint" data-i18n="captions.clipsDataHint">Klixa garde le texte de tes lives 60 jours pour te proposer des clips et les sous-titrer.</p>
-              <label class="switch-row"><input id="captionsKeepText" type="checkbox"><span class="switch-label-text" data-i18n="captions.keepText">Enregistrer la transcription</span></label>
-              <p id="captionsMessage" class="field-hint error" role="status"></p>
-              <div class="actions">
-                <button type="button" id="captionsSessionsBtn" data-i18n="captions.openTranscripts">Ouvrir les transcriptions</button>
-                <button type="button" id="captionsToggleBtn" class="primary" data-i18n="captions.start">Essayer hors live</button>
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="captions.usageHeading">Utilisation du texte</h3></div>
+                <label class="switch-row"><input id="captionsNative" type="checkbox"><span class="switch-label-text" data-i18n="captions.nativeCaptions">Sous-titres natifs de Twitch et YouTube (bouton CC)</span></label>
+                <label class="switch-row"><input id="captionsClips" type="checkbox"><span class="switch-label-text" data-i18n="captions.clipsData">Utiliser mes sous-titres pour mes clips</span></label>
+                <p class="field-hint" data-i18n="captions.clipsDataHint">Klixa garde le texte de tes lives 60 jours pour te proposer des clips et les sous-titrer.</p>
+                <label class="switch-row"><input id="captionsKeepText" type="checkbox"><span class="switch-label-text" data-i18n="captions.keepText">Enregistrer la transcription</span></label>
+                <p id="captionsMessage" class="field-hint error" role="status"></p>
+                <div class="actions">
+                  <button type="button" id="captionsSessionsBtn" data-i18n="captions.openTranscripts">Ouvrir les transcriptions</button>
+                  <button type="button" id="captionsToggleBtn" class="primary" data-i18n="captions.start">Essayer hors live</button>
+                </div>
               </div>
             </div>
-            <div class="card">
-              <div class="card-head"><h3 data-i18n="captions.measuresHeading">Mesures</h3></div>
-              <ul id="captionsMeasures" class="lamp-list"></ul>
-            </div>
-            </div>
-            <div class="card">
-              <div class="card-head"><h3 data-i18n="captions.textHeading">Texte reconnu</h3></div>
-              <ul id="captionsFinals" class="captions-finals"></ul>
-              <p id="captionsPartial" class="captions-partial"></p>
+            <div class="card-column">
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="captions.textHeading">Texte reconnu</h3></div>
+                <ul id="captionsFinals" class="captions-finals"></ul>
+                <p id="captionsPartial" class="captions-partial"></p>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3 data-i18n="captions.measuresHeading">Mesures</h3></div>
+                <ul id="captionsMeasures" class="lamp-list"></ul>
+              </div>
             </div>
           </section>
 
           <section class="page page--stack" data-page="hue">
+            <label class="summary">
+              <svg class="icon" aria-hidden="true"><use href="#i-lamp"/></svg>
+              <span class="summary-text"><strong id="hueStatus"></strong><small></small></span>
+              <input id="hueQuickToggle" type="checkbox" data-i18n-label="hue.enable">
+            </label>
             <div id="hueRecap" class="card-grid" hidden>
               <div class="card">
                 <div class="card-head"><h3 data-i18n="hue.recapBridgeTitle">Connexion</h3></div>
@@ -224,7 +238,6 @@
                   <li><button type="button" data-hue-step="2"><span class="wizard-step-number">2</span><span data-i18n="hue.stepLamps">Lampes</span></button></li>
                   <li><button type="button" data-hue-step="3"><span class="wizard-step-number">3</span><span data-i18n="hue.stepActivation">Activation</span></button></li>
                 </ol>
-                <p id="hueStatus" class="integration-status status-line"><span></span></p>
               </div>
 
               <div class="wizard-panel" data-hue-panel="1">
@@ -308,6 +321,13 @@
                   </select>
                 </label>
                 <p class="field-hint" data-i18n="settings.languageHint">Langue de l'interface du compagnon (fenêtre et menu de la barre système).</p>
+              </div>
+              <div class="card" id="linkCard" hidden>
+                <div class="card-head"><h3 data-i18n="settings.linkHeading">Console Klixa</h3></div>
+                <p class="field-hint" data-i18n="settings.linkHint">Ce compagnon est lié à ton espace Klixa.</p>
+                <div class="actions">
+                  <button type="button" id="disconnectBtn" class="danger" data-i18n="common.disconnect">Déconnecter</button>
+                </div>
               </div>
             </div>
             <div class="card">

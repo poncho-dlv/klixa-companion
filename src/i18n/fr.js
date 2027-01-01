@@ -21,12 +21,24 @@ export default {
     previous: 'Précédent',
     cancel: 'Annuler'
   },
+  tally: {
+    connected: 'Connecté',
+    live: 'En direct',
+    offline: 'Non connecté',
+    notLinked: 'Non lié'
+  },
+  summary: {
+    obs: 'Connecté à OBS',
+    streamerbot: 'Connecté à Streamer.bot',
+    camskin: 'Skins caméra activés',
+    hue: 'Bridge connecté',
+    disabledHint: 'Active pour t’en servir depuis Klixa.'
+  },
   status: {
     starting: 'Démarrage...',
     restarting: 'Redémarrage...',
     activeCloud: 'Compagnon actif',
     activeLocal: 'Actif en mode local',
-    connected: 'Compagnon connecté',
     error: 'Erreur : %message%',
     localPortInUse: 'Actif, mais le port local %port% est déjà utilisé : appareils LAN indisponibles (pris par un autre logiciel)',
     localServerError: 'Actif, mais serveur local indisponible : %message%',
@@ -36,9 +48,8 @@ export default {
   },
   nav: {
     connexion: 'Connexion',
-    integrationsGroup: 'Intégrations',
-    devices: 'Appareils LAN',
-    camskin: 'Skins caméra',
+    devices: 'Appareils',
+    camskin: 'Skins',
     captions: 'Sous-titres',
     settings: 'Paramètres',
     premiumBadge: 'Premium'
@@ -83,8 +94,11 @@ export default {
   },
   camskin: {
     enable: 'Activer les skins caméra',
-    cameraHint: 'Dans OBS : ajoute une source « Périphérique de capture vidéo », choisis « Klixa Camera » et place-la par-dessus ta caméra. Le compagnon l’affiche et la masque avec le skin. Si OBS est lancé en administrateur, elle n’apparaît pas dans la liste.',
+    cameraHint: 'Ajoute une source « Périphérique de capture vidéo », choisis « Klixa Camera » et place-la par-dessus ta caméra. Le compagnon l’affiche et la masque avec le skin. Si OBS est lancé en administrateur, elle n’apparaît pas dans la liste.',
     previewHeading: 'Aperçu',
+    plateHeading: 'Photo du décor',
+    obsHeading: 'Dans OBS',
+    previewFailed: 'Aperçu impossible : vérifie que les skins sont activés et que ta caméra est libre.',
     device: 'Caméra',
     plateTake: 'Prendre la photo',
     plateRetake: 'Refaire la photo',
@@ -104,7 +118,9 @@ export default {
     trial_failed: 'Ce fichier ne peut pas être affiché. L’outil de préparation du store (store.klixa.live/skin-builder) indique ce qui manque.'
   },
   captions: {
-    settingsHeading: 'Réglages',
+    listenHeading: 'Écoute',
+    usageHeading: 'Utilisation du texte',
+    autoStartHint: 'Démarre et s’arrête avec ta diffusion OBS.',
     textHeading: 'Texte reconnu',
     measuresHeading: 'Mesures',
     microphone: 'Micro',
@@ -215,6 +231,8 @@ export default {
     noElements: 'aucun élément annoncé'
   },
   settings: {
+    linkHeading: 'Console Klixa',
+    linkHint: 'Ce compagnon est lié à ton espace Klixa.',
     autoLaunch: 'Lancer automatiquement avec Windows',
     startupHeading: 'Au démarrage',
     appearanceHeading: 'Apparence',

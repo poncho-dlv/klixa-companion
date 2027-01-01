@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('klixa', {
   onCloudStatus: (callback) => ipcRenderer.on('cloud:status', (_event, cloudStatus) => callback(cloudStatus)),
   getIntegrationStatus: () => ipcRenderer.invoke('integration:status'),
   onIntegrationStatus: (callback) => ipcRenderer.on('integration:status', (_event, status) => callback(status)),
+  getLiveStatus: () => ipcRenderer.invoke('live:status'),
+  onLiveStatus: (callback) => ipcRenderer.on('live:status', (_event, startedAt) => callback(startedAt)),
   pairingStart: () => ipcRenderer.invoke('pairing:start'),
   pairingCancel: () => ipcRenderer.invoke('pairing:cancel'),
   onPairingStatus: (callback) => ipcRenderer.on('pairing:status', (_event, status) => callback(status)),
