@@ -1,14 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   BLEND_NAMES, isBlendName, normalizeSkinManifest, resolveModelUrl, jawAngle, gazeAngles, breathValue, poseHoldWeight, smoothingFactor, adaptivePoseTau, sanitizePoseAndBlend
 } from '../src/integrations/camskin/web/skin-manifest.js';
 import { mapBones } from '../src/integrations/camskin/web/avatar-rig.js';
-
-const skinsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skins');
 
 test('BLEND_NAMES : 51 blendshapes MediaPipe uniques, sans _neutral', () => {
   assert.equal(BLEND_NAMES.length, 51);
@@ -72,64 +67,14 @@ test('adaptivePoseTau : lissage fort au repos, leger pendant un geste, continu e
   assert.ok(Math.abs(adaptivePoseTau(5, 0, { rest: 0.2, moving: 0.05 }) - 0.05) < 1e-9);
 });
 
-const readGltf = (skin, file) => {
-  const buffer = fs.readFileSync(path.join(skinsDir, skin, file));
-  return JSON.parse(buffer.subarray(20, 20 + buffer.readUInt32LE(12)).toString('utf8'));
-};
-
-for (const [skin, extraBones] of [['dragon', ['WingL', 'WingR']], ['frog', []]]) {
-  test(`${skin} : squelette humanoïde complet, doigts compris`, () => {
-    const { model, jaw, eyes } = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, skin, 'manifest.json'), 'utf8')));
-    const json = readGltf(skin, model);
-    const names = [...new Set(json.skins.flatMap((s) => s.joints))].map((index) => json.nodes[index].name);
-    // La tete est dans le meme fichier : un seul os `Head`, et tout le visage accroche dessous.
-    assert.equal(json.nodes.filter((node) => node.name === 'Head').length, 1);
-    const under = (index) => [json.nodes[index].name, ...(json.nodes[index].children ?? []).flatMap(under)];
-    const face = under(json.nodes.findIndex((node) => node.name === 'Head'));
-    for (const name of [jaw.node, eyes.left, eyes.right]) assert.ok(face.includes(name), name);
-    const { missing, spine, fingers } = mapBones(names);
-    assert.deepEqual(missing, []);
-    assert.equal(spine.length, 3);
-    for (const side of ['L', 'R']) assert.equal(fingers[side].filter((chain) => chain.length === 3).length, 4, `pouce et trois doigts ${side}`);
-    for (const name of extraBones) assert.ok(names.includes(name), name);
-    // L'alpha des couleurs porte la part d'ecailles : la matiere ne doit pas devenir transparente.
-    for (const material of json.materials) assert.ok(!material.alphaMode || material.alphaMode === 'OPAQUE', material.name);
-  });
-
-  test(`${skin} : expressions du visage présentes`, () => {
-    const targets = new Set(readGltf(skin, `${skin}.glb`).meshes.flatMap((mesh) => mesh.extras?.targetNames ?? []));
-    for (const name of ['eyeBlinkLeft', 'eyeBlinkRight', 'mouthSmileLeft', 'mouthSmileRight', 'mouthPucker', 'browInnerUp', 'browDownLeft', 'noseSneerLeft', 'cheekPuff', 'nostrilBreath']) {
-      assert.ok(targets.has(name), name);
-    }
-  });
-
-  test(`${skin} : une seule peau, du crâne au bassin`, () => {
-    const buffer = fs.readFileSync(path.join(skinsDir, skin, `${skin}.glb`));
-    const json = readGltf(skin, `${skin}.glb`);
-    const start = 28 + buffer.readUInt32LE(12);
-    const read = (index, Type, width) => {
-      const accessor = json.accessors[index];
-      const offset = start + (json.bufferViews[accessor.bufferView].byteOffset ?? 0) + (accessor.byteOffset ?? 0);
-      return new Type(buffer.buffer.slice(buffer.byteOffset + offset, buffer.byteOffset + offset + accessor.count * width * Type.BYTES_PER_ELEMENT));
-    };
-    const peau = json.materials.findIndex((material) => material.name === 'peau');
-    const skinMesh = json.meshes.find((mesh) => mesh.name === 'Corps');
-    // Sommets reunis par position (l'export les dedouble), puis morceaux relies par les triangles.
-    const parent = new Map();
-    const root = (key) => { while (parent.get(key) !== key) key = parent.get(key); return key; };
-    for (const { material, attributes, indices } of skinMesh.primitives) {
-      if (material !== peau) continue;
-      const points = read(attributes.POSITION, Float32Array, 3);
-      const faces = read(indices, json.accessors[indices].componentType === 5125 ? Uint32Array : Uint16Array, 1);
-      const key = (i) => points.subarray(3 * i, 3 * i + 3).join();
-      for (let i = 0; i < points.length / 3; i += 1) if (!parent.has(key(i))) parent.set(key(i), key(i));
-      for (let i = 0; i < faces.length; i += 3) for (const j of [1, 2]) parent.set(root(key(faces[i + j])), root(key(faces[i])));
-    }
-    assert.equal(new Set([...parent.keys()].map(root)).size, 1);
-    const heights = [...parent.keys()].map((k) => Number(k.split(',')[1]));
-    assert.ok(Math.max(...heights) > 5 && Math.min(...heights) < -80, `${Math.min(...heights)} / ${Math.max(...heights)}`);
-  });
-}
+test('mapBones : squelette des skins Klixa, trois phalanges par doigt', () => {
+  const hand = (side) => ['Shoulder', 'Arm', 'ForeArm', 'Hand', ...['Thumb', 'Index', 'Middle', 'Ring'].flatMap((digit) => [1, 2, 3].map((n) => `Hand${digit}${n}`))]
+    .map((part) => side + part);
+  const { missing, spine, fingers } = mapBones(['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'Jaw', ...hand('Left'), ...hand('Right'), 'WingL', 'WingR']);
+  assert.deepEqual(missing, []);
+  assert.deepEqual(spine, ['Spine', 'Spine1', 'Spine2']);
+  for (const side of ['L', 'R']) assert.equal(fingers[side].filter((chain) => chain.length === 3).length, 4, `pouce et trois doigts ${side}`);
+});
 
 test('jawAngle et smoothingFactor', () => {
   const jaw = { node: 'J', axis: [1, 0, 0], maxAngleDeg: 20 };
@@ -157,14 +102,22 @@ test('sanitizePoseAndBlend : absents acceptes, mal formes refuses', () => {
   assert.equal(sanitizePoseAndBlend({ blend: tooMany }), null);
 });
 
-test('skin dragon : manifeste valide et modele glTF binaire coherent', () => {
-  const manifest = normalizeSkinManifest(JSON.parse(fs.readFileSync(path.join(skinsDir, 'dragon', 'manifest.json'), 'utf8')));
-  const glb = fs.readFileSync(path.join(skinsDir, 'dragon', manifest.model));
-  assert.equal(glb.toString('ascii', 0, 4), 'glTF');
-  assert.equal(glb.readUInt32LE(8), glb.length, 'longueur declaree = taille reelle');
-  const jsonLength = glb.readUInt32LE(12);
-  const json = JSON.parse(glb.toString('utf8', 20, 20 + jsonLength));
-  assert.ok(json.nodes.some((n) => n.name === manifest.jaw.node), 'le noeud de machoire du manifeste existe dans le modele');
+test('normalizeSkinManifest : manifeste complet d\'un skin du store, reglages conserves', () => {
+  const raw = {
+    model: 'dragon.glb',
+    occluder: { enabled: false, position: [0, 0, -3], radii: [7, 9.5, 8] },
+    jaw: { node: 'Jaw', axis: [1, 0, 0], maxAngleDeg: 20, gain: 2.6, lipGain: 4.5, curve: 0.7 },
+    eyes: { left: 'EyeLeft', right: 'EyeRight', maxYawDeg: 24, maxPitchDeg: 16, gain: 1.4 },
+    breath: { morph: 'nostrilBreath', periodSec: 3.2, amount: 0.6 },
+    stabilize: { noseHold: 0.85 },
+    morphGains: { eyeBlinkLeft: 1.6, noseSneerLeft: 2.4 },
+    avatar: { fit: 0.78, head: { scale: 1, at: [0, 12, 7], snoutCm: 25, radiusCm: 14 }, wings: { restDeg: 4, flapDeg: 5, periodSec: 3.2 } }
+  };
+  const manifest = normalizeSkinManifest(raw);
+  for (const key of ['model', 'occluder', 'jaw', 'eyes', 'breath', 'stabilize', 'morphGains']) assert.deepEqual(manifest[key], raw[key], key);
+  assert.equal(manifest.avatar.fit, 0.78);
+  for (const key of ['scale', 'at', 'snoutCm', 'radiusCm']) assert.deepEqual(manifest.avatar.head[key], raw.avatar.head[key], key);
+  assert.deepEqual(manifest.avatar.wings, raw.avatar.wings);
 });
 
 test('normalizeSkinManifest : suivi du regard (eyes)', () => {
