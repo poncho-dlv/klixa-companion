@@ -7,8 +7,7 @@ transformation faciale de MediaPipe, plus un petit **manifeste JSON**. Rendu par
 ## Ajouter un skin
 
 L'application n'en livre aucun : un skin se dépose sur le store de Klixa. Les sources du dragon et de la grenouille
-(modèle et manifeste) sont dans `skins/`, hors de l'installeur : elles servent aux tests et à préparer une nouvelle version
-pour le store.
+(modèles, manifestes, générateurs Blender et leur documentation) sont dans `skins/` du dépôt privé `klixa-store`.
 
 ## Skins du store
 
@@ -239,50 +238,6 @@ Essayé avec une vraie webcam (1080p) et lu par OBS, sur une seule personne.
 affichée de la page (source OBS en 1080p : rendu en 1080p, même si la caméra de suivi est en 720p), bornée à
 3× l'image de la caméra et 3840 px de large.
 
-## Générer un modèle avec Blender (sans modéliser à la main)
-
-`scripts/blender/make_frog.py` et `make_dragon.py` construisent les skins par code, tête et corps
-compris, et remplacent le `.glb` de `skins/` (`--sortie <dossier>` pour un essai) ; les outils communs de la tête
-(primitives, yeux, clés de forme) sont dans `scripts/blender/camskin_lib.py`.
-
-```
-"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b -P scripts/blender/make_dragon.py -- --render <dossier>
-```
-
-`--render` produit des aperçus PNG : modèle entier, puis cou de près, tête levée, baissée, tournée, penchée et gueule
-ouverte. Conventions à respecter pour qu'un skin soit animé
-sans code : nœud `Jaw` (mâchoire), nœuds `EyeLeft`/`EyeRight` (globes, +X = œil « Left »), shape
-keys nommées comme les blendshapes MediaPipe (`eyeBlinkLeft/Right`, `cheekPuff`, `noseSneer*`,
-`mouthUpperUp*`) et `nostrilBreath`. Pièges : Blender crée les shape keys à la valeur **1.0** (le
-repos doit être à 0 : `add_shape_key` s'en charge), ne jamais éditer la clé `Basis`, et l'export
-n'est pas identique au bit près d'une exécution à l'autre.
-
-### Tête en maillage continu (dragon)
-
-Le dragon n'est plus un assemblage de volumes : `camskin_lib.build_lofted_head` dessine la tête **coupe par
-coupe**, de la nuque au bout du museau (table `RINGS` de `dragon_head.py` : largeur du crâne, hauteur, ligne de
-bouche, hauteur de la mâchoire), relie les coupes en un seul maillage fermé puis le lisse par subdivision.
-
-- **Gueule** : en avant de la commissure, la ligne de bouche est une fente dont les deux lèvres sont reliées à
-  l'intérieur (palais, plancher, gorge). Dents et langue sont des pièces rigides attachées à un os.
-- **Mâchoire sur os** : armature à deux os (`Head`, `Jaw`, `lib.make_rig`). Les poids sont posés à la
-  construction : la peau des joues et des commissures s'étire à l'ouverture. Le moteur fait tourner le nœud
-  `Jaw` comme avant (`jaw.axis` `[1, 0, 0]`, rotation positive = ouverture), sans changement de code.
-- **Reliefs** : `lib.sculpt` déplace les sommets le long de leur normale (arcades, orbites, pommettes, arêtes).
-- **Clés de forme** : `lib.add_weighted_key` reçoit les étiquettes du sommet (`jaw`, `inner`) pour distinguer
-  lèvre supérieure, lèvre inférieure et intérieur de la gueule, qui se touchent bouche fermée. Les sommets non
-  déplacés restent strictement au repos (export creux). Clés du dragon : `mouthSmile*`, `mouthFrown*`,
-  `mouthStretch*`, `mouthUpperUp*`, `mouthLowerDown*`, `mouthPucker`, `mouthFunnel`, `mouthLeft/Right`,
-  `jawLeft/Right/Forward`, `noseSneer*`, `browDown*`, `browInnerUp`, `browOuterUp*`, `eyeSquint*`,
-  `cheekSquint*`, `cheekPuff`, `nostrilBreath` (les clignements restent sur les paupières).
-
-Méthode précédente, par fusion de volumes :
-
-Des volumes qui se croisent (crâne + museau, arcades, pommettes) laissent des arêtes vives à leur intersection : `camskin_lib.merge_blend` les fusionne en un seul maillage (union par remaillage voxel) puis les adoucit (lissage de Taubin) en gardant net le bord de la bouche, qui doit coller à la mâchoire. Les clés de forme sont ajoutées après la fusion. Attention : chaque shape key duplique les sommets, un voxel trop fin (0,3 cm) fait passer le `.glb` à plus de 5 Mo.
-
-Les hauteurs du visage sont alignées sur le modèle canonique MediaPipe (pointe du nez y≈-3,4 cm,
-bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et cou.
-
 ## Champs avancés du manifeste
 
 - `jaw.gain` / `jaw.lipGain` / `jaw.curve` : ouverture de la mâchoire. Le plus grand de `jawOpen x gain`
@@ -294,12 +249,6 @@ bouche y≈-6,2 cm) et la tête est assez grande pour couvrir cheveux, casque et
 - `stabilize.noseHold` : MediaPipe calcule la pose avec des points du nez, un froncement fait glisser
   toute la tête ; la pose reste proche de la dernière pose saine pendant `noseSneer*`.
 - `morphGains` : gain par blendshape (ex. `eyeBlinkLeft: 1.6`, car `eyeBlink` dépasse rarement 0,8).
-
-Joues (`Joues`, dragon) : voile de chair skinne entre les deux machoires, du coin de la gueule vers l'avant
-(`CHEEK_FRONT` dans `dragon_head.py`). Replie derriere les levres gueule fermee, il ferme les cotes du fond de
-la gueule quand elle s'ouvre : sans lui, de trois-quarts, on voit le corps a travers les deux rangees de dents.
-Le `Gosier` (meme script) est un voile noir tendu du palais au plancher : il cache le cou, qui traverse le plancher
-de la gueule quand la machoire descend ou que la tete se leve.
 
 ## Avatar complet (dragon, grenouille)
 
@@ -322,27 +271,6 @@ Gestes (`avatar3d.js`, calculs purs testes dans `avatar-rig.js`) : le milieu de 
 camera pour passer devant un museau ou un ventre est reduite d'autant, sinon elle devient geante a l'image. Tout reglage
 se fait dans le manifeste ou de facon generale : controler un changement sur le dragon ET un mannequin humain.
 
-Corps du dragon : `dragon_body.py`, un champ de distance (muscles en volumes fondus) converti en maillage par OpenVDB
-(fourni avec Blender) ; les poids des os viennent des memes volumes. L'alpha des couleurs par sommet porte la part
-d'ecailles de la peau procedurale (ventre et paumes plus lisses), ce n'est pas une transparence.
-
-Corps de la grenouille : `frog_body.py`, sur les outils communs `avatar_lib.py` (a utiliser pour un nouveau corps) ; ses
-vetements sont des coques decalees du meme champ de distance.
-
-### Une seule peau, un seul fichier (`skin_lib.py`)
-
-`make_<skin>.py` construit la tete (`<skin>_head.py`) puis le corps (`<skin>_body.py`) dans la meme scene, et `skin_lib` les
-reunit avant l'export :
-
-- **un squelette** : l'os `Jaw` passe sous l'os `Head` du corps, cornes, dents et yeux s'y accrochent ;
-- **une peau** (`weld`) : la tete et le cou se croisent ; la peau enfermee dans l'autre piece est retiree, un raccord est
-  tendu entre les deux bords, puis la forme, les couleurs, les poids des os et les expressions y sont fondus. L'interieur de la
-  gueule (groupe `inner`) n'est pas touche ;
-- la meme matiere `peau` sert a la tete et au corps : le motif procedural est continu.
-
-Conditions : le cou du corps doit entrer dans la tete, et le croisement former UN tour complet (sinon l'erreur « raccord :
-deux bords attendus » le dit). Nouveau skin : ecrire `<skin>_head.py` et `<skin>_body.py`, puis copier `make_frog.py`.
-
 ## Corps (torse, cou, bras)
 
 Un skin peut avoir un corps : le moteur suit alors aussi le corps de la personne (MediaPipe
@@ -357,7 +285,7 @@ Deux formes de corps sont acceptees, dans un second `.glb` declare par la sectio
   `Torso`, `Neck`, `UpperArmL/R`, `ForearmL/R`, `HandL/R` et, facultatifs, `WingL/R` (`L` = gauche de la personne,
   +X du modele). Le moteur place chaque os exactement comme une piece rigide (origine sur l'articulation, +Y vers
   la suivante, echelle propre) : le repere de repos de l'os doit donc etre celui que le moteur calcule pour la
-  pose de repos (bras le long du corps, cf. en-tete du script et `lib.make_flat_rig`). La peau se plie au coude
+  pose de repos (bras le long du corps, cf. `make_flat_rig` dans `skins/_blender/camskin_lib.py` du depot `klixa-store`). La peau se plie au coude
   et au poignet, il n'y a plus de noeuds `Shoulder` / `Elbow` / `Wrist`. Os d'appoint facultatifs `ShoulderL/R` et
   `ElbowL/R` : poses sur l'articulation, echelle uniforme, orientes a mi-chemin des deux segments qu'elle relie
   (torse et bras, bras et avant-bras) ; ils portent la peau de l'articulation, qui garde son volume quand le
