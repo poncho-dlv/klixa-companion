@@ -1,9 +1,12 @@
 import { t, getLanguage, setLanguage, resolveLanguage } from '../../src/i18n/core.js';
+import './select-menu.js';
 
 const form = document.querySelector('#config');
 const message = document.querySelector('#message');
 const statusLine = document.querySelector('#status');
 const statusMessage = document.querySelector('#statusMessage');
+const statusClock = document.querySelector('#statusClock');
+const statusDetail = document.querySelector('#statusDetail');
 const autoLaunch = document.querySelector('#autoLaunch');
 const languageSelect = document.querySelector('#languageSelect');
 const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
@@ -15,6 +18,7 @@ const pairCodeTimer = document.querySelector('#pairCodeTimer');
 const pairMessage = document.querySelector('#pairMessage');
 const pairSettingsBtn = document.querySelector('#pairSettingsBtn');
 const disconnectBtn = document.querySelector('#disconnectBtn');
+const linkCard = document.querySelector('#linkCard');
 const updateBanner = document.querySelector('#updateBanner');
 const updateBannerMessage = document.querySelector('#updateBannerMessage');
 const updateInstallBtn = document.querySelector('#updateInstallBtn');
@@ -23,6 +27,7 @@ const hueBridgePort = document.querySelector('#hueBridgePort');
 const huePairBtn = document.querySelector('#huePairBtn');
 const hueMessage = document.querySelector('#hueMessage');
 const hueStatus = document.querySelector('#hueStatus');
+const hueQuickToggle = document.querySelector('#hueQuickToggle');
 const hueUnpairBtn = document.querySelector('#hueUnpairBtn');
 const hueStepButtons = [...document.querySelectorAll('#hueSteps button[data-hue-step]')];
 const huePanels = [...document.querySelectorAll('[data-hue-panel]')];
@@ -59,6 +64,7 @@ const camskinDevice = document.querySelector('#camskinDevice');
 const camskinDeviceRow = document.querySelector('#camskinDeviceRow');
 const camskinPlateCount = document.querySelector('#camskinPlateCount');
 const camskinPlateStatus = document.querySelector('#camskinPlateStatus');
+const camskinPreviewStatus = document.querySelector('#camskinPreviewStatus');
 const camskinPreviewBtn = document.querySelector('#camskinPreviewBtn');
 const camskinTrialBtn = document.querySelector('#camskinTrialBtn');
 const captionsStatus = document.querySelector('#captionsStatus');
@@ -77,9 +83,7 @@ const captionsSessionsBtn = document.querySelector('#captionsSessionsBtn');
 const captionsFinals = document.querySelector('#captionsFinals');
 const captionsPartial = document.querySelector('#captionsPartial');
 const captionsMeasures = document.querySelector('#captionsMeasures');
-const integrationStatusEls = new Map(
-  [...document.querySelectorAll('.integration-status[data-integration]')].map((el) => [el.dataset.integration, el])
-);
+const summaryEls = new Map([...document.querySelectorAll('[data-summary]')].map((el) => [el.dataset.summary, el]));
 
 // Applique les traductions statiques (attributs data-i18n posés dans index.html) et la
 // langue du document. Appelé au chargement puis à chaque changement de langue (cf.
@@ -89,6 +93,7 @@ const integrationStatusEls = new Map(
 function applyStaticTranslations() {
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = t(el.dataset.i18nPlaceholder);
+  for (const el of document.querySelectorAll('[data-i18n-label]')) el.setAttribute('aria-label', t(el.dataset.i18nLabel));
   document.documentElement.lang = getLanguage();
 }
 
@@ -175,17 +180,47 @@ let lastConfig = {};
 let lastIntegrationStatus = null;
 const pendingConnections = new Set();
 
-// Le sous-titre reflete en priorite la liaison cloud (c'est ce qui interesse le
-// streamer au quotidien) et retombe sur le statut du runtime local sinon.
+// Label du bandeau : liaison avec Klixa d'abord (c'est là qu'il faut agir), puis « En direct » avec
+// la durée. Le live se lit dans OBS : sans OBS connecté, le label reste sur « Connecté ».
+let liveStartedAt = null;
+let liveTimer = null;
+
+function renderLiveClock() {
+  const seconds = Math.max(0, Math.floor((Date.now() - liveStartedAt) / 1000));
+  const pad = (value) => String(value).padStart(2, '0');
+  statusClock.textContent = `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+}
+
+function tallyState() {
+  if (!lastConfig.CLOUD_WS_URL) return 'notLinked';
+  if (!lastCloudStatus.connected || !lastStatus.running) return 'offline';
+  return liveStartedAt !== null && lastIntegrationStatus?.obs?.ok ? 'live' : 'connected';
+}
+
+function offlineDetail() {
+  if (lastCloudStatus.companionOutdated) return t('status.companionOutdated');
+  if (lastCloudStatus.serverOutdated) return t('status.serverOutdated');
+  if (lastCloudStatus.authError) return t('status.tokenRejected');
+  // « Compagnon actif » à côté de « Non connecté » se contredirait.
+  return lastStatus.running && !lastStatus.warning ? '' : lastStatus.message;
+}
+
 function renderHeaderStatus() {
-  const connected = Boolean(lastCloudStatus.connected);
-  const ok = connected && lastStatus.running;
-  statusMessage.textContent = connected
-    ? t('status.connected')
-    : lastCloudStatus.companionOutdated ? t('status.companionOutdated')
-      : lastCloudStatus.serverOutdated ? t('status.serverOutdated')
-        : lastCloudStatus.authError ? t('status.tokenRejected') : lastStatus.message;
-  statusLine.className = `status-line app-status ${ok ? 'ok' : 'error'}`;
+  const state = tallyState();
+  const live = state === 'live';
+  statusMessage.textContent = t(`tally.${state}`);
+  statusLine.className = `tally tally--${state}`;
+  statusDetail.textContent = state === 'offline' ? offlineDetail() : '';
+  statusClock.hidden = !live;
+  clearInterval(liveTimer);
+  if (!live) return;
+  renderLiveClock();
+  liveTimer = setInterval(renderLiveClock, 1000);
+}
+
+function renderLiveStatus(startedAt) {
+  liveStartedAt = startedAt;
+  renderHeaderStatus();
 }
 
 function renderStatus(status) {
@@ -201,8 +236,9 @@ function renderStatus(status) {
 // tenant gatees cote cloud.
 function renderPairingUi() {
   const linked = Boolean(lastConfig.CLOUD_WS_URL);
-  disconnectBtn.hidden = !linked;
-  // Rien à faire sur cette page une fois lié (le "Déconnecter" de la sidebar suffit) :
+  linkCard.hidden = !linked;
+  renderHeaderStatus();
+  // Rien à faire sur cette page une fois lié ("Déconnecter" est dans Paramètres) :
   // masquée plutôt que juste désactivée.
   navButtons.get('connexion').hidden = linked;
   applyPageLocks();
@@ -222,8 +258,10 @@ function applyPageLocks() {
   for (const [pid, btn] of navButtons) {
     const lock = getPageLock(pid);
     btn.disabled = lock === 'unlinked';
-    if (lock === 'premium') btn.dataset.badge = t('nav.premiumBadge');
-    else delete btn.dataset.badge;
+    // Nom complet au survol : le menu n'en montre qu'une version courte, ou l'icône seule.
+    btn.title = t(`pages.${pid}.title`);
+    btn.toggleAttribute('data-premium', lock === 'premium');
+    if (lock === 'premium') btn.title += ` (${t('nav.premiumBadge')})`;
     const section = pageSections.get(pid);
     if (section) {
       section.inert = lock === 'offline' || lock === 'premium';
@@ -239,10 +277,13 @@ function applyPageLocks() {
   lockBannerMessage.textContent = messageKey ? t(messageKey) : '';
 }
 
-// Ligne de statut d'une carte : pastille (CSS, selon `state` : 'ok', 'error' ou '') + texte.
-function renderStatusLine(element, state, text) {
-  element.className = `integration-status status-line${state ? ` ${state}` : ''}`;
-  element.querySelector('span').textContent = text;
+// Bandeau d'état d'une page : aplat de la couleur de la page seulement quand ça marche (`ok`).
+function renderSummary(element, state, text, detail = '') {
+  const summary = element.closest('.summary');
+  summary.classList.toggle('is-on', state === 'ok');
+  summary.classList.toggle('is-error', state === 'error');
+  element.textContent = text;
+  summary.querySelector('small').textContent = detail;
 }
 
 // Pastilles du menu : mêmes états que les cartes, visibles depuis toutes les pages.
@@ -275,6 +316,11 @@ function isHueEnabled() {
   return lastConfig.HUE_ENABLED !== false && lastConfig.HUE_ENABLED !== 'false';
 }
 
+function hueSavedSummary() {
+  if (!hasSavedHueSelection()) return '';
+  return t('hue.summarySelected', { count: parseHueIds(lastConfig.HUE_LIGHT_IDS).length });
+}
+
 function renderHueUi() {
   const enabled = isHueEnabled();
   const paired = Boolean(lastConfig.HUE_APP_KEY_CONFIGURED);
@@ -284,9 +330,10 @@ function renderHueUi() {
   hueBridgeIp.readOnly = connected;
   hueBridgePort.readOnly = connected;
 
-  if (!enabled) renderStatusLine(hueStatus, '', t('common.disabled'));
-  else if (connected) renderStatusLine(hueStatus, 'ok', t('common.connected'));
-  else renderStatusLine(hueStatus, 'error', t('common.notConnected'));
+  if (!enabled) renderSummary(hueStatus, '', t('common.disabled'), t('summary.disabledHint'));
+  else if (connected) renderSummary(hueStatus, 'ok', t('summary.hue'), hueSavedSummary());
+  else renderSummary(hueStatus, paired ? 'error' : '', t('common.notConnected'), (paired && lastIntegrationStatus?.hue?.error) || '');
+  hueQuickToggle.checked = enabled;
   renderHueWizard();
 }
 
@@ -562,6 +609,8 @@ function renderHueWizard() {
   const showRecap = hueView === 'recap';
   hueRecap.hidden = !showRecap;
   hueWizard.hidden = showRecap;
+  // Pendant l'assistant, l'activation se choisit à sa dernière étape.
+  hueQuickToggle.hidden = !showRecap;
   if (showRecap) {
     renderHueRecap();
     return;
@@ -602,9 +651,8 @@ hueDiscoverBtn.addEventListener('click', discoverHueLamps);
 hueReconfigureBtn.addEventListener('click', startHueWizard);
 hueCancelBtn.addEventListener('click', cancelHueWizard);
 
-// Ligne de liste : vignette, nom et précision. `stacked` les place l'un sous l'autre
-// (lignes avec action), sinon côte à côte.
-function lampLine({ title, meta, stacked }) {
+// Ligne de liste : vignette, puis nom et précision l'un sous l'autre.
+function lampLine({ title, meta }) {
   const li = document.createElement('li');
   li.className = 'lamp-row';
   const line = document.createElement('div');
@@ -615,23 +663,20 @@ function lampLine({ title, meta, stacked }) {
   const metaEl = document.createElement('span');
   metaEl.className = 'lamp-meta';
   metaEl.textContent = meta;
-  if (stacked) {
-    const text = document.createElement('div');
-    text.className = 'lamp-text';
-    text.append(titleEl, metaEl);
-    line.append(createTile('plug', 'blue'), text);
-  } else {
-    line.append(createTile('plug', 'blue'), titleEl, metaEl);
-  }
+  const text = document.createElement('div');
+  text.className = 'lamp-text';
+  text.append(titleEl, metaEl);
+  line.append(createTile('plug', 'mint'), text);
   li.appendChild(line);
   return { li, line };
 }
 
 // Ligne de liste avec action : vignette, nom et précision l'un sous l'autre, bouton à droite.
 function lampRow({ title, meta, buttonLabel, onClick }) {
-  const { li, line } = lampLine({ title, meta, stacked: true });
+  const { li, line } = lampLine({ title, meta });
   const button = document.createElement('button');
   button.type = 'button';
+  button.className = 'danger';
   button.textContent = buttonLabel;
   button.addEventListener('click', onClick);
   const actions = document.createElement('div');
@@ -702,7 +747,7 @@ function renderConnectedDevices() {
   // aux tokens ci-dessus).
   for (const device of lastConnectedDevices) {
     const elementLabels = (device.elements || []).map((el) => el.name || el.id).join(', ');
-    const { li } = lampLine({ title: device.name || device.deviceId, meta: elementLabels || t('devices.noElements'), stacked: false });
+    const { li } = lampLine({ title: device.name || device.deviceId, meta: elementLabels || t('devices.noElements') });
     devicesConnectedList.appendChild(li);
   }
 }
@@ -851,13 +896,19 @@ function renderCaptionsMeasures(stats) {
   captionsMeasures.closest('.card').hidden = rows.length === 0;
 }
 
+// Interrupteur du bandeau = démarrage avec la diffusion, pas l'écoute en cours : on le dit à l'arrêt.
+function captionsSummaryDetail(state, active) {
+  if (active) return state.microphone.source === 'chosen' ? '' : captionsMicHintText(state);
+  return t(state.autoStart ? 'captions.autoStartHint' : 'summary.disabledHint');
+}
+
 function renderCaptions() {
   const state = captionsState;
   if (!state) return;
   const active = state.phase !== 'idle' && state.phase !== 'error';
   const listening = state.phase === 'listening' && !state.paused;
   const stateClass = listening ? 'ok' : state.phase === 'error' ? 'error' : '';
-  renderStatusLine(captionsStatus, stateClass, captionsStatusText(state));
+  renderSummary(captionsStatus, stateClass, captionsStatusText(state), captionsSummaryDetail(state, active));
   captionsMessage.textContent = state.phase === 'error' ? state.error : '';
 
   const chosenId = state.microphone.source === 'chosen' ? state.microphone.deviceId : '';
@@ -959,18 +1010,23 @@ window.klixa.captionsState().then(applyCaptionsState, () => {});
 // pousse par polling depuis le process main (cf. onIntegrationStatus). Absence de
 // cle = integration desactivee dans la config ; lastIntegrationStatus null = pas
 // encore recu le premier statut depuis le dernier (re)demarrage du runtime.
+function integrationAddress(id) {
+  const fields = INTEGRATION_PLAIN_FIELDS[id];
+  return fields ? fields.map((field) => field.value || field.placeholder).join(':') : '';
+}
+
 function renderIntegrationStatus() {
-  for (const [id, el] of integrationStatusEls) {
+  for (const [id, el] of summaryEls) {
     const entry = lastIntegrationStatus?.[id];
-    if (!entry) {
-      const enabledKey = INTEGRATION_ENABLED_KEYS[id];
-      const explicitlyDisabled = lastConfig[enabledKey] === false || lastConfig[enabledKey] === 'false';
-      const inactiveText = t(explicitlyDisabled ? 'common.disabled' : 'common.notConnected');
-      renderStatusLine(el, '', lastIntegrationStatus === null ? t('common.checking') : inactiveText);
-    } else if (entry.ok) {
-      renderStatusLine(el, 'ok', t('common.connected'));
+    if (entry?.ok) {
+      renderSummary(el, 'ok', t(`summary.${id}`), integrationAddress(id));
+    } else if (entry) {
+      renderSummary(el, 'error', t('common.notConnected'), entry.error || '');
     } else {
-      renderStatusLine(el, 'error', entry.error || t('common.notConnected'));
+      const saved = lastConfig[INTEGRATION_ENABLED_KEYS[id]];
+      const disabled = saved === false || saved === 'false';
+      if (disabled) renderSummary(el, '', t('common.disabled'), t('summary.disabledHint'));
+      else renderSummary(el, '', t(lastIntegrationStatus === null ? 'common.checking' : 'common.notConnected'));
     }
   }
   renderNavStates();
@@ -1051,6 +1107,7 @@ function renderIntegrationStatusUpdate(status) {
   }
   renderIntegrationStatus();
   renderHueUi();
+  renderHeaderStatus();
 }
 
 // Seuls `downloading`/`ready` meritent une banniere visible : `checking`/`idle` sont
@@ -1097,6 +1154,16 @@ let previewFailed = false;
 // Skin essayé depuis un fichier : son nom, et où en est son chargement (trialStatus, tracker.js).
 let trialName = '';
 let trialState = '';
+function renderPreviewStatus(busy) {
+  const trial = trialState === 'failed' || (previewOn && trialName) ? trialState : '';
+  const cameraFailed = previewOn && previewFailed;
+  let text = '';
+  if (cameraFailed) text = t('camskin.previewFailed');
+  else if (trial && !busy) text = t(`camskin.trial_${trial}`, { name: trialName });
+  camskinPreviewStatus.textContent = text;
+  camskinPreviewStatus.classList.toggle('error', cameraFailed || trial === 'failed');
+}
+
 function renderPlate() {
   const busy = platePhase === 'opening' || platePhase === 'countdown';
   const image = previewOn || busy ? previewImage : plateThumbnail;
@@ -1111,15 +1178,9 @@ function renderPlate() {
   camskinDeviceRow.hidden = !(previewOn && camskinDevice.options.length > 0);
   camskinTrialBtn.disabled = busy;
   camskinTrialBtn.textContent = t(trialName ? 'camskin.trialStop' : 'camskin.trialStart');
-  const trial = trialState === 'failed' || (previewOn && trialName) ? trialState : '';
-  const cameraFailed = previewOn && previewFailed;
-  if (trial && !busy && !cameraFailed && platePhase !== 'failed') {
-    camskinPlateStatus.textContent = t(`camskin.trial_${trial}`, { name: trialName });
-    camskinPlateStatus.classList.toggle('error', trial === 'failed');
-    return;
-  }
-  const failed = platePhase === 'failed' || cameraFailed;
-  const status = { opening: 'plateOpening', countdown: 'plateLeave', failed: 'plateFailed' }[failed ? 'failed' : platePhase]
+  renderPreviewStatus(busy);
+  const failed = platePhase === 'failed';
+  const status = { opening: 'plateOpening', countdown: 'plateLeave', failed: 'plateFailed' }[platePhase]
     ?? (plateThumbnail ? 'plateHint' : 'plateMissing');
   camskinPlateStatus.textContent = t(`camskin.${status}`);
   camskinPlateStatus.classList.toggle('error', failed);
@@ -1272,8 +1333,10 @@ Promise.all([
   window.klixa.getConfig(),
   window.klixa.getStatus(),
   window.klixa.getCloudStatus(),
-  window.klixa.getIntegrationStatus()
-]).then(([config, status, cloudStatus, integrationStatus]) => {
+  window.klixa.getIntegrationStatus(),
+  window.klixa.getLiveStatus()
+]).then(([config, status, cloudStatus, integrationStatus, startedAt]) => {
+  liveStartedAt = startedAt;
   applyLanguage(resolveLanguage(config.LANGUAGE));
   setForm(config);
   renderStatus(status);
@@ -1287,6 +1350,35 @@ Promise.all([
 window.klixa.onStatus(renderStatus);
 window.klixa.onCloudStatus(renderCloudStatus);
 window.klixa.onIntegrationStatus(renderIntegrationStatusUpdate);
+window.klixa.onLiveStatus(renderLiveStatus);
+
+// Interrupteurs des bandeaux : enregistrés tout de suite, comme avec le bouton « Enregistrer ».
+let switchedIntegration = null;
+function bindSummarySwitch(id, input, applied = input) {
+  input.addEventListener('change', () => {
+    applied.checked = input.checked;
+    if (!form.reportValidity()) {
+      input.checked = !input.checked;
+      applied.checked = input.checked;
+      return;
+    }
+    switchedIntegration = id;
+    form.requestSubmit();
+  });
+}
+bindSummarySwitch('obs', obsEnabled);
+bindSummarySwitch('streamerbot', streamerbotEnabled);
+bindSummarySwitch('camskin', form.elements.CAMSKIN_ENABLED);
+bindSummarySwitch('hue', hueQuickToggle, form.elements.HUE_ENABLED);
+
+// Enregistrement refusé : les interrupteurs reviennent à ce qui est réellement enregistré.
+function restoreSummarySwitches() {
+  for (const name of Object.values(INTEGRATION_ENABLED_KEYS)) {
+    form.elements[name].checked = lastConfig[name] !== false && lastConfig[name] !== 'false';
+  }
+  hueQuickToggle.checked = isHueEnabled();
+  if (hueView === 'recap') form.elements.HUE_ENABLED.checked = isHueEnabled();
+}
 
 function bindConnectionButton(id, enabledInput, button) {
   button.addEventListener('click', () => {
@@ -1468,7 +1560,9 @@ form.addEventListener('submit', async (event) => {
   for (const field of secretFields) {
     if (field.input.dataset.masked === 'true') delete data[field.input.name];
   }
-  const integrationId = button?.dataset.integration || (pendingConnections.size === 1 ? [...pendingConnections][0] : undefined);
+  const switched = switchedIntegration;
+  switchedIntegration = null;
+  const integrationId = button?.dataset.integration || switched || (pendingConnections.size === 1 ? [...pendingConnections][0] : undefined);
   try {
     const result = await window.klixa.saveConfig(data, integrationId);
     setForm(result);
@@ -1489,6 +1583,7 @@ form.addEventListener('submit', async (event) => {
     }
   } catch (error) {
     pendingConnections.clear();
+    restoreSummarySwitches();
     renderIntegrationStatus();
     message.className = 'error';
     message.textContent = error.message;

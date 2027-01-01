@@ -70,6 +70,8 @@ let cloudStatus = { connected: false, features: {} };
 // par polling depuis runtime.js (cf. onIntegrationStatus). Cle = id d'integration,
 // absente si l'integration est desactivee dans la config.
 let integrationStatus = {};
+// Début de la diffusion en cours dans OBS (ms), null hors live : label « En direct » de la fenêtre.
+let streamStartedAt = null;
 // Statut du mecanisme de mise a jour (idle/checking/downloading/ready/error), pousse
 // au renderer pour afficher une banniere. `ready` = redemarrage necessaire pour
 // appliquer (autoUpdater.quitAndInstall), propose via un bouton plutot que d'attendre
@@ -370,10 +372,16 @@ async function autoStartCaptions() {
   await captions.start();
 }
 
+function setStreamStartedAt(startedAt) {
+  streamStartedAt = startedAt;
+  window?.webContents.send('live:status', streamStartedAt);
+  captions?.setStreamStartedAt(startedAt);
+}
+
 function onRuntimeEvent(payload) {
   if (payload?.event?.source !== 'Obs') return;
-  if (payload.event.type === 'StreamingStarted') captions?.setStreamStartedAt(Date.now());
-  if (payload.event.type === 'StreamingStopped') captions?.setStreamStartedAt(null);
+  if (payload.event.type === 'StreamingStarted') setStreamStartedAt(Date.now());
+  if (payload.event.type === 'StreamingStopped') setStreamStartedAt(null);
   if (payload.event.type === 'StreamingStarted') {
     autoStartCaptions().catch((error) => log.warn('Démarrage automatique des sous-titres impossible', error.message));
   } else if (payload.event.type === 'StreamingStopped' && captionsAutoStarted) {
@@ -386,15 +394,14 @@ function onRuntimeEvent(payload) {
 // se met en pause, micro fermé. OBS perdu : une écoute lancée par la diffusion s'arrête, faute de savoir si
 // le live continue et si le micro est coupé ; elle repart si OBS revient en pleine diffusion.
 function onObsMicrophoneState(state) {
-  if (!captions) return;
-  captions.setObsMicrophoneState(state);
+  captions?.setObsMicrophoneState(state);
   if (state.connected) {
     syncStreamStart().catch(() => {});
     autoStartCaptionsIfStreaming().catch(() => {});
   } else {
-    captions.setStreamStartedAt(null);
+    setStreamStartedAt(null);
   }
-  if (!state.connected && captionsAutoStarted) {
+  if (!state.connected && captions && captionsAutoStarted) {
     captionsAutoStarted = false;
     captions.stop().catch((error) => log.warn('Arrêt automatique des sous-titres impossible', error.message));
   }
@@ -409,16 +416,16 @@ async function autoStartCaptionsIfStreaming() {
 
 // Début de la diffusion relu dans OBS : le compagnon a pu être lancé en plein live.
 async function syncStreamStart() {
-  if (!runtime || !captions) return;
+  if (!runtime) return;
   const status = await runtime.dispatch('obs.get-regie-status', {});
-  captions.setStreamStartedAt(status?.health?.active === true ? Date.now() - (Number(status.health.durationMs) || 0) : null);
+  setStreamStartedAt(status?.health?.active === true ? Date.now() - (Number(status.health.durationMs) || 0) : null);
 }
 
 function createWindow() {
   window = new BrowserWindow({
     width: 1040,
     height: 740,
-    minWidth: 760,
+    minWidth: 360, // un quart d’écran Windows, même à 125 % (styles.css : menu en icônes)
     minHeight: 600,
     title: 'Klixa Companion',
     show: false,
@@ -559,7 +566,7 @@ async function restartRuntime(values) {
           const message = error?.code === 'EADDRINUSE'
             ? t('status.localPortInUse', { port })
             : t('status.localServerError', { message: error?.message || String(error) });
-          updateStatus({ running: true, message });
+          updateStatus({ running: true, warning: true, message });
         }
       }
     );
@@ -669,6 +676,7 @@ function registerIpc() {
   handle('runtime:status', () => status);
   handle('cloud:status', () => cloudStatus);
   handle('integration:status', () => integrationStatus);
+  handle('live:status', () => streamStartedAt);
   handle('auto-launch:set', (_event, enabled) => {
     app.setLoginItemSettings({ openAtLogin: Boolean(enabled), openAsHidden: true, args: LOGIN_ITEM_ARGS });
     return app.getLoginItemSettings({ args: LOGIN_ITEM_ARGS }).openAtLogin;
