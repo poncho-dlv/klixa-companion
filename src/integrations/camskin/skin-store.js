@@ -17,8 +17,8 @@ const log = createLogger('camskin-store');
 
 /** Adresse locale des skins du store, sous `/models/` comme ceux livrés avec l'application. */
 export const STORE_PREFIX = '/models/store/';
-const MODEL_FILE = 'model.glb';
-const MODEL_MAX_BYTES = 24 * 1024 * 1024;
+export const MODEL_FILE = 'model.glb';
+export const MODEL_MAX_BYTES = 24 * 1024 * 1024;
 const SKINS_MAX = 100;
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
@@ -33,6 +33,18 @@ const SETTINGS_KEYS = ['avatar', 'jaw', 'eyes', 'breath', 'texture', 'stabilize'
  */
 
 /**
+ * Réglages de la norme, les autres clés écartées ; toujours un personnage entier.
+ * @throws {Error} réglages refusés par le moteur
+ */
+export function readSkinSettings(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const settings = Object.fromEntries(SETTINGS_KEYS.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
+  settings.avatar ??= {};
+  normalizeSkinManifest({ ...settings, model: MODEL_FILE });
+  return settings;
+}
+
+/**
  * Skin annoncé par Klixa, ou null s'il est mal formé ou inutilisable par ce compagnon.
  * @returns {StoreSkin|null}
  */
@@ -40,12 +52,9 @@ export function normalizeStoreSkin(raw) {
   const { id, name, version, sha256, bytes } = raw || {};
   if (!ID_RE.test(id) || !VERSION_RE.test(version) || !SHA256_RE.test(sha256)) return null;
   if (!Number.isInteger(bytes) || bytes <= 0 || bytes > MODEL_MAX_BYTES) return null;
-  const source = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
-  const settings = Object.fromEntries(SETTINGS_KEYS.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
-  // Un skin du store est toujours un personnage entier.
-  settings.avatar ??= {};
+  let settings;
   try {
-    normalizeSkinManifest({ ...settings, model: MODEL_FILE });
+    settings = readSkinSettings(raw.settings);
   } catch (err) {
     log.warn(`Skin ${id} ignoré`, err.message);
     return null;

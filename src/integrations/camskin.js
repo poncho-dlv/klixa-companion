@@ -11,6 +11,7 @@ import { isAllowedOrigin, isAllowedRequestHost } from '../local-server.js';
 import { ignoreSocketErrors, parseRequestUrl } from '../ws-safety.js';
 import { SKINS } from './camskin/web/skins.js';
 import { STORE_PREFIX, cloudOrigin, createSkinStore } from './camskin/skin-store.js';
+import { TRIAL_PREFIX } from './camskin/skin-trial.js';
 import { sanitizePoseAndBlend } from './camskin/web/skin-manifest.js';
 import { sanitizeBody, sanitizeHands } from './camskin/web/body-rig.js';
 
@@ -258,6 +259,13 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
 
   const pageState = () => ({ type: 'state', ...statusSnapshot(), skins: pageSkins() });
 
+  // Skin à l'essai (skin-trial.js) : annoncé au suivi seul, l'overlay OBS ne le connaît pas.
+  const sendTrial = (sockets) => {
+    const frame = JSON.stringify({ type: 'trial', skin: cfg.skinTrial?.page() ?? null });
+    for (const ws of sockets) if (ws.readyState === 1) ws.send(frame);
+  };
+  const forgetTrial = cfg.skinTrial?.onChange(() => sendTrial(trackers));
+
   function broadcastState() {
     sendAll(pageState());
   }
@@ -360,10 +368,17 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       return;
     }
 
-    const stored = pathname.startsWith(STORE_PREFIX) ? store?.resolve(pathname) : null;
+    const stored = pathname.startsWith(STORE_PREFIX) ? store?.resolve(pathname)
+      : pathname.startsWith(TRIAL_PREFIX) ? cfg.skinTrial?.resolve(pathname) : null;
     if (stored?.manifest) {
       res.writeHead(200, { 'Content-Type': TYPES['.json'], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
       res.end(JSON.stringify(stored.manifest));
+      return;
+    }
+
+    if (stored?.content) {
+      res.writeHead(200, { 'Content-Type': TYPES['.glb'], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+      res.end(stored.content);
       return;
     }
 
@@ -426,6 +441,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       const group = role === 'tracker' ? trackers : overlays;
       group.add(ws);
       ws.send(JSON.stringify(pageState()));
+      if (role === 'tracker') sendTrial([ws]);
       broadcastState();
       ws.on('message', (data) => {
         // Seul le suivi envoie des donnees ; elles sont relayees aux overlays uniquement.
@@ -519,6 +535,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       state.expiresAt = null;
       syncDemand();
       setCameraSource(null);
+      forgetTrial?.();
       await store?.stop();
       for (const ws of [...overlays, ...trackers]) ws.terminate();
       overlays.clear();

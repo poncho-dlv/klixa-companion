@@ -24,9 +24,13 @@ const ERASE_KEY = 'camskin.erase';
 
 const state = {
   // Skins proposes, envoyes par le serveur local.
+  skins: [],
   catalog: toCatalog(),
   override: '',
   serverSkin: null,
+  // Skin a l'essai (fichier choisi dans le compagnon), et skin dessine sur l'image courante.
+  trial: null,
+  shown: null,
   overlays: 0,
   mirror: true,
   body: true,
@@ -92,7 +96,8 @@ window.camskin = {
       image: previewReady ? previewCanvas.toDataURL('image/jpeg', 0.7) : '',
       cameras: [...$('device').options].map(({ value, text }) => ({ id: value, label: text })),
       camera: $('device').value,
-      failed: Boolean(state.error)
+      failed: Boolean(state.error),
+      trial: trialStatus()
     };
   },
   selectCamera,
@@ -102,6 +107,31 @@ window.camskin = {
   capture: () => output.capturePlate(video, video.videoWidth, video.videoHeight)
 };
 syncOutputUi();
+
+// Le skin a l'essai ne se dessine que dans l'apercu : des qu'une image part vers OBS (`sending`), derniere
+// seconde d'un skin comprise, il s'efface.
+function shownSkin(sending) {
+  const trial = !sending && state.trial && state.catalog[state.trial.id];
+  return state.override || state.serverSkin || (trial ? state.trial.id : null);
+}
+
+// Dernier essai que le moteur a refuse : il le retente seul, l'echec reste annonce entre-temps.
+let refusedTrial = '';
+/** @returns {''|'waiting'|'loading'|'ready'|'failed'} '' sans essai ; waiting : un autre skin est affiche */
+function trialStatus() {
+  if (!state.trial) return '';
+  if (state.shown !== state.trial.id) return 'waiting';
+  const status = renderer3d?.status(state.trial.id, state.trial.model) ?? 'idle';
+  if (status === 'failed') refusedTrial = state.trial.model;
+  if (status === 'ready') return 'ready';
+  return refusedTrial === state.trial.model ? 'failed' : 'loading';
+}
+
+function syncCatalog(list) {
+  state.skins = list ?? state.skins;
+  state.catalog = toCatalog(state.trial ? [...state.skins, state.trial] : state.skins);
+  syncSkinList();
+}
 
 // Liste envoyee par le serveur local : elle change quand un skin du store arrive ou s'en va.
 function syncSkinList() {
@@ -143,7 +173,7 @@ $('record').onclick = () => {
 
 function finishRecording() {
   const data = {
-    width: video.videoWidth, height: video.videoHeight, skin: state.override || state.serverSkin || null,
+    width: video.videoWidth, height: video.videoHeight, skin: state.shown,
     erase: state.erase, body: state.body, frames: recording.frames
   };
   recording = null;
@@ -366,10 +396,14 @@ function connect() {
   socket.onmessage = (event) => {
     try {
       const message = JSON.parse(event.data);
+      if (message.type === 'trial') {
+        state.trial = message.skin;
+        syncCatalog();
+        return;
+      }
       if (message.type !== 'state') return;
-      state.catalog = toCatalog(message.skins);
+      syncCatalog(message.skins);
       state.serverSkin = state.catalog[message.skin] ? message.skin : null;
-      syncSkinList();
       state.overlays = message.overlays ?? 0;
     } catch { /* trame invalide ignoree */ }
   };
@@ -618,7 +652,7 @@ function render({ face, landmarks, body, hands }, frame, { composing, sending })
   const w = video.videoWidth;
   const h = video.videoHeight;
   const visible = watched();
-  const skin = state.override || state.serverSkin;
+  const skin = state.shown;
   const erasing = composing && output.willErase(state.erase, w, h);
   let layer = null;
   if (face && skin) {
@@ -672,7 +706,7 @@ function withTorsoFromSilhouette(result, frame) {
   silhouetteUsed = false;
   const w = video.videoWidth;
   const h = video.videoHeight;
-  if (!needsBodyTracking(state) || !output?.willErase(state.erase, w, h)) {
+  if (!needsBodyTracking({ ...state, override: state.shown }) || !output?.willErase(state.erase, w, h)) {
     lensCover.reset();
     return { ...result, face: hiddenFace.step(face, now) };
   }
@@ -748,11 +782,11 @@ async function main() {
     try {
       let result = { face: null, landmarks: null };
       // Sans skin a afficher, on ne lance pas l'inference (la fenetre reste une simple camera).
-      if (state.override || state.serverSkin || state.debug) {
+      if (state.shown || state.debug) {
         const t = performance.now();
         // Le corps est calcule si le skin pose par Klixa (envoye a OBS) OU celui de l'apercu en a un :
         // un skin d'apercu sans corps ne doit pas priver l'overlay OBS du torse et des bras.
-        result = engine.detect(video, state.debug, needsBodyTracking(state), frame);
+        result = engine.detect(video, state.debug, needsBodyTracking({ ...state, override: state.shown }), frame);
         stats.inferMs.push(performance.now() - t);
         result = withTorsoFromSilhouette(result, frame);
         recordFrame(result.face, engine.poseInfo(), frame);
@@ -778,6 +812,7 @@ async function main() {
     const sending = wanted || performance.now() < sendUntil;
     if (!wanted) skinDrawn = false;
     reportCamera(wanted && output.delivering && (skinDrawn || state.cameraTest));
+    state.shown = shownSkin(sending);
     const composing = Boolean(output) && (sending || (state.erase !== 'off' && watched()));
     if (wasSending && !sending) output.stop();
     wasSending = sending;

@@ -955,9 +955,10 @@ export function createSkin3DRenderer({ canvas } = {}) {
       const project = ([x, y, z]) => [(x / (k * aspect * -z) + 1) / 2, (1 - y / (k * -z)) / 2];
       return shownArms.map((arm) => ({ points: [arm.shoulder, arm.elbow, arm.wrist, arm.tip].map(project), tracked: Boolean(arm.thumb) }));
     },
-    /** Etat du chargement du skin : idle, loading, ready ou failed (diagnostic). */
-    status(id) {
-      return skins.get(id)?.status ?? 'idle';
+    /** Etat du chargement du skin : idle, loading, ready ou failed (diagnostic). `manifestUrl` : seulement pour cette version. */
+    status(id, manifestUrl) {
+      const entry = skins.get(id);
+      return entry && (!manifestUrl || entry.manifestUrl === manifestUrl) ? entry.status : 'idle';
     },
     /** Vrai si le modele du skin est charge et pret a etre dessine. */
     isReady(id) {
