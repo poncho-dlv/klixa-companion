@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { behindHead, clavicleLift, elbowPole, handTarget, isMisread, mapBones, withinReach, wristTarget } from '../src/integrations/camskin/web/avatar-rig.js';
+import { behindHead, clavicleLift, elbowPole, handTarget, isMisread, mapBones, onePerCell, withinReach, wristTarget } from '../src/integrations/camskin/web/avatar-rig.js';
 import { assignHands } from '../src/integrations/camskin/web/hand-assign.js';
 import { blendSkeleton } from '../src/integrations/camskin/web/body-rig.js';
 import { normalizeSkinManifest } from '../src/integrations/camskin/web/skin-manifest.js';
@@ -90,6 +90,13 @@ test('avatar : une cible trop loin est ramenée dans l’allonge du bras', () =>
 });
 
 test('avatar : os reconnus sur les squelettes Mixamo, Unreal et VRM', () => {
+  const vroid = ['Hips', 'Spine', 'Chest', 'UpperChest', 'Neck', 'Head'].map((n) => `J_Bip_C_${n}`).concat(['L', 'R'].flatMap((s) => ['Shoulder', 'UpperArm', 'LowerArm', 'Hand', 'Little1', 'Little2', 'Little3', 'Thumb1'].map((n) => `J_Bip_${s}_${n}`)), ['J_Sec_L_Bust1', 'J_Adj_L_FaceEye']);
+  const own = mapBones(vroid);
+  assert.deepEqual(own.missing, []);
+  assert.deepEqual(own.spine, ['J_Bip_C_Spine', 'J_Bip_C_Chest', 'J_Bip_C_UpperChest']);
+  assert.equal(own.bones.clavicleL, 'J_Bip_L_Shoulder');
+  assert.equal(own.bones.handR, 'J_Bip_R_Hand');
+  assert.deepEqual(own.fingers.L[4], ['J_Bip_L_Little1', 'J_Bip_L_Little2', 'J_Bip_L_Little3']);
   const mixamo = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandIndex1', 'RightArm', 'RightForeArm', 'RightHand'].map((n) => `mixamorig${n}`);
   const found = mapBones(mixamo);
   assert.deepEqual(found.missing, []);
@@ -176,4 +183,10 @@ test('avatar : l’épaule monte avec le bras levé, jamais bras le long du corp
   // Même levée vers l’avant que sur le côté, et un coude confondu avec l’épaule ne casse rien.
   assert.ok(Math.abs(clavicleLift([0, 0, 25]) - 20) < 1e-6);
   assert.equal(clavicleLift([0, 0, 0]), 0);
+});
+
+test('avatar : la mesure de la tête ne dépend pas des endroits au maillage serré', () => {
+  const skull = Array.from({ length: 21 }, (_, i) => ({ x: i - 10, y: 0, z: 0 }));
+  const teeth = Array.from({ length: 500 }, (_, i) => ({ x: 8 + i / 5000, y: 0, z: 0 }));
+  assert.equal(onePerCell([...skull, ...teeth], 1).length, skull.length);
 });

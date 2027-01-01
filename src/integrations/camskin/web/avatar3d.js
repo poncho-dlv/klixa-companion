@@ -5,7 +5,7 @@ import * as THREE from '/vendor-three/three.module.js';
 import { bendElbow, clearTorso, limbClearance } from './body-rig.js';
 import { createWingSpring } from './wing-spring.js';
 import { createShoulderShrug } from './shoulder-shrug.js';
-import { akimbo, armLength, armStraightness, behindHead, clavicleLift, crossedArms, elbowPole, facingPalms, straighten, handTarget, isMisread, joinHands, mapBones, onEar, onEyes, pressPalms, shrugLift, torsoTurn, wristTarget, withinReach } from './avatar-rig.js';
+import { akimbo, armLength, armStraightness, behindHead, clavicleLift, crossedArms, elbowPole, facingPalms, straighten, handTarget, isMisread, joinHands, mapBones, onEar, onePerCell, onEyes, pressPalms, shrugLift, torsoTurn, wristTarget, withinReach } from './avatar-rig.js';
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -56,6 +56,7 @@ const DEG = Math.PI / 180;
 const FINGER_BEND = [[70, 25], [0, 85], [0, 60]];
 const THUMB_BEND = [15, 30, 40];
 const RELAXED = [0.1, 0.25];
+const HEAD_CELL = 0.05; // mesure de la tete : cote d'une case (part de la largeur d'epaules)
 
 const vec = (a) => new THREE.Vector3().fromArray(a);
 const ratio = (dt, tau) => 1 - Math.exp(-dt / tau);
@@ -136,11 +137,12 @@ export function createAvatar(model, spec) {
     const headBones = new Set();
     bone('head').traverse((node) => headBones.add(node));
     const chestBones = new Set(map.spine.map((name) => nodes[name]));
-    const head = [];
+    const crowd = [];
     const chest = [];
-    eachVertex((point, owner) => (headBones.has(owner) ? head : chestBones.has(owner) ? chest : null)?.push(point));
+    eachVertex((point, owner) => (headBones.has(owner) ? crowd : chestBones.has(owner) ? chest : null)?.push(point));
     const shoulders = at(map.bones.upperL).add(at(map.bones.upperR)).multiplyScalar(0.5);
     const width = at(map.bones.upperL).distanceTo(at(map.bones.upperR));
+    const head = onePerCell(crowd, width * HEAD_CELL);
     const center = new THREE.Vector3(...['x', 'y', 'z'].map((axis) => quantile(head.map((p) => p[axis]), 0.5)));
     return {
       width, shoulders,
