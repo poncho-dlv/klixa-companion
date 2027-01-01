@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('klixa', {
   devicesRevokeToken: (deviceId) => ipcRenderer.invoke('devices:revoke-token', { deviceId }),
   camskinPreview: () => ipcRenderer.invoke('camskin:preview'),
   camskinSelectCamera: (id) => ipcRenderer.invoke('camskin:select-camera', id),
+  camskinTry: () => ipcRenderer.invoke('camskin:try'),
+  camskinStopTrial: () => ipcRenderer.invoke('camskin:stop-trial'),
   camskinPlate: () => ipcRenderer.invoke('camskin:plate'),
   camskinTakePlate: () => ipcRenderer.invoke('camskin:take-plate'),
   onCamskinPlateCountdown: (callback) => ipcRenderer.on('camskin:plate-countdown', (_event, left) => callback(left)),

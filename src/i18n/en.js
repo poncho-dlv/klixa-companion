@@ -94,7 +94,14 @@ export default {
     plateLeave: 'Step out of the frame.',
     plateFailed: 'Could not take the photo: check that skins are enabled and your camera is free.',
     previewStart: 'Show my camera',
-    previewStop: 'Stop preview'
+    previewStop: 'Stop preview',
+    trialStart: 'Try a file',
+    trialStop: 'Stop the trial',
+    trialFilter: 'Camera skin (.glb, .klixa-skin.json)',
+    trial_loading: 'Loading “%name%”. Stand in front of your camera.',
+    trial_ready: 'Trying “%name%”, visible here only. Export the file again and it reloads by itself.',
+    trial_waiting: 'A skin is live: your trial will show once it is removed.',
+    trial_failed: 'This file cannot be displayed. The store’s preparation tool (store.klixa.live/skin-builder) shows what is missing.'
   },
   captions: {
     settingsHeading: 'Settings',

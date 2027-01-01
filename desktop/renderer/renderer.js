@@ -60,6 +60,7 @@ const camskinDeviceRow = document.querySelector('#camskinDeviceRow');
 const camskinPlateCount = document.querySelector('#camskinPlateCount');
 const camskinPlateStatus = document.querySelector('#camskinPlateStatus');
 const camskinPreviewBtn = document.querySelector('#camskinPreviewBtn');
+const camskinTrialBtn = document.querySelector('#camskinTrialBtn');
 const captionsStatus = document.querySelector('#captionsStatus');
 const captionsMic = document.querySelector('#captionsMic');
 const captionsMicHint = document.querySelector('#captionsMicHint');
@@ -1093,6 +1094,9 @@ let previewRunning = false;
 let previewImage = '';
 // Caméra prise par un autre logiciel, ou skins désactivés.
 let previewFailed = false;
+// Skin essayé depuis un fichier : son nom, et où en est son chargement (trialStatus, tracker.js).
+let trialName = '';
+let trialState = '';
 function renderPlate() {
   const busy = platePhase === 'opening' || platePhase === 'countdown';
   const image = previewOn || busy ? previewImage : plateThumbnail;
@@ -1105,7 +1109,16 @@ function renderPlate() {
   camskinPreviewBtn.disabled = busy;
   camskinPreviewBtn.textContent = t(previewOn ? 'camskin.previewStop' : 'camskin.previewStart');
   camskinDeviceRow.hidden = !(previewOn && camskinDevice.options.length > 0);
-  const failed = platePhase === 'failed' || (previewOn && previewFailed);
+  camskinTrialBtn.disabled = busy;
+  camskinTrialBtn.textContent = t(trialName ? 'camskin.trialStop' : 'camskin.trialStart');
+  const trial = trialState === 'failed' || (previewOn && trialName) ? trialState : '';
+  const cameraFailed = previewOn && previewFailed;
+  if (trial && !busy && !cameraFailed && platePhase !== 'failed') {
+    camskinPlateStatus.textContent = t(`camskin.trial_${trial}`, { name: trialName });
+    camskinPlateStatus.classList.toggle('error', trial === 'failed');
+    return;
+  }
+  const failed = platePhase === 'failed' || cameraFailed;
   const status = { opening: 'plateOpening', countdown: 'plateLeave', failed: 'plateFailed' }[failed ? 'failed' : platePhase]
     ?? (plateThumbnail ? 'plateHint' : 'plateMissing');
   camskinPlateStatus.textContent = t(`camskin.${status}`);
@@ -1134,6 +1147,7 @@ async function runPreview() {
       const frame = await window.klixa.camskinPreview();
       previewImage = frame.image;
       previewFailed = frame.failed;
+      if (trialName) trialState = frame.trial || 'loading';
       renderCameras(frame);
       renderPlate();
       await new Promise((resolve) => setTimeout(resolve, PREVIEW_INTERVAL_MS));
@@ -1151,6 +1165,23 @@ async function runPreview() {
 camskinPreviewBtn.addEventListener('click', () => {
   previewOn = !previewOn;
   platePhase = 'idle';
+  if (!trialName) trialState = '';
+  renderPlate();
+  runPreview();
+});
+camskinTrialBtn.addEventListener('click', async () => {
+  platePhase = 'idle';
+  if (trialName) {
+    trialName = '';
+    trialState = '';
+    await window.klixa.camskinStopTrial();
+  } else {
+    const result = await window.klixa.camskinTry();
+    if (result.canceled) return;
+    trialName = result.ok ? result.name : '';
+    trialState = result.ok ? 'loading' : 'failed';
+    if (result.ok) previewOn = true;
+  }
   renderPlate();
   runPreview();
 });
@@ -1165,6 +1196,7 @@ window.klixa.onCamskinPlateCountdown((left) => {
 });
 camskinPlateBtn.addEventListener('click', async () => {
   platePhase = 'opening';
+  if (!trialName) trialState = '';
   renderPlate();
   runPreview();
   const result = await window.klixa.camskinTakePlate();

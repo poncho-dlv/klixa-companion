@@ -26,6 +26,7 @@ import {
   resolvePairingBaseUrl
 } from './main-helpers.js';
 import { createCameraDevice } from './camskin/camera-device.js';
+import { createSkinTrial } from '../src/integrations/camskin/skin-trial.js';
 import { createPairingPoller, PAIRING_REQUEST_TIMEOUT_MS } from './pairing-poller.js';
 import electronUpdaterPkg from 'electron-updater';
 import { SIGNATURE_FIELD, verifyUpdateFile } from './update-signature.js';
@@ -251,7 +252,24 @@ const PREVIEW_IDLE_MS = 2000;
 let previewing = false;
 let previewTimer = null;
 
-function cameraPreview() {
+// Skin à l'essai : gardé ici et non dans l'intégration, qu'un enregistrement des réglages recrée.
+const skinTrial = createSkinTrial();
+
+async function trySkin() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+    title: t('camskin.trialStart'), properties: ['openFile'], filters: [{ name: t('camskin.trialFilter'), extensions: ['glb', 'json'] }]
+  });
+  if (canceled || !filePaths.length) return { canceled: true };
+  try {
+    await skinTrial.open(filePaths[0]);
+    return { ok: true, name: skinTrial.state().name };
+  } catch (error) {
+    log.warn('Essai de skin impossible', error.message);
+    return { ok: false };
+  }
+}
+
+async function cameraPreview() {
   previewing = true;
   clearTimeout(previewTimer);
   previewTimer = setTimeout(() => {
@@ -259,7 +277,9 @@ function cameraPreview() {
     closeIdleTracker();
   }, PREVIEW_IDLE_MS);
   const page = ensureTrackerWindow().webContents;
-  return page.isLoading() ? { image: '', cameras: [], camera: '', failed: false } : page.executeJavaScript('window.camskin.preview()');
+  const frame = page.isLoading() ? { image: '', cameras: [], camera: '', failed: false, trial: '' } : await page.executeJavaScript('window.camskin.preview()');
+  // Nouvel export illisible : l'aperçu montre encore le précédent, mais l'échec se dit.
+  return skinTrial.state().invalid ? { ...frame, trial: 'failed' } : frame;
 }
 
 // --- Sous-titres en direct -----------------------------------------------------------------
@@ -497,6 +517,7 @@ function buildRuntimeConfig(values) {
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
   runtimeConfig.camskin.onCameraOutput = onCameraOutput;
   runtimeConfig.camskin.plateFile = plateFile();
+  runtimeConfig.camskin.skinTrial = skinTrial;
   runtimeConfig.camskin.skinsDir = path.join(app.getPath('userData'), 'camskin', 'store');
   // La source peut être restée visible dans OBS (compagnon fermé pendant un skin).
   runtimeConfig.obs.onConnected = () => { if (camskinCamera) syncObsCamera(); };
@@ -860,6 +881,8 @@ function registerIpc() {
   }));
   handle('camskin:preview', () => cameraPreview());
   handle('camskin:select-camera', (_event, id) => ensureTrackerWindow().webContents.executeJavaScript(`window.camskin.selectCamera(${JSON.stringify(String(id))})`));
+  handle('camskin:try', () => trySkin());
+  handle('camskin:stop-trial', () => skinTrial.close());
   handle('camskin:plate', () => plateThumbnail());
   handle('camskin:take-plate', () => takePlate());
   handle('captions:state', () => captions.getState());

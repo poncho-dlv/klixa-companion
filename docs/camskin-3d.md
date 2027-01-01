@@ -19,6 +19,14 @@ sa taille et son empreinte, et le garde dans `userData/camskin/store` : il reste
 les reçoivent avec les skins livrés (champ `skins` du message `state`) et les lisent sous `/models/store/`.
 Leur norme est dans le dépôt Klixa (`docs/skin-package-norme.md`).
 
+## Essayer un fichier
+
+Page « Skins caméra », bouton « Essayer un fichier » : un `.glb` seul (noms standards) ou un paquet `.klixa-skin.json`
+du store (avec ses réglages) s'affiche dans l'aperçu (`skin-trial.js`). Il est lu en mémoire, servi sous `/models/trial/`
+et relu à chaque nouvel export. Seule la fenêtre de suivi le reçoit (message `trial`) : ni l'overlay OBS ni Klixa ne le
+connaissent, et il s'efface dès que l'image part vers « Klixa Camera » (`shownSkin`, `web/tracker.js`). L'essai ne
+contrôle pas la norme (limites, licences) : c'est le rôle de `/skin-builder` sur le store.
+
 ## Repère du modèle
 
 - Unités : **centimètres**. Origine : centre de la tête (repère « visage canonique » MediaPipe).

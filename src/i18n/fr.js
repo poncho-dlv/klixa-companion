@@ -94,7 +94,14 @@ export default {
     plateLeave: 'Sors du champ.',
     plateFailed: 'Photo impossible : vérifie que les skins sont activés et que ta caméra est libre.',
     previewStart: 'Voir ma caméra',
-    previewStop: 'Arrêter l’aperçu'
+    previewStop: 'Arrêter l’aperçu',
+    trialStart: 'Essayer un fichier',
+    trialStop: 'Arrêter l’essai',
+    trialFilter: 'Skin caméra (.glb, .klixa-skin.json)',
+    trial_loading: 'Chargement de « %name% ». Place-toi devant ta caméra.',
+    trial_ready: '« %name% » à l’essai, visible ici seulement. Un nouvel export du fichier se recharge tout seul.',
+    trial_waiting: 'Un skin est à l’antenne : ton essai s’affichera quand il sera retiré.',
+    trial_failed: 'Ce fichier ne peut pas être affiché. L’outil de préparation du store (store.klixa.live/skin-builder) indique ce qui manque.'
   },
   captions: {
     settingsHeading: 'Réglages',

@@ -211,6 +211,7 @@ select option{background:var(--bg-surface);color:var(--text)}
 .camskin-figure{position:relative;overflow:hidden}
 .camskin-figure img{width:100%;height:100%;object-fit:contain}
 .camskin-figure strong{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg-muted) 55%,transparent);color:var(--text);font-size:96px;line-height:1}
+.camskin-figure ~ .actions{flex-wrap:wrap}
 .camskin-figure .icon{width:72px;height:72px;stroke-width:1.4}
 
 /* ── Sous-titres ────────────────────────────────── */
