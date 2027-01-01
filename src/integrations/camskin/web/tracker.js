@@ -3,7 +3,7 @@
 // elle qui ouvre la camera (webcam, ou "OBS Virtual Camera" pour partager la vraie webcam
 // avec OBS) et envoie les donnees de visage a l'overlay OBS via le serveur local.
 import { createFaceEngine, handsOnlyFrame } from './engine.js';
-import { SKINS, needsBodyTracking } from './skins.js';
+import { needsBodyTracking, toCatalog } from './skins.js';
 import { BODY_JOINT } from './body-rig.js';
 import { createLazyLoader } from './lazy-loader.js';
 import { decodeCalibration, encodeCalibration, manifestFingerprint } from './calibration-store.js';
@@ -23,6 +23,8 @@ const CAMERA_KEY = 'camskin.camera';
 const ERASE_KEY = 'camskin.erase';
 
 const state = {
+  // Skins proposes, envoyes par le serveur local.
+  catalog: toCatalog(),
   override: '',
   serverSkin: null,
   overlays: 0,
@@ -101,8 +103,13 @@ window.camskin = {
 };
 syncOutputUi();
 
-$('skin').add(new Option('Auto (Klixa)', ''));
-for (const [id, skin] of Object.entries(SKINS)) $('skin').add(new Option(skin.label, id));
+// Liste envoyee par le serveur local : elle change quand un skin du store arrive ou s'en va.
+function syncSkinList() {
+  const options = Object.values(state.catalog).map((skin) => new Option(skin.label, skin.id));
+  $('skin').replaceChildren(new Option('Auto (Klixa)', ''), ...options);
+  if (!state.catalog[state.override]) state.override = '';
+  $('skin').value = state.override;
+}
 $('skin').onchange = (e) => { state.override = e.target.value; };
 // Vue de la camera d'origine en bas a droite, tant que les points sont affiches.
 function syncInset() {
@@ -360,7 +367,9 @@ function connect() {
     try {
       const message = JSON.parse(event.data);
       if (message.type !== 'state') return;
-      state.serverSkin = Object.hasOwn(SKINS, message.skin) ? message.skin : null;
+      state.catalog = toCatalog(message.skins);
+      state.serverSkin = state.catalog[message.skin] ? message.skin : null;
+      syncSkinList();
       state.overlays = message.overlays ?? 0;
     } catch { /* trame invalide ignoree */ }
   };
@@ -616,7 +625,7 @@ function render({ face, landmarks, body, hands }, frame, { composing, sending })
     const renderer = ensureRenderer3d();
     // Personne effacee : plus de tete reelle a respecter, le cache de tete trouerait le modele.
     renderer?.setOutput({ fullResolution: sending, occlusion: !erasing });
-    if (renderer?.render(face, skin, SKINS[skin].model)) layer = renderer.canvas;
+    if (renderer?.render(face, skin, state.catalog[skin].model)) layer = renderer.canvas;
     if (visible) state.info3d = info3dText(renderer, skin, face);
   }
   if (layer) skinDrawn = true;

@@ -20,7 +20,7 @@ const FACTORIES = {
   hue: { label: 'Hue', enabled: (config) => config.hue.enabled, create: (config, options) => createHueIntegration(config.hue, options) },
   obs: { label: 'OBS', enabled: (config) => config.obs.enabled, create: (config, options) => createObsIntegration(config.obs, options) },
   streamerbot: { label: 'Streamer.bot', enabled: (config) => config.streamerbot.enabled, create: (config, options) => createStreamerbotIntegration(config.streamerbot, options) },
-  camskin: { label: 'skins caméra', enabled: (config) => config.camskin?.enabled, create: (config, options) => createCamskinIntegration(config.camskin, options) },
+  camskin: { label: 'skins caméra', enabled: (config) => config.camskin?.enabled, create: (config, options) => createCamskinIntegration({ ...config.camskin, cloudUrl: config.cloud?.url }, options) },
   // Présente seulement dans l'application de bureau, qui fournit le micro (cf. captions.js).
   captions: { label: 'sous-titres', enabled: (config) => Boolean(config.captions?.backend), create: (config, options) => createCaptionsIntegration(config.captions, options) }
 };

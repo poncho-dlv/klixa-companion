@@ -497,6 +497,7 @@ function buildRuntimeConfig(values) {
   runtimeConfig.camskin.onTrackingDemand = setTrackingDemand;
   runtimeConfig.camskin.onCameraOutput = onCameraOutput;
   runtimeConfig.camskin.plateFile = plateFile();
+  runtimeConfig.camskin.skinsDir = path.join(app.getPath('userData'), 'camskin', 'store');
   // La source peut être restée visible dans OBS (compagnon fermé pendant un skin).
   runtimeConfig.obs.onConnected = () => { if (camskinCamera) syncObsCamera(); };
   syncCameraDevice(runtimeConfig.camskin.enabled && camskinCamera);

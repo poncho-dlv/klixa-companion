@@ -10,6 +10,7 @@ import { userError } from '../public-error.js';
 import { isAllowedOrigin, isAllowedRequestHost } from '../local-server.js';
 import { ignoreSocketErrors, parseRequestUrl } from '../ws-safety.js';
 import { SKINS } from './camskin/web/skins.js';
+import { STORE_PREFIX, cloudOrigin, createSkinStore } from './camskin/skin-store.js';
 import { sanitizePoseAndBlend } from './camskin/web/skin-manifest.js';
 import { sanitizeBody, sanitizeHands } from './camskin/web/body-rig.js';
 
@@ -89,17 +90,21 @@ function rewriteThreeImports(source) {
   return source.replace(THREE_BARE_IMPORT, '$1$2/vendor-three/three.module.js$2');
 }
 
-/** Skins disponibles (id + libelle), dans l'ordre de la page. */
+/** Skins livres avec l'application (id + libelle), dans l'ordre de la page. */
 export function listSkins() {
   return Object.entries(SKINS).map(([id, skin]) => ({ id, label: skin.label }));
 }
 
+const noStoreSkin = () => false;
+
 /**
- * Valide `skin` : '' / 'none' / null = retirer le skin, sinon un id connu.
+ * Valide `skin` : '' / 'none' / null = retirer le skin, sinon un id connu (livre avec l'application, ou du
+ * store : `isStoreSkin`, casse comprise).
  * @returns {string|null} id du skin, ou null pour "aucun"
  */
-export function normalizeSkin(value) {
+export function normalizeSkin(value, isStoreSkin = noStoreSkin) {
   if (value === undefined || value === null) return null;
+  if (isStoreSkin(String(value).trim())) return String(value).trim();
   const skin = String(value).trim().toLowerCase();
   if (skin === '' || skin === 'none') return null;
   if (!Object.hasOwn(SKINS, skin)) {
@@ -218,6 +223,26 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
   const overlays = new Set();
   const trackers = new Set();
 
+  // Absent hors de l'application de bureau (aucun dossier) : seuls les skins livres sont proposes.
+  const store = cfg.skinsDir
+    ? createSkinStore({ dir: cfg.skinsDir, origin: cloudOrigin(cfg.cloudUrl), fetchImpl: cfg.fetchImpl, onChange: onSkinsChange })
+    : null;
+  const isStoreSkin = (id) => Boolean(store?.has(id));
+
+  function onSkinsChange() {
+    // Skin retire de l'espace pendant qu'il est a l'antenne.
+    if (state.skin && !Object.hasOwn(SKINS, state.skin) && !isStoreSkin(state.skin)) applySkin(null, 0);
+    else broadcastState();
+  }
+
+  /** Tout ce que les pages peuvent afficher, avec l'adresse de chaque modele. */
+  function pageSkins() {
+    return [
+      ...Object.entries(SKINS).map(([id, skin]) => ({ id, ...skin })),
+      ...(store?.list() ?? []).map((skin) => ({ id: skin.id, label: skin.name, model: store.manifestUrl(skin), body: true }))
+    ];
+  }
+
   function publicState() {
     return { skin: state.skin, expiresAt: state.expiresAt };
   }
@@ -231,8 +256,10 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     for (const ws of [...overlays, ...trackers]) if (ws.readyState === 1) ws.send(frame);
   }
 
+  const pageState = () => ({ type: 'state', ...statusSnapshot(), skins: pageSkins() });
+
   function broadcastState() {
-    sendAll({ type: 'state', ...statusSnapshot() });
+    sendAll(pageState());
   }
 
   function syncDemand() {
@@ -333,7 +360,14 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       return;
     }
 
-    const file = resolveFile(req.url);
+    const stored = pathname.startsWith(STORE_PREFIX) ? store?.resolve(pathname) : null;
+    if (stored?.manifest) {
+      res.writeHead(200, { 'Content-Type': TYPES['.json'], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify(stored.manifest));
+      return;
+    }
+
+    const file = stored?.file ?? resolveFile(req.url);
     if (!file) {
       res.writeHead(404).end('not found');
       return;
@@ -391,7 +425,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       ignoreSocketErrors(ws);
       const group = role === 'tracker' ? trackers : overlays;
       group.add(ws);
-      ws.send(JSON.stringify({ type: 'state', ...statusSnapshot() }));
+      ws.send(JSON.stringify(pageState()));
       broadcastState();
       ws.on('message', (data) => {
         // Seul le suivi envoie des donnees ; elles sont relayees aux overlays uniquement.
@@ -454,7 +488,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
     },
     commands: {
       'camskin.set-skin': async (payload = {}) => {
-        const skin = normalizeSkin(payload.skin);
+        const skin = normalizeSkin(payload.skin, isStoreSkin);
         const durationMs = skin ? normalizeDuration(payload.durationMs) : 0;
         applySkin(skin, durationMs);
         return publicState();
@@ -463,9 +497,12 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
         ...statusSnapshot(),
         port: currentPort(),
         url: `http://127.0.0.1:${currentPort()}/`,
-        trackerUrl: `http://127.0.0.1:${currentPort()}/tracker.html`
+        trackerUrl: `http://127.0.0.1:${currentPort()}/tracker.html`,
+        ...(store ? { storeSkins: store.status() } : {})
       }),
-      'camskin.list-skins': async () => ({ skins: listSkins() })
+      'camskin.list-skins': async () => ({ skins: pageSkins().map(({ id, label }) => ({ id, label })) }),
+      // Le telechargement continue apres la reponse : son avancement se lit dans `camskin.status`.
+      ...(store ? { 'camskin.sync-skins': async (payload = {}) => ({ skins: store.sync(payload.skins).skins }) } : {})
     },
     healthcheck: async () => {
       if (!ready) throw new Error('Serveur skins camera non démarré');
@@ -482,6 +519,7 @@ export function createCamskinIntegration(cfg = {}, { emitEvent } = {}) {
       state.expiresAt = null;
       syncDemand();
       setCameraSource(null);
+      await store?.stop();
       for (const ws of [...overlays, ...trackers]) ws.terminate();
       overlays.clear();
       trackers.clear();

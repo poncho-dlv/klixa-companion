@@ -27,6 +27,7 @@ const FINGER_ANGLES = { knuckle: 65, curlBase: 35, curlTip: 85, thumbBase: 30, t
 const DIGIT_NAMES = ['Thumb', 'Finger1', 'Finger2', 'Finger3']; // meme ordre que fingerCurls : pouce, index, majeur, exterieur
 const BODY_TAU = 0.015; // s : lissage residuel du squelette (le filtre One Euro et la prediction font l'essentiel ; plus haut = retard sur les gestes)
 const RETRY_MS = 10000;
+const MAX_LOADED = 3; // skins gardes en memoire
 // Racine au torse (tete hors champ) : ecart des articulations d'epaule (cm) et hauteur de la tete
 // au-dessus d'elles (cm) tant que rien n'a ete mesure ; lissage du repere retenu (s) et de la tete
 // quand elle suit le torse (s).
@@ -761,10 +762,42 @@ export function createSkin3DRenderer({ canvas } = {}) {
     }
   }
 
+  /** Retire un skin de la scene et rend sa memoire (un modele du store peut peser plusieurs centaines de Mo). */
+  function forget(id) {
+    const entry = skins.get(id);
+    if (!entry) return;
+    skins.delete(id);
+    if (active === entry) active = null;
+    for (const group of [entry.root, entry.body?.group]) {
+      group?.removeFromParent();
+      group?.traverse((node) => {
+        node.geometry?.dispose();
+        node.skeleton?.dispose();
+        for (const material of [node.material ?? []].flat()) {
+          for (const value of Object.values(material)) {
+            if (!value?.isTexture) continue;
+            value.dispose();
+            value.source?.data?.close?.();
+          }
+          material.dispose();
+        }
+      });
+    }
+  }
+
+  // Les skins charges restent en memoire (changement immediat), mais pas toute une collection.
+  function releaseOldSkins() {
+    const idle = [...skins].filter(([, entry]) => entry !== active && entry.status !== 'loading');
+    for (const [id] of idle.slice(0, Math.max(0, skins.size - MAX_LOADED + 1))) forget(id);
+  }
+
   /** Retourne l'entree prete du skin, lance son chargement au besoin (sinon null). */
   function ensure(id, manifestUrl) {
     const entry = skins.get(id);
-    if (!entry) {
+    // Adresse changee : nouvelle version d'un skin du store.
+    if (!entry || (entry.manifestUrl !== manifestUrl && entry.status !== 'loading')) {
+      forget(id);
+      releaseOldSkins();
       load(id, manifestUrl);
       return null;
     }
